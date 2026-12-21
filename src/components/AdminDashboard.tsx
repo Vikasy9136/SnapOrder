@@ -29,6 +29,7 @@ import type {
   Shop,
   SubscriptionPlan,
 } from '../types';
+import { isSupabaseConfigured } from '../lib/supabase';
 import { upsertShopOwnerUser } from '../utils/auth';
 import { formatINR, getSlugValidationError, normalizeSlug } from '../utils/commerce';
 import { AdminAccountsTab } from './admin/AdminAccountsTab';
@@ -43,8 +44,13 @@ interface AdminDashboardProps {
   users: AuthUser[];
   currentUser: AuthUser;
   initialTab?: AdminTab;
+  accountsLoading?: boolean;
+  accountsRpcMissing?: boolean;
+  accountsError?: string;
+  onRefreshAccounts?: () => Promise<void>;
+  onAssignShopOwner?: (shopId: string, ownerEmail: string) => Promise<{ error?: string }>;
   onSignOut: () => void;
-  onAddShop: (shop: Shop) => void;
+  onAddShop: (shop: Shop, ownerEmailToAssign?: string) => void;
   onUpdateShop: (shop: Shop) => void;
   onDeleteShop: (shopId: string) => void;
   onUpdateOrderStatus: (orderId: string, status: OrderStatus) => void;
@@ -105,6 +111,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   users,
   currentUser,
   initialTab = 'overview',
+  accountsLoading = false,
+  accountsRpcMissing = false,
+  accountsError = '',
+  onRefreshAccounts,
+  onAssignShopOwner,
   onSignOut,
   onAddShop,
   onUpdateShop,
@@ -141,13 +152,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const ownerBySlug = useMemo(() => {
     const map = new Map<string, AuthUser>();
-    for (const u of users) {
-      if (u.role === 'owner' && u.shopSlug) {
-        map.set(u.shopSlug, u);
+    for (const s of shops) {
+      const byId = s.ownerId ? users.find((u) => u.id === s.ownerId) : undefined;
+      if (byId) {
+        map.set(s.slug, byId);
+        continue;
+      }
+      const bySlug = users.find((u) => u.role === 'owner' && u.shopSlug === s.slug);
+      if (bySlug) {
+        map.set(s.slug, bySlug);
       }
     }
     return map;
-  }, [users]);
+  }, [users, shops]);
 
   const orderCountByShop = useMemo(() => {
     const map = new Map<string, { count: number; revenue: number }>();
@@ -209,7 +226,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setModalOpen(true);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = form.name.trim();
     const cleanSlug = normalizeSlug(form.slug || cleanName);
@@ -237,26 +254,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const ownerNameTrimmed = form.ownerName.trim();
     const ownerPasswordTrimmed = form.ownerPassword.trim();
 
+    // Only mutate local demo users when Supabase is NOT configured
     let nextUsers: AuthUser[] | null = null;
-    if (ownerEmailTrimmed || ownerPasswordTrimmed) {
-      const ownerResult = upsertShopOwnerUser(users, {
-        name: ownerNameTrimmed || `${cleanName} Owner`,
-        email: ownerEmailTrimmed,
-        password: ownerPasswordTrimmed || undefined,
-        shopSlug: cleanSlug,
-        previousShopSlug: existingShop?.slug,
-      });
-      if (ownerResult.error || !ownerResult.users) {
-        setFormError(ownerResult.error || 'Could not save owner login credentials.');
-        return;
-      }
-      nextUsers = ownerResult.users;
-    } else if (existingShop && existingShop.slug !== cleanSlug) {
-      const existingOwner = ownerBySlug.get(existingShop.slug);
-      if (existingOwner) {
-        nextUsers = users.map((u) =>
-          u.id === existingOwner.id ? { ...u, shopSlug: cleanSlug } : u
-        );
+    if (!isSupabaseConfigured) {
+      if (ownerEmailTrimmed || ownerPasswordTrimmed) {
+        const ownerResult = upsertShopOwnerUser(users, {
+          name: ownerNameTrimmed || `${cleanName} Owner`,
+          email: ownerEmailTrimmed,
+          password: ownerPasswordTrimmed || undefined,
+          shopSlug: cleanSlug,
+          previousShopSlug: existingShop?.slug,
+        });
+        if (ownerResult.error || !ownerResult.users) {
+          setFormError(ownerResult.error || 'Could not save owner login credentials.');
+          return;
+        }
+        nextUsers = ownerResult.users;
+      } else if (existingShop && existingShop.slug !== cleanSlug) {
+        const existingOwner = ownerBySlug.get(existingShop.slug);
+        if (existingOwner) {
+          nextUsers = users.map((u) =>
+            u.id === existingOwner.id ? { ...u, shopSlug: cleanSlug } : u
+          );
+        }
       }
     }
 
@@ -282,6 +302,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               : false,
         },
       });
+      if (isSupabaseConfigured && onAssignShopOwner) {
+        const prevOwnerEmail = ownerBySlug.get(existingShop.slug)?.email || '';
+        if (ownerEmailTrimmed.toLowerCase() !== prevOwnerEmail.toLowerCase()) {
+          const assignRes = await onAssignShopOwner(existingShop.id, ownerEmailTrimmed);
+          if (assignRes.error) {
+            setFormError(assignRes.error);
+            return;
+          }
+        }
+      }
     } else {
       const newShop: Shop = {
         id: `shop-${Date.now()}`,
@@ -319,7 +349,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         },
         createdAt: new Date().toISOString(),
       };
-      onAddShop(newShop);
+      onAddShop(newShop, isSupabaseConfigured ? ownerEmailTrimmed || undefined : undefined);
     }
 
     if (nextUsers) {
@@ -340,7 +370,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (id === 'stores') return shops.length;
     if (id === 'orders') return openOrderCount;
     if (id === 'campaigns') return activeCampaignCount;
-    if (id === 'accounts') return users.length;
+    if (id === 'accounts') {
+      if (isSupabaseConfigured) {
+        return users.some((u) => u.id === currentUser.id) ? users.length : Math.max(1, users.length);
+      }
+      return users.length;
+    }
     return null;
   };
 
@@ -376,35 +411,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {confirmReset ? (
-              <div className="hidden md:inline-flex items-center gap-1.5">
+            {!isSupabaseConfigured && (
+              confirmReset ? (
+                <div className="hidden md:inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onResetDemoData();
+                      setConfirmReset(false);
+                    }}
+                    className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 cursor-pointer"
+                  >
+                    Confirm Reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(false)}
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
                 <button
                   type="button"
-                  onClick={() => {
-                    onResetDemoData();
-                    setConfirmReset(false);
-                  }}
-                  className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 cursor-pointer"
+                  onClick={() => setConfirmReset(true)}
+                  className="hidden md:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  Confirm Reset
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  Reset Data
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmReset(false)}
-                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 cursor-pointer"
-                >
-                  Cancel
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmReset(true)}
-                className="hidden md:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                Reset Data
-              </button>
+              )
             )}
             <button
               type="button"
@@ -560,16 +597,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 >
                   Back to Home
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onResetDemoData();
-                  }}
-                  className="w-full text-left px-3 py-2 rounded-lg text-xs font-semibold text-slate-300 hover:bg-white/10 cursor-pointer"
-                >
-                  Reset Demo Data
-                </button>
+                {!isSupabaseConfigured && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onResetDemoData();
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-lg text-xs font-semibold text-slate-300 hover:bg-white/10 cursor-pointer"
+                  >
+                    Reset Demo Data
+                  </button>
+                )}
               </nav>
               <div className="pt-3 border-t border-white/10 space-y-2.5">
                 <div className="px-2">
@@ -627,6 +666,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               users={users}
               shops={shops}
               currentUser={currentUser}
+              accountsLoading={accountsLoading}
+              accountsRpcMissing={accountsRpcMissing}
+              accountsError={accountsError}
+              onRefreshAccounts={onRefreshAccounts}
               onUsersChange={onUsersChange}
               onCurrentUserChange={onCurrentUserChange}
             />
@@ -1064,59 +1107,87 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="pt-4 border-t border-slate-100 space-y-3">
                 <div>
                   <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                    Owner Login Credentials
+                    {isSupabaseConfigured ? 'Assign Store Owner (Supabase Auth)' : 'Owner Login Credentials'}
                   </h3>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Public registration is disabled. Assign an email &amp; password so the store owner can sign in.
+                    {isSupabaseConfigured
+                      ? 'Enter the email of an existing Supabase Auth user to link them as this store owner (leave blank for unassigned).'
+                      : 'Public registration is disabled. Assign an email & password so the store owner can sign in.'}
                   </p>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label htmlFor="owner-name" className="block text-xs font-semibold text-slate-700 mb-1">
-                      Owner Name
-                    </label>
-                    <input
-                      id="owner-name"
-                      type="text"
-                      value={form.ownerName}
-                      onChange={(e) => setForm((prev) => ({ ...prev, ownerName: e.target.value }))}
-                      placeholder="e.g. Vikram Gupta"
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
-                    />
-                  </div>
+                {isSupabaseConfigured ? (
                   <div>
                     <label htmlFor="owner-email" className="block text-xs font-semibold text-slate-700 mb-1">
-                      Owner Email
+                      Owner Account Email
                     </label>
                     <input
                       id="owner-email"
                       type="email"
+                      list="supabase-owner-emails"
                       value={form.ownerEmail}
                       onChange={(e) => setForm((prev) => ({ ...prev, ownerEmail: e.target.value }))}
-                      placeholder="owner@yourstore.app"
+                      placeholder="owner@yourstore.com"
                       className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
                     />
+                    <datalist id="supabase-owner-emails">
+                      {users.map((u) => (
+                        <option key={u.id} value={u.email}>
+                          {u.name}
+                        </option>
+                      ))}
+                    </datalist>
                   </div>
-                </div>
-                <div>
-                  <label htmlFor="owner-password" className="block text-xs font-semibold text-slate-700 mb-1">
-                    {form.id && ownerBySlug.has(shops.find((s) => s.id === form.id)?.slug || '')
-                      ? 'Reset Password (optional)'
-                      : 'Owner Password'}
-                  </label>
-                  <input
-                    id="owner-password"
-                    type="password"
-                    value={form.ownerPassword}
-                    onChange={(e) => setForm((prev) => ({ ...prev, ownerPassword: e.target.value }))}
-                    placeholder={
-                      form.id && ownerBySlug.has(shops.find((s) => s.id === form.id)?.slug || '')
-                        ? 'Leave blank to keep current password'
-                        : 'Minimum 6 characters'
-                    }
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
-                  />
-                </div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label htmlFor="owner-name" className="block text-xs font-semibold text-slate-700 mb-1">
+                          Owner Name
+                        </label>
+                        <input
+                          id="owner-name"
+                          type="text"
+                          value={form.ownerName}
+                          onChange={(e) => setForm((prev) => ({ ...prev, ownerName: e.target.value }))}
+                          placeholder="e.g. Vikram Gupta"
+                          className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="owner-email" className="block text-xs font-semibold text-slate-700 mb-1">
+                          Owner Email
+                        </label>
+                        <input
+                          id="owner-email"
+                          type="email"
+                          value={form.ownerEmail}
+                          onChange={(e) => setForm((prev) => ({ ...prev, ownerEmail: e.target.value }))}
+                          placeholder="owner@yourstore.app"
+                          className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label htmlFor="owner-password" className="block text-xs font-semibold text-slate-700 mb-1">
+                        {form.id && ownerBySlug.has(shops.find((s) => s.id === form.id)?.slug || '')
+                          ? 'Reset Password (optional)'
+                          : 'Owner Password'}
+                      </label>
+                      <input
+                        id="owner-password"
+                        type="password"
+                        value={form.ownerPassword}
+                        onChange={(e) => setForm((prev) => ({ ...prev, ownerPassword: e.target.value }))}
+                        placeholder={
+                          form.id && ownerBySlug.has(shops.find((s) => s.id === form.id)?.slug || '')
+                            ? 'Leave blank to keep current password'
+                            : 'Minimum 6 characters'
+                        }
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                      />
+                    </div>
+                  </>
+                )}
               </div>
 
               <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-2.5">

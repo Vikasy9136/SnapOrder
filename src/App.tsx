@@ -31,6 +31,8 @@ import {
   updateShopProfileInSupabase,
 } from './services/api';
 import {
+  assignShopOwnerByEmail,
+  fetchSupabasePortalUsers,
   getCurrentSupabaseUser,
   hydrateSupabaseAuthUser,
   signOutFromSupabase,
@@ -164,7 +166,12 @@ function routeToPath(route: PortalRoute): string {
 
 function AppContent() {
   const [db, setDb] = useState<SnapOrderDatabase>(() => loadDatabase());
-  const [users, setUsers] = useState<AuthUser[]>(() => loadUsers());
+  const [users, setUsers] = useState<AuthUser[]>(() =>
+    isSupabaseConfigured ? [] : loadUsers()
+  );
+  const [accountsLoading, setAccountsLoading] = useState(false);
+  const [accountsRpcMissing, setAccountsRpcMissing] = useState(false);
+  const [accountsError, setAccountsError] = useState('');
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() =>
     isSupabaseConfigured ? null : loadSessionUser()
   );
@@ -330,13 +337,47 @@ function AppContent() {
     };
   }, [route.view, activeRouteShopSlug, isHydrating, currentUser?.role, currentUser?.shopSlug, showToast]);
 
-  // Admin cross-tenant refresh
+  const refreshAdminAccounts = useCallback(async () => {
+    if (!isSupabaseConfigured) return;
+    setAccountsLoading(true);
+    setAccountsError('');
+    try {
+      const res = await fetchSupabasePortalUsers();
+      setAccountsRpcMissing(Boolean(res.rpcMissing));
+      if (res.error) {
+        setAccountsError(res.error);
+      } else {
+        setUsers(res.users);
+      }
+      // Refresh shops owner_id mapping too when accounts change
+      const adminSnap = await fetchAdminSnapshot();
+      setDb((prev) => ({
+        ...prev,
+        shops: adminSnap.shops,
+        orders: adminSnap.orders,
+        campaigns: adminSnap.campaigns,
+      }));
+    } catch (err) {
+      setAccountsError(
+        err instanceof Error ? err.message : 'Failed to refresh accounts.'
+      );
+    } finally {
+      setAccountsLoading(false);
+    }
+  }, []);
+
+  // Admin cross-tenant refresh + live Supabase Auth user directory
   useEffect(() => {
     if (!isSupabaseConfigured || isHydrating || route.view !== 'admin' || currentUser?.role !== 'admin') return;
     let active = true;
+    setAccountsLoading(true);
+    setAccountsError('');
     (async () => {
       try {
-        const snapshot = await fetchAdminSnapshot();
+        const [snapshot, accountsRes] = await Promise.all([
+          fetchAdminSnapshot(),
+          fetchSupabasePortalUsers(),
+        ]);
         if (!active) return;
         setDb((prev) => ({
           ...prev,
@@ -344,6 +385,12 @@ function AppContent() {
           orders: snapshot.orders,
           campaigns: snapshot.campaigns,
         }));
+        setAccountsRpcMissing(Boolean(accountsRes.rpcMissing));
+        if (accountsRes.error) {
+          setAccountsError(accountsRes.error);
+        } else {
+          setUsers(accountsRes.users);
+        }
       } catch (err) {
         if (!active) return;
         showToast({
@@ -351,6 +398,8 @@ function AppContent() {
           description: err instanceof Error ? err.message : 'Showing cached platform records.',
           variant: 'error',
         });
+      } finally {
+        if (active) setAccountsLoading(false);
       }
     })();
     return () => {
@@ -405,16 +454,51 @@ function AppContent() {
     navigate({ view: 'landing' });
   };
 
-  const handleAddShop = (shop: Shop) => {
+  const handleAssignShopOwner = useCallback(
+    async (shopId: string, ownerEmail: string): Promise<{ error?: string }> => {
+      if (!isSupabaseConfigured) return {};
+      const res = await assignShopOwnerByEmail(shopId, ownerEmail);
+      if (res.error) return { error: res.error };
+      setDb((prev) => ({
+        ...prev,
+        shops: prev.shops.map((s) =>
+          s.id === shopId ? { ...s, ownerId: res.ownerId || undefined } : s
+        ),
+      }));
+      await refreshAdminAccounts();
+      showToast({
+        title: ownerEmail.trim() ? 'Store owner linked' : 'Store owner unlinked',
+        variant: 'success',
+      });
+      return {};
+    },
+    [refreshAdminAccounts, showToast]
+  );
+
+  const handleAddShop = (shop: Shop, ownerEmailToAssign?: string) => {
     setDb((prev) => ({ ...prev, shops: [shop, ...prev.shops] }));
     if (isSupabaseConfigured) {
       void createShopInSupabase(shop)
-        .then((saved) => {
+        .then(async (saved) => {
+          let finalShop = saved;
+          if (ownerEmailToAssign?.trim()) {
+            const assignRes = await assignShopOwnerByEmail(saved.id, ownerEmailToAssign);
+            if (assignRes.error) {
+              showToast({
+                title: 'Store created, owner not linked',
+                description: assignRes.error,
+                variant: 'error',
+              });
+            } else {
+              finalShop = { ...saved, ownerId: assignRes.ownerId || undefined };
+              void refreshAdminAccounts();
+            }
+          }
           setDb((prev) => ({
             ...prev,
-            shops: prev.shops.map((s) => (s.id === shop.id ? saved : s)),
+            shops: prev.shops.map((s) => (s.id === shop.id ? finalShop : s)),
           }));
-          showToast({ title: `${saved.name} created`, variant: 'success' });
+          showToast({ title: `${finalShop.name} created`, variant: 'success' });
         })
         .catch((err) => {
           setDb((prev) => ({
@@ -930,6 +1014,11 @@ function AppContent() {
             users={users}
             currentUser={currentUser}
             initialTab={route.tab}
+            accountsLoading={accountsLoading}
+            accountsRpcMissing={accountsRpcMissing}
+            accountsError={accountsError}
+            onRefreshAccounts={refreshAdminAccounts}
+            onAssignShopOwner={handleAssignShopOwner}
             onSignOut={handleSignOut}
             onAddShop={handleAddShop}
             onUpdateShop={handleUpdateShop}

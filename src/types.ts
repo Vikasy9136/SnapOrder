@@ -193,9 +193,11 @@ export interface AuthUser {
   name: string;
   email: string;
   role: UserRole;
+  shopId?: string;
   shopSlug?: string;
   passwordHash: string;
   createdAt: string;
+  lastSignInAt?: string;
   authSource?: 'supabase' | 'local';
 }
 

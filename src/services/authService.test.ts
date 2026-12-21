@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { User as SupabaseUser } from '@supabase/supabase-js';
-import { resolveSupabaseAuthUser } from './authService';
+import { mapPortalUserRpcRow, resolveSupabaseAuthUser } from './authService';
 import type { Shop } from '../types';
 
 function makeUser(overrides: Partial<SupabaseUser> = {}): SupabaseUser {
@@ -83,4 +83,38 @@ test('resolves owner shopSlug from Shop.ownerId link', () => {
   );
   assert.equal(owner.role, 'owner');
   assert.equal(owner.shopSlug, 'sharma-kirana');
+});
+
+test('mapPortalUserRpcRow maps real Supabase RPC account rows cleanly', () => {
+  const mappedAdmin = mapPortalUserRpcRow({
+    id: 'uid-admin-real',
+    email: 'VIKASH@EXAMPLE.COM',
+    full_name: 'Vikash Admin',
+    role: 'admin',
+    shop_id: null,
+    shop_slug: null,
+    shop_name: null,
+    created_at: '2026-12-21T00:00:00.000Z',
+    last_sign_in_at: '2026-12-21T08:00:00.000Z',
+  });
+  assert.equal(mappedAdmin.email, 'vikash@example.com');
+  assert.equal(mappedAdmin.role, 'admin');
+  assert.equal(mappedAdmin.shopId, undefined);
+  assert.equal(mappedAdmin.authSource, 'supabase');
+
+  const mappedOwner = mapPortalUserRpcRow({
+    id: 'uid-owner-real',
+    email: 'owner@store.in',
+    full_name: 'Store Owner',
+    role: 'owner',
+    shop_id: '11111111-1111-4111-8111-111111111101',
+    shop_slug: 'sharma-kirana',
+    shop_name: 'Sharma Kirana',
+    created_at: '2026-12-21T00:00:00.000Z',
+    last_sign_in_at: null,
+  });
+  assert.equal(mappedOwner.role, 'owner');
+  assert.equal(mappedOwner.shopSlug, 'sharma-kirana');
+  assert.equal(mappedOwner.shopId, '11111111-1111-4111-8111-111111111101');
+  assert.equal(mappedOwner.lastSignInAt, undefined);
 });

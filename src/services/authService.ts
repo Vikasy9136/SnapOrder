@@ -117,7 +117,7 @@ export async function signInWithSupabase(
     await supabase.auth.signOut();
     return {
       error:
-        'This account is not a Super Admin. Assign app_metadata.role = "admin" in Supabase or sign in as a Shop Owner.',
+        'Your login worked, but this account does not have Super Admin access yet. Please grant the Admin role in your Supabase SQL Editor and sign in again.',
     };
   }
 
@@ -193,3 +193,117 @@ export function subscribeToSupabaseAuth(
     data.subscription.unsubscribe();
   };
 }
+
+/* ------------------ Super Admin Dynamic Account Management ------------------ */
+
+interface PortalUserRpcRow {
+  id: string;
+  email: string;
+  full_name: string;
+  role: string;
+  shop_id: string | null;
+  shop_slug: string | null;
+  shop_name: string | null;
+  created_at: string;
+  last_sign_in_at: string | null;
+}
+
+export function mapPortalUserRpcRow(row: PortalUserRpcRow): AuthUser {
+  return {
+    id: String(row.id),
+    name: String(row.full_name || row.email.split('@')[0] || 'User'),
+    email: normalizeEmail(String(row.email || '')),
+    role: row.role === 'admin' ? 'admin' : 'owner',
+    shopId: row.shop_id ? String(row.shop_id) : undefined,
+    shopSlug: row.shop_slug ? String(row.shop_slug) : undefined,
+    passwordHash: '',
+    createdAt: String(row.created_at || new Date().toISOString()),
+    lastSignInAt: row.last_sign_in_at ? String(row.last_sign_in_at) : undefined,
+    authSource: 'supabase',
+  };
+}
+
+export async function fetchSupabasePortalUsers(): Promise<{
+  users: AuthUser[];
+  rpcMissing?: boolean;
+  error?: string;
+}> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { users: [] };
+  }
+  const { data, error } = await supabase.rpc('admin_list_portal_users');
+  if (error) {
+    const code = (error as { code?: string }).code || '';
+    const msg = error.message || '';
+    if (
+      code === '42883' ||
+      code === 'PGRST202' ||
+      msg.includes('admin_list_portal_users')
+    ) {
+      return { users: [], rpcMissing: true };
+    }
+    return { users: [], error: msg || 'Failed to load portal accounts.' };
+  }
+  const rows = Array.isArray(data) ? (data as PortalUserRpcRow[]) : [];
+  return { users: rows.map(mapPortalUserRpcRow) };
+}
+
+export async function setSupabaseUserRole(
+  targetUserId: string,
+  newRole: UserRole,
+  targetShopId?: string | null
+): Promise<{ error?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { error: 'Supabase is not configured.' };
+  }
+  const { error } = await supabase.rpc('admin_set_user_role', {
+    target_user_id: targetUserId,
+    new_role: newRole,
+    target_shop_id: targetShopId || null,
+  });
+  if (error) return { error: error.message };
+  return {};
+}
+
+export async function assignShopOwnerByEmail(
+  targetShopId: string,
+  ownerEmail: string
+): Promise<{ ownerId?: string | null; error?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { error: 'Supabase is not configured.' };
+  }
+  const { data, error } = await supabase.rpc('admin_assign_shop_owner', {
+    target_shop_id: targetShopId,
+    owner_email: normalizeEmail(ownerEmail),
+  });
+  if (error) return { error: error.message };
+  return { ownerId: data ? String(data) : null };
+}
+
+export async function updateOwnSupabaseProfile(input: {
+  name: string;
+  password?: string;
+}): Promise<{ user?: AuthUser; error?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { error: 'Supabase is not configured.' };
+  }
+  const cleanName = input.name.trim();
+  if (cleanName.length < 2) {
+    return { error: 'Name must be at least 2 characters long.' };
+  }
+  if (input.password && input.password.length < 6) {
+    return { error: 'New password must be at least 6 characters long.' };
+  }
+  const payload: { data: { name: string }; password?: string } = {
+    data: { name: cleanName },
+  };
+  if (input.password) {
+    payload.password = input.password;
+  }
+  const { data, error } = await supabase.auth.updateUser(payload);
+  if (error || !data.user) {
+    return { error: error?.message || 'Could not update your profile.' };
+  }
+  return { user: resolveSupabaseAuthUser(data.user) };
+}
+

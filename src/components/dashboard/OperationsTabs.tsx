@@ -1,0 +1,1108 @@
+import React, { useState } from 'react';
+import { AlertCircle, Check, Loader2, MessageCircle, Printer, RotateCcw, Share2, Upload } from 'lucide-react';
+import { uploadMediaFile } from '../../lib/mediaUpload';
+import { isSupabaseConfigured } from '../../lib/supabase';
+import type {
+  DeliverySettings,
+  OfferTemplate,
+  OfferTemplateType,
+  QRDesignConfig,
+  QRFrameStyle,
+  QRIconName,
+  QRLogoStyle,
+  QRPatternStyle,
+  Shop,
+} from '../../types';
+import { getDefaultQRDesign } from '../../utils/campaigns';
+import {
+  buildOfferWhatsAppMessage,
+  buildWhatsAppLink,
+  getStorefrontUrl,
+} from '../../utils/commerce';
+import { QR_ICON_OPTIONS, QR_STYLE_PRESETS, QRCodeCard, QRIconGlyph } from '../QRCodeCanvas';
+
+/* ------------------ Delivery Rule Engine ------------------ */
+export const DeliveryRulesTab: React.FC<{
+  shop: Shop;
+  onSaveDelivery: (settings: DeliverySettings) => void;
+}> = ({ shop, onSaveDelivery }) => {
+  const [form, setForm] = useState<DeliverySettings>(shop.deliverySettings);
+  const [saved, setSaved] = useState(false);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    onSaveDelivery({
+      ...form,
+      minOrderAmount: Math.max(0, Number(form.minOrderAmount) || 0),
+      freeDeliveryAbove: Math.max(0, Number(form.freeDeliveryAbove) || 0),
+      deliveryFeeBelowThreshold: Math.max(0, Number(form.deliveryFeeBelowThreshold) || 0),
+      estimatedTimeMinutes: Math.max(5, Number(form.estimatedTimeMinutes) || 25),
+    });
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2500);
+  };
+
+  return (
+    <div className="space-y-5 max-w-3xl">
+      <div>
+        <h2 className="text-xl font-bold text-slate-900">Custom Delivery Rule Engine</h2>
+        <p className="text-sm text-slate-500 mt-0.5">
+          Configure minimum order amounts, dynamic free-delivery thresholds, and enabled fulfillment modes.
+        </p>
+      </div>
+
+      <form onSubmit={handleSubmit} className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label htmlFor="del-min" className="block text-xs font-semibold text-slate-700 mb-1">
+              Minimum Order Amount (₹)
+            </label>
+            <input
+              id="del-min"
+              type="number"
+              min={0}
+              value={form.minOrderAmount}
+              onChange={(e) => setForm((p) => ({ ...p, minOrderAmount: Number(e.target.value) }))}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#0B6E4F]"
+            />
+          </div>
+          <div>
+            <label htmlFor="del-free" className="block text-xs font-semibold text-slate-700 mb-1">
+              Free Delivery Above (₹)
+            </label>
+            <input
+              id="del-free"
+              type="number"
+              min={0}
+              value={form.freeDeliveryAbove}
+              onChange={(e) => setForm((p) => ({ ...p, freeDeliveryAbove: Number(e.target.value) }))}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#0B6E4F]"
+            />
+          </div>
+          <div>
+            <label htmlFor="del-fee" className="block text-xs font-semibold text-slate-700 mb-1">
+              Delivery Fee Below Threshold (₹)
+            </label>
+            <input
+              id="del-fee"
+              type="number"
+              min={0}
+              value={form.deliveryFeeBelowThreshold}
+              onChange={(e) => setForm((p) => ({ ...p, deliveryFeeBelowThreshold: Number(e.target.value) }))}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#0B6E4F]"
+            />
+          </div>
+          <div>
+            <label htmlFor="del-eta" className="block text-xs font-semibold text-slate-700 mb-1">
+              Estimated Time (minutes)
+            </label>
+            <input
+              id="del-eta"
+              type="number"
+              min={5}
+              value={form.estimatedTimeMinutes}
+              onChange={(e) => setForm((p) => ({ ...p, estimatedTimeMinutes: Number(e.target.value) }))}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#0B6E4F]"
+            />
+          </div>
+        </div>
+
+        <div className="pt-4 border-t border-slate-100 space-y-3">
+          <div className="text-xs font-bold text-slate-800">Fulfillment Modes</div>
+          <label className="flex items-center justify-between p-3 rounded-lg border border-slate-200 cursor-pointer hover:bg-slate-50">
+            <div>
+              <div className="text-sm font-semibold text-slate-900">Home Delivery</div>
+              <div className="text-xs text-slate-500">Applies free delivery threshold &amp; fee rules above</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={form.homeDeliveryEnabled}
+              onChange={(e) => setForm((p) => ({ ...p, homeDeliveryEnabled: e.target.checked }))}
+              className="w-4 h-4 accent-[#0B6E4F]"
+            />
+          </label>
+          <label className="flex items-center justify-between p-3 rounded-lg border border-slate-200 cursor-pointer hover:bg-slate-50">
+            <div>
+              <div className="text-sm font-semibold text-slate-900">Self-Pickup</div>
+              <div className="text-xs text-slate-500">Always zero delivery fee at the store counter</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={form.selfPickupEnabled}
+              onChange={(e) => setForm((p) => ({ ...p, selfPickupEnabled: e.target.checked }))}
+              className="w-4 h-4 accent-[#0B6E4F]"
+            />
+          </label>
+          <label className="flex items-center justify-between p-3 rounded-lg border border-slate-200 cursor-pointer hover:bg-slate-50">
+            <div>
+              <div className="text-sm font-semibold text-slate-900">Dine-In (Table Ordering)</div>
+              <div className="text-xs text-slate-500">Reads ?table=X automatically from restaurant table QRs</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={form.dineInEnabled}
+              onChange={(e) => setForm((p) => ({ ...p, dineInEnabled: e.target.checked }))}
+              className="w-4 h-4 accent-[#0B6E4F]"
+            />
+          </label>
+        </div>
+
+        <div className="flex items-center gap-3 pt-2">
+          <button
+            type="submit"
+            className="rounded-lg bg-[#0B6E4F] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#095a40] cursor-pointer"
+          >
+            Save Delivery Rules
+          </button>
+          {saved && (
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0B6E4F]">
+              <Check className="w-4 h-4" /> Updated live
+            </span>
+          )}
+        </div>
+      </form>
+    </div>
+  );
+};
+
+/* ------------------ Interactive Custom QR Design Studio ------------------ */
+export const QRGeneratorTab: React.FC<{
+  shop: Shop;
+  onUpdateShop: (shop: Shop) => void;
+}> = ({ shop, onUpdateShop }) => {
+  const [tables, setTables] = useState(
+    shop.businessType === 'restaurant' ? Math.max(1, shop.tableCount || 6) : 0
+  );
+  const [design, setDesign] = useState<QRDesignConfig>(() => {
+    const base = getDefaultQRDesign(shop);
+    return shop.qrDesign ? { ...base, ...shop.qrDesign } : base;
+  });
+  const [saved, setSaved] = useState(false);
+  const [logoError, setLogoError] = useState<string | null>(null);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const MAX_LOGO_BYTES = 500 * 1024;
+
+  const handleTablesUpdate = (nextCount: number) => {
+    const safe = Math.min(24, Math.max(0, nextCount));
+    setTables(safe);
+    onUpdateShop({ ...shop, tableCount: safe });
+  };
+
+  const applyPreset = (presetId: string) => {
+    const preset = QR_STYLE_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    setDesign((prev) => ({
+      ...prev,
+      presetId: preset.id,
+      fgColor: preset.fgColor,
+      bgColor: preset.bgColor,
+      frameColor: preset.frameColor,
+      accentColor: preset.accentColor,
+      patternStyle: preset.patternStyle,
+    }));
+  };
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setLogoError('Please choose a valid image file (PNG, JPG, WebP, or SVG).');
+      return;
+    }
+    if (file.size > MAX_LOGO_BYTES) {
+      const sizeKb = Math.round(file.size / 1024);
+      setLogoError(
+        `Logo image is too large (${sizeKb}KB). Please upload an image under 500KB so browser storage stays fast.`
+      );
+      return;
+    }
+    setLogoError(null);
+
+    if (isSupabaseConfigured) {
+      setUploadingLogo(true);
+      try {
+        const res = await uploadMediaFile(file, 'logos', shop.slug, MAX_LOGO_BYTES);
+        setDesign((prev) => ({
+          ...prev,
+          logoStyle: 'image',
+          logoImageUrl: res.url,
+          showCenterLogo: true,
+        }));
+      } catch (err) {
+        setLogoError(
+          err instanceof Error ? err.message : 'Logo upload failed. Please try another file.'
+        );
+      } finally {
+        setUploadingLogo(false);
+      }
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setDesign((prev) => ({
+          ...prev,
+          logoStyle: 'image',
+          logoImageUrl: reader.result as string,
+          showCenterLogo: true,
+        }));
+      }
+    };
+    reader.onerror = () => {
+      setLogoError('Could not read the selected image. Please try another file.');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveDesign = () => {
+    onUpdateShop({ ...shop, qrDesign: design });
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2400);
+  };
+
+  const handleResetDesign = () => {
+    const def = getDefaultQRDesign(shop);
+    setDesign(def);
+    onUpdateShop({ ...shop, qrDesign: def });
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2000);
+  };
+
+  const patternOptions: Array<{ id: QRPatternStyle; label: string }> = [
+    { id: 'square', label: 'Square' },
+    { id: 'rounded', label: 'Rounded' },
+    { id: 'dots', label: 'Dots' },
+    { id: 'diamond', label: 'Diamond' },
+  ];
+
+  const frameOptions: Array<{ id: QRFrameStyle; label: string }> = [
+    { id: 'clean', label: 'Clean' },
+    { id: 'poster', label: 'Poster' },
+    { id: 'badge', label: 'Bold Badge' },
+    { id: 'standee', label: 'Table Standee' },
+  ];
+
+  const logoModes: Array<{ id: QRLogoStyle; label: string }> = [
+    { id: 'icon', label: 'Shop Icon' },
+    { id: 'monogram', label: 'Monogram' },
+    { id: 'image', label: 'Upload Logo' },
+  ];
+
+  return (
+    <div className="space-y-8">
+      <div className="no-print flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-bold text-slate-900">Custom QR Code Studio</h2>
+          <p className="text-sm text-slate-500 mt-0.5">
+            Design branded, interactive QR codes for your storefront and every table — saved per store and shared live with customers.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {shop.businessType === 'restaurant' && (
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+              <label htmlFor="qr-table-count">Tables:</label>
+              <input
+                id="qr-table-count"
+                type="number"
+                min={1}
+                max={24}
+                value={tables}
+                onChange={(e) => handleTablesUpdate(Number(e.target.value))}
+                className="w-16 rounded-md border border-slate-200 px-2 py-1.5 text-xs font-mono tabular-nums bg-white"
+              />
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap cursor-pointer"
+          >
+            <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+            Print Posters
+          </button>
+        </div>
+      </div>
+
+      {/* Interactive Designer Split */}
+      <div className="no-print grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Live Preview */}
+        <div className="lg:col-span-5 bg-slate-100/80 border border-slate-200 rounded-2xl p-6 flex flex-col items-center">
+          <div className="text-xs font-semibold text-slate-500 mb-3 self-start">
+            Live Preview · Storefront QR
+          </div>
+          <div className="w-full max-w-[330px]">
+            <QRCodeCard
+              value={getStorefrontUrl(shop.slug)}
+              label={shop.name}
+              sublabel={
+                shop.businessType === 'restaurant'
+                  ? 'Menu · Dine-In · Delivery'
+                  : 'Home Delivery · Self-Pickup'
+              }
+              upiId={shop.upiId}
+              design={design}
+              size={196}
+              downloadName={`${shop.slug}-custom-qr.png`}
+            />
+          </div>
+        </div>
+
+        {/* Customization Controls */}
+        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
+          {/* Presets */}
+          <div>
+            <div className="text-xs font-bold text-slate-800 mb-2.5">Decorative Theme Presets</div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {QR_STYLE_PRESETS.map((preset) => {
+                const active = design.presetId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => applyPreset(preset.id)}
+                    className={`rounded-xl border p-2 text-left transition-colors cursor-pointer ${
+                      active
+                        ? 'border-slate-900 bg-slate-50 ring-1 ring-slate-900'
+                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1 mb-1.5">
+                      <span
+                        className="w-3.5 h-3.5 rounded-full border border-slate-200 shrink-0"
+                        style={{ backgroundColor: preset.fgColor }}
+                        aria-hidden="true"
+                      />
+                      <span
+                        className="w-3.5 h-3.5 rounded-full border border-slate-200 shrink-0"
+                        style={{ backgroundColor: preset.accentColor }}
+                        aria-hidden="true"
+                      />
+                      <span
+                        className="w-3.5 h-3.5 rounded-full border border-slate-200 shrink-0"
+                        style={{ backgroundColor: preset.bgColor }}
+                        aria-hidden="true"
+                      />
+                    </div>
+                    <div className="text-[11px] font-semibold text-slate-900 leading-tight truncate">
+                      {preset.name}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Shop Logo / Emblem Above QR */}
+          <div className="space-y-3 pt-1 border-t border-slate-100">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2">
+              <div className="text-xs font-bold text-slate-800">Shop Logo &amp; Emblem (Above QR)</div>
+              <div className="inline-flex p-1 bg-slate-100 rounded-lg gap-1 self-start">
+                {logoModes.map((mode) => (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() => setDesign((p) => ({ ...p, logoStyle: mode.id }))}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                      (design.logoStyle || 'icon') === mode.id
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {(design.logoStyle || 'icon') === 'icon' && (
+              <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
+                {QR_ICON_OPTIONS.map((opt) => {
+                  const selected = (design.iconName || 'store') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setDesign((p) => ({ ...p, iconName: opt.id as QRIconName }))}
+                      className={`flex flex-col items-center justify-center gap-1 rounded-lg border py-2 px-1 text-[10px] font-semibold transition-colors cursor-pointer ${
+                        selected
+                          ? 'border-slate-900 bg-slate-900 text-white'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <QRIconGlyph name={opt.id} className="w-4 h-4" />
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {design.logoStyle === 'image' && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="inline-flex items-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer">
+                    {uploadingLogo ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                    {uploadingLogo ? 'Uploading logo...' : 'Choose Logo Image (max 500KB)'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={uploadingLogo}
+                      onChange={handleLogoUpload}
+                      className="sr-only"
+                    />
+                  </label>
+                  {design.logoImageUrl && (
+                    <div className="flex items-center gap-2 text-xs text-slate-600">
+                      <img
+                        src={design.logoImageUrl}
+                        alt="Uploaded logo preview"
+                        className="w-8 h-8 rounded-full object-cover border border-slate-200"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLogoError(null);
+                          setDesign((p) => ({ ...p, logoImageUrl: undefined, logoStyle: 'icon' }));
+                        }}
+                        className="text-red-600 hover:underline font-medium cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  )}
+                </div>
+                {logoError && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" aria-hidden="true" />
+                    <span>{logoError}</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Pattern & Frame Style */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <div className="text-xs font-bold text-slate-800 mb-2">Decorative QR Pattern</div>
+              <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-lg">
+                {patternOptions.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setDesign((p) => ({ ...p, patternStyle: opt.id, presetId: 'custom' }))}
+                    className={`py-2 px-2 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                      design.patternStyle === opt.id
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="text-xs font-bold text-slate-800 mb-2">Standee Frame Style</div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {frameOptions.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setDesign((p) => ({ ...p, frameStyle: opt.id }))}
+                    className={`py-2 px-2.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                      design.frameStyle === opt.id
+                        ? 'border-slate-900 bg-slate-900 text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Colors (4 controls including Ornament Accent) */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div>
+              <label htmlFor="qr-fg-color" className="block text-xs font-semibold text-slate-700 mb-1">
+                QR Color
+              </label>
+              <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-2 py-1.5">
+                <input
+                  id="qr-fg-color"
+                  type="color"
+                  value={design.fgColor}
+                  onChange={(e) => setDesign((p) => ({ ...p, fgColor: e.target.value, presetId: 'custom' }))}
+                  className="w-6 h-6 rounded border-0 bg-transparent cursor-pointer shrink-0"
+                />
+                <span className="text-[10px] font-mono text-slate-600 truncate">{design.fgColor}</span>
+              </div>
+            </div>
+            <div>
+              <label htmlFor="qr-accent-color" className="block text-xs font-semibold text-slate-700 mb-1">
+                Ornament Gold
+              </label>
+              <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-2 py-1.5">
+                <input
+                  id="qr-accent-color"
+                  type="color"
+                  value={design.accentColor || design.fgColor}
+                  onChange={(e) => setDesign((p) => ({ ...p, accentColor: e.target.value, presetId: 'custom' }))}
+                  className="w-6 h-6 rounded border-0 bg-transparent cursor-pointer shrink-0"
+                />
+                <span className="text-[10px] font-mono text-slate-600 truncate">
+                  {design.accentColor || design.fgColor}
+                </span>
+              </div>
+            </div>
+            <div>
+              <label htmlFor="qr-bg-color" className="block text-xs font-semibold text-slate-700 mb-1">
+                Background
+              </label>
+              <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-2 py-1.5">
+                <input
+                  id="qr-bg-color"
+                  type="color"
+                  value={design.bgColor}
+                  onChange={(e) => setDesign((p) => ({ ...p, bgColor: e.target.value, presetId: 'custom' }))}
+                  className="w-6 h-6 rounded border-0 bg-transparent cursor-pointer shrink-0"
+                />
+                <span className="text-[10px] font-mono text-slate-600 truncate">{design.bgColor}</span>
+              </div>
+            </div>
+            <div>
+              <label htmlFor="qr-frame-color" className="block text-xs font-semibold text-slate-700 mb-1">
+                Frame Color
+              </label>
+              <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-2 py-1.5">
+                <input
+                  id="qr-frame-color"
+                  type="color"
+                  value={design.frameColor}
+                  onChange={(e) => setDesign((p) => ({ ...p, frameColor: e.target.value, presetId: 'custom' }))}
+                  className="w-6 h-6 rounded border-0 bg-transparent cursor-pointer shrink-0"
+                />
+                <span className="text-[10px] font-mono text-slate-600 truncate">{design.frameColor}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Copy above & below QR */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label htmlFor="qr-welcome-line" className="block text-xs font-semibold text-slate-700 mb-1">
+                Top Characters / Tagline
+              </label>
+              <input
+                id="qr-welcome-line"
+                type="text"
+                maxLength={42}
+                value={design.welcomeLine || ''}
+                onChange={(e) => setDesign((p) => ({ ...p, welcomeLine: e.target.value }))}
+                placeholder="★ WELCOME TO OUR TABLE ★"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs focus:outline-none focus:border-[#0B6E4F]"
+              />
+            </div>
+            <div>
+              <label htmlFor="qr-header-text" className="block text-xs font-semibold text-slate-700 mb-1">
+                Ribbon Callout Text
+              </label>
+              <input
+                id="qr-header-text"
+                type="text"
+                maxLength={32}
+                value={design.headerText}
+                onChange={(e) => setDesign((p) => ({ ...p, headerText: e.target.value }))}
+                placeholder="SCAN TO ORDER"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs focus:outline-none focus:border-[#0B6E4F]"
+              />
+            </div>
+            <div>
+              <label htmlFor="qr-cta-text" className="block text-xs font-semibold text-slate-700 mb-1">
+                Footer Call-To-Action
+              </label>
+              <input
+                id="qr-cta-text"
+                type="text"
+                maxLength={42}
+                value={design.ctaText}
+                onChange={(e) => setDesign((p) => ({ ...p, ctaText: e.target.value }))}
+                placeholder="Fast Delivery · 0% Fee UPI"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs focus:outline-none focus:border-[#0B6E4F]"
+              />
+            </div>
+          </div>
+
+          {/* Display Toggles */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+            <label className="flex items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-2 text-[11px] font-semibold text-slate-800 cursor-pointer hover:bg-slate-50">
+              <input
+                type="checkbox"
+                checked={design.showDecorations !== false}
+                onChange={(e) => setDesign((p) => ({ ...p, showDecorations: e.target.checked }))}
+                className="w-3.5 h-3.5 accent-[#0B6E4F]"
+              />
+              Ornaments
+            </label>
+            <label className="flex items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-2 text-[11px] font-semibold text-slate-800 cursor-pointer hover:bg-slate-50">
+              <input
+                type="checkbox"
+                checked={design.showCenterLogo}
+                onChange={(e) => setDesign((p) => ({ ...p, showCenterLogo: e.target.checked }))}
+                className="w-3.5 h-3.5 accent-[#0B6E4F]"
+              />
+              Center Emblem
+            </label>
+            <label className="flex items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-2 text-[11px] font-semibold text-slate-800 cursor-pointer hover:bg-slate-50">
+              <input
+                type="checkbox"
+                checked={design.showStoreName}
+                onChange={(e) => setDesign((p) => ({ ...p, showStoreName: e.target.checked }))}
+                className="w-3.5 h-3.5 accent-[#0B6E4F]"
+              />
+              Shop Name
+            </label>
+            <label className="flex items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-2 text-[11px] font-semibold text-slate-800 cursor-pointer hover:bg-slate-50">
+              <input
+                type="checkbox"
+                checked={design.showUpiNote}
+                onChange={(e) => setDesign((p) => ({ ...p, showUpiNote: e.target.checked }))}
+                className="w-3.5 h-3.5 accent-[#0B6E4F]"
+              />
+              UPI Note
+            </label>
+          </div>
+
+          <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleSaveDesign}
+                className="rounded-lg bg-[#0B6E4F] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#095a40] cursor-pointer"
+              >
+                Save Design to Store
+              </button>
+              <button
+                type="button"
+                onClick={handleResetDesign}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                Reset
+              </button>
+            </div>
+            {saved && (
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0B6E4F]">
+                <Check className="w-4 h-4" /> Applied to storefront &amp; all tables
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Storefront + Table QR Poster Gallery */}
+      <div className="space-y-4">
+        <div className="no-print">
+          <h3 className="text-base font-bold text-slate-900">
+            Ready-To-Print QR Posters ({tables > 0 ? tables + 1 : 1})
+          </h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Every counter poster and table QR automatically inherits your custom design above.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          <QRCodeCard
+            value={getStorefrontUrl(shop.slug)}
+            label={shop.name}
+            sublabel="Main Storefront · Home Delivery & Pickup"
+            upiId={shop.upiId}
+            design={design}
+            downloadName={`${shop.slug}-storefront-qr.png`}
+          />
+          {Array.from({ length: tables }).map((_, idx) => {
+            const tableNum = String(idx + 1);
+            return (
+              <QRCodeCard
+                key={tableNum}
+                value={getStorefrontUrl(shop.slug, tableNum)}
+                label={`${shop.name} — Table ${tableNum}`}
+                sublabel="Dine-In Menu · Auto-fills Table Number"
+                upiId={shop.upiId}
+                design={design}
+                downloadName={`${shop.slug}-table-${tableNum}-qr.png`}
+              />
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ------------------ Offers & WhatsApp Marketing ------------------ */
+const TEMPLATE_PRESETS: Record<OfferTemplateType, { title: string; body: string }> = {
+  festival: {
+    title: 'Festival Discount',
+    body: 'Festive offer at {SHOP_NAME}! Get {DISCOUNT} off your order with code {CODE}. Order directly: {LINK}',
+  },
+  weekend_combo: {
+    title: 'Weekend Combo',
+    body: 'Weekend special from {SHOP_NAME}: enjoy {DISCOUNT} off combos using code {CODE}. Browse now: {LINK}',
+  },
+  free_delivery: {
+    title: 'Free Delivery Alert',
+    body: 'Order now from {SHOP_NAME} and unlock FREE doorstep delivery on qualifying orders! Use {CODE}: {LINK}',
+  },
+  new_stock: {
+    title: 'New Stock Arrival',
+    body: 'Fresh stock just arrived at {SHOP_NAME}! Enjoy {DISCOUNT} off today with code {CODE}. Shop here: {LINK}',
+  },
+};
+
+export const OffersTab: React.FC<{
+  shop: Shop;
+  offers: OfferTemplate[];
+  onSaveOffer: (offer: OfferTemplate) => void;
+}> = ({ shop, offers, onSaveOffer }) => {
+  const [selectedType, setSelectedType] = useState<OfferTemplateType>('festival');
+  const [discountPercent, setDiscountPercent] = useState(15);
+  const [promoCode, setPromoCode] = useState('SAVE15');
+  const [messageBody, setMessageBody] = useState(TEMPLATE_PRESETS.festival.body);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const storeUrl = getStorefrontUrl(shop.slug);
+  const previewMessage = buildOfferWhatsAppMessage(
+    shop.name,
+    storeUrl,
+    messageBody,
+    discountPercent,
+    promoCode
+  );
+
+  const handleSelectPreset = (type: OfferTemplateType) => {
+    setSelectedType(type);
+    const existing = offers.find((o) => o.templateType === type);
+    if (existing) {
+      setDiscountPercent(existing.discountPercent);
+      setPromoCode(existing.promoCode);
+      setMessageBody(existing.messageBody);
+    } else {
+      setMessageBody(TEMPLATE_PRESETS[type].body);
+    }
+  };
+
+  const handleSave = () => {
+    const existing = offers.find((o) => o.templateType === selectedType);
+    onSaveOffer({
+      id: existing?.id || `off-${Date.now()}`,
+      shopId: shop.id,
+      templateType: selectedType,
+      title: TEMPLATE_PRESETS[selectedType].title,
+      discountPercent,
+      promoCode: promoCode.trim().toUpperCase(),
+      messageBody,
+      isActive: true,
+    });
+    setCopiedId('saved');
+    setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(previewMessage);
+      setCopiedId('copied');
+      setTimeout(() => setCopiedId(null), 2000);
+    } catch {
+      // Clipboard fallback ignored
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-xl font-bold text-slate-900">Offers &amp; WhatsApp Marketing</h2>
+        <p className="text-sm text-slate-500 mt-0.5">
+          Pick a pre-built campaign template, set your discount and promo code, and share directly on WhatsApp with your storefront link attached.
+        </p>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        {(Object.keys(TEMPLATE_PRESETS) as OfferTemplateType[]).map((type) => (
+          <button
+            key={type}
+            type="button"
+            onClick={() => handleSelectPreset(type)}
+            className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+              selectedType === type
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            {TEMPLATE_PRESETS[type].title}
+          </button>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="offer-discount" className="block text-xs font-semibold text-slate-700 mb-1">
+                Discount (%)
+              </label>
+              <input
+                id="offer-discount"
+                type="number"
+                min={0}
+                max={90}
+                value={discountPercent}
+                onChange={(e) => setDiscountPercent(Number(e.target.value))}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#0B6E4F]"
+              />
+            </div>
+            <div>
+              <label htmlFor="offer-code" className="block text-xs font-semibold text-slate-700 mb-1">
+                Promo Code
+              </label>
+              <input
+                id="offer-code"
+                type="text"
+                value={promoCode}
+                onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
+              />
+            </div>
+          </div>
+          <div>
+            <label htmlFor="offer-body" className="block text-xs font-semibold text-slate-700 mb-1">
+              Message Template
+            </label>
+            <textarea
+              id="offer-body"
+              rows={4}
+              value={messageBody}
+              onChange={(e) => setMessageBody(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+            />
+            <p className="mt-1 text-[11px] text-slate-400">
+              Variables: {'{SHOP_NAME}'}, {'{DISCOUNT}'}, {'{CODE}'}, {'{LINK}'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={handleSave}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+            >
+              {copiedId === 'saved' ? 'Saved Template' : 'Save Template'}
+            </button>
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+              {copiedId === 'copied' ? 'Copied Message' : 'Copy Text'}
+            </button>
+          </div>
+        </div>
+
+        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between">
+          <div>
+            <div className="text-xs font-bold text-slate-700 mb-3">WhatsApp Preview</div>
+            <div className="rounded-xl bg-[#ECFDF5] border border-emerald-200 p-4 text-sm text-slate-800 whitespace-pre-wrap leading-relaxed">
+              {previewMessage}
+            </div>
+          </div>
+          <a
+            href={buildWhatsAppLink('', previewMessage)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-5 w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#16A34A] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#15803D] transition-colors"
+          >
+            <MessageCircle className="w-4 h-4" aria-hidden="true" />
+            Share on WhatsApp
+          </a>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ------------------ Store Settings ------------------ */
+export const StoreSettingsTab: React.FC<{
+  shop: Shop;
+  onUpdateShop: (shop: Shop) => void;
+}> = ({ shop, onUpdateShop }) => {
+  const [name, setName] = useState(shop.name);
+  const [tagline, setTagline] = useState(shop.tagline);
+  const [themeColor, setThemeColor] = useState(shop.themeColor);
+  const [phoneWhatsApp, setPhoneWhatsApp] = useState(shop.phoneWhatsApp);
+  const [upiId, setUpiId] = useState(shop.upiId);
+  const [address, setAddress] = useState(shop.address);
+  const [isOpen, setIsOpen] = useState(shop.isOpen);
+  const [saved, setSaved] = useState(false);
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    onUpdateShop({
+      ...shop,
+      name: name.trim() || shop.name,
+      tagline: tagline.trim(),
+      themeColor,
+      phoneWhatsApp: phoneWhatsApp.trim(),
+      upiId: upiId.trim(),
+      address: address.trim(),
+      isOpen,
+    });
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2500);
+  };
+
+  return (
+    <div className="space-y-5 max-w-2xl">
+      <div>
+        <h2 className="text-xl font-bold text-slate-900">Store Settings</h2>
+        <p className="text-sm text-slate-500 mt-0.5">
+          Branding, WhatsApp order alerts, direct UPI ID, and live store Open/Closed status.
+        </p>
+      </div>
+
+      <form onSubmit={handleSave} className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+        <div className="flex items-center justify-between p-3.5 rounded-lg border border-slate-200 bg-slate-50">
+          <div>
+            <div className="text-sm font-bold text-slate-900">
+              Store is currently {isOpen ? 'Open' : 'Closed'}
+            </div>
+            <div className="text-xs text-slate-500">
+              When closed, customers can browse the catalog but cannot place new orders.
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !isOpen;
+              setIsOpen(next);
+              onUpdateShop({ ...shop, isOpen: next });
+            }}
+            className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              isOpen
+                ? 'bg-[#0B6E4F] text-white hover:bg-[#095a40]'
+                : 'bg-slate-800 text-white hover:bg-slate-700'
+            }`}
+          >
+            {isOpen ? 'Mark Closed' : 'Mark Open'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label htmlFor="st-name" className="block text-xs font-semibold text-slate-700 mb-1">
+              Store Name
+            </label>
+            <input
+              id="st-name"
+              type="text"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+            />
+          </div>
+          <div>
+            <label htmlFor="st-color" className="block text-xs font-semibold text-slate-700 mb-1">
+              Brand Accent Color
+            </label>
+            <input
+              id="st-color"
+              type="color"
+              value={themeColor}
+              onChange={(e) => setThemeColor(e.target.value)}
+              className="w-full h-9 rounded-lg border border-slate-200 px-1 py-1 bg-white cursor-pointer"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label htmlFor="st-tagline" className="block text-xs font-semibold text-slate-700 mb-1">
+            Tagline
+          </label>
+          <input
+            id="st-tagline"
+            type="text"
+            value={tagline}
+            onChange={(e) => setTagline(e.target.value)}
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label htmlFor="st-phone" className="block text-xs font-semibold text-slate-700 mb-1">
+              Phone / WhatsApp Number
+            </label>
+            <input
+              id="st-phone"
+              type="tel"
+              value={phoneWhatsApp}
+              onChange={(e) => setPhoneWhatsApp(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
+            />
+          </div>
+          <div>
+            <label htmlFor="st-upi" className="block text-xs font-semibold text-slate-700 mb-1">
+              Shop UPI ID (0% Commission)
+            </label>
+            <input
+              id="st-upi"
+              type="text"
+              value={upiId}
+              onChange={(e) => setUpiId(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label htmlFor="st-address" className="block text-xs font-semibold text-slate-700 mb-1">
+            Store Address
+          </label>
+          <input
+            id="st-address"
+            type="text"
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+          />
+        </div>
+
+        <div className="flex items-center gap-3 pt-2">
+          <button
+            type="submit"
+            className="rounded-lg bg-[#0B6E4F] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#095a40] cursor-pointer"
+          >
+            Save Store Settings
+          </button>
+          {saved && (
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0B6E4F]">
+              <Check className="w-4 h-4" /> Saved
+            </span>
+          )}
+        </div>
+      </form>
+    </div>
+  );
+};

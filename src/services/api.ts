@@ -1,0 +1,958 @@
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import type {
+  Campaign,
+  DeliverySettings,
+  FulfillmentType,
+  LoyaltyAccount,
+  LoyaltySettings,
+  OfferTemplate,
+  Order,
+  OrderItemSnapshot,
+  OrderStatus,
+  PaymentMethod,
+  Product,
+  QRDesignConfig,
+  Shop,
+} from '../types';
+import {
+  calculateDelivery,
+  calculateLoyalty,
+  generateOrderCode,
+  normalizePhone,
+} from '../utils/commerce';
+import { computeAdminOverview, type AdminOverviewMetrics } from '../utils/adminMetrics';
+
+const DEFAULT_DELIVERY_SETTINGS: DeliverySettings = {
+  minOrderAmount: 0,
+  freeDeliveryAbove: 500,
+  deliveryFeeBelowThreshold: 30,
+  homeDeliveryEnabled: true,
+  selfPickupEnabled: true,
+  dineInEnabled: false,
+  estimatedTimeMinutes: 25,
+};
+
+const DEFAULT_LOYALTY_SETTINGS: LoyaltySettings = {
+  enabled: true,
+  pointsPer100: 5,
+  pointValueInr: 1,
+  minPointsToRedeem: 20,
+  maxRedeemPercent: 25,
+};
+
+/* ------------------ Safe Row Mappers (snake_case <-> camelCase) ------------------ */
+
+type Row = Record<string, unknown>;
+
+function toNum(value: unknown, fallback = 0): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+export function mapDeliverySettingsRow(row?: Row | null): DeliverySettings {
+  if (!row) return { ...DEFAULT_DELIVERY_SETTINGS };
+  return {
+    minOrderAmount: toNum(row.min_order_amount, DEFAULT_DELIVERY_SETTINGS.minOrderAmount),
+    freeDeliveryAbove: toNum(row.free_delivery_above, DEFAULT_DELIVERY_SETTINGS.freeDeliveryAbove),
+    deliveryFeeBelowThreshold: toNum(
+      row.delivery_fee_below_threshold,
+      DEFAULT_DELIVERY_SETTINGS.deliveryFeeBelowThreshold
+    ),
+    homeDeliveryEnabled:
+      typeof row.home_delivery_enabled === 'boolean'
+        ? row.home_delivery_enabled
+        : DEFAULT_DELIVERY_SETTINGS.homeDeliveryEnabled,
+    selfPickupEnabled:
+      typeof row.self_pickup_enabled === 'boolean'
+        ? row.self_pickup_enabled
+        : DEFAULT_DELIVERY_SETTINGS.selfPickupEnabled,
+    dineInEnabled:
+      typeof row.dine_in_enabled === 'boolean'
+        ? row.dine_in_enabled
+        : DEFAULT_DELIVERY_SETTINGS.dineInEnabled,
+    estimatedTimeMinutes: Math.max(
+      1,
+      toNum(row.estimated_time_minutes, DEFAULT_DELIVERY_SETTINGS.estimatedTimeMinutes)
+    ),
+  };
+}
+
+export function mapLoyaltySettingsRow(row?: Row | null): LoyaltySettings {
+  if (!row) return { ...DEFAULT_LOYALTY_SETTINGS };
+  return {
+    enabled: typeof row.enabled === 'boolean' ? row.enabled : DEFAULT_LOYALTY_SETTINGS.enabled,
+    pointsPer100: toNum(row.points_per_100, DEFAULT_LOYALTY_SETTINGS.pointsPer100),
+    pointValueInr: Math.max(0.01, toNum(row.point_value_inr, DEFAULT_LOYALTY_SETTINGS.pointValueInr)),
+    minPointsToRedeem: Math.max(
+      0,
+      Math.floor(toNum(row.min_points_to_redeem, DEFAULT_LOYALTY_SETTINGS.minPointsToRedeem))
+    ),
+    maxRedeemPercent: Math.min(
+      100,
+      Math.max(1, Math.floor(toNum(row.max_redeem_percent, DEFAULT_LOYALTY_SETTINGS.maxRedeemPercent)))
+    ),
+  };
+}
+
+export function mapShopRow(
+  row: Row,
+  deliveryRow?: Row | null,
+  loyaltyRow?: Row | null
+): Shop {
+  const joinedDelivery = Array.isArray(row.delivery_settings)
+    ? (row.delivery_settings[0] as Row | undefined)
+    : (row.delivery_settings as Row | undefined);
+  const joinedLoyalty = Array.isArray(row.loyalty_settings)
+    ? (row.loyalty_settings[0] as Row | undefined)
+    : (row.loyalty_settings as Row | undefined);
+  const rawQr = row.qr_design as QRDesignConfig | undefined;
+
+  return {
+    id: String(row.id || ''),
+    slug: String(row.slug || ''),
+    name: String(row.name || ''),
+    tagline: String(row.tagline || ''),
+    businessType: row.business_type === 'restaurant' ? 'restaurant' : 'retail',
+    themeColor: String(row.theme_color || '#0B6E4F'),
+    heroImageUrl: row.hero_image_url ? String(row.hero_image_url) : undefined,
+    phoneWhatsApp: String(row.phone_whatsapp || ''),
+    upiId: String(row.upi_id || ''),
+    address: String(row.address || ''),
+    isOpen: Boolean(row.is_open),
+    status: row.status === 'paused' ? 'paused' : 'active',
+    plan:
+      row.plan === 'monthly' || row.plan === 'yearly' ? row.plan : 'trial',
+    tableCount: Math.max(0, Math.floor(toNum(row.table_count, 0))),
+    deliverySettings: mapDeliverySettingsRow(deliveryRow ?? joinedDelivery),
+    loyaltySettings: mapLoyaltySettingsRow(loyaltyRow ?? joinedLoyalty),
+    qrDesign:
+      rawQr && typeof rawQr === 'object' && Object.keys(rawQr).length > 0 ? rawQr : undefined,
+    createdAt: String(row.created_at || new Date().toISOString()),
+  };
+}
+
+export function mapProductRow(row: Row): Product {
+  return {
+    id: String(row.id || ''),
+    shopId: String(row.shop_id || ''),
+    category: String(row.category || 'General'),
+    name: String(row.name || ''),
+    description: String(row.description || ''),
+    price: toNum(row.price, 0),
+    unit: String(row.unit || '1 pc'),
+    imageUrl: row.image_url ? String(row.image_url) : undefined,
+    dietary:
+      row.dietary === 'veg' || row.dietary === 'non_veg' ? row.dietary : 'na',
+    inStock: Boolean(row.in_stock),
+    isBestseller: Boolean(row.is_bestseller),
+  };
+}
+
+export function mapOfferRow(row: Row): OfferTemplate {
+  const type = String(row.template_type || 'festival');
+  return {
+    id: String(row.id || ''),
+    shopId: String(row.shop_id || ''),
+    templateType:
+      type === 'weekend_combo' || type === 'free_delivery' || type === 'new_stock'
+        ? type
+        : 'festival',
+    title: String(row.title || ''),
+    discountPercent: toNum(row.discount_percent, 0),
+    promoCode: String(row.promo_code || ''),
+    messageBody: String(row.message_body || ''),
+    isActive: Boolean(row.is_active),
+  };
+}
+
+export function mapOrderRow(row: Row): Order {
+  const rawItems = Array.isArray(row.items) ? (row.items as OrderItemSnapshot[]) : [];
+  const rawStatus = String(row.status || 'new');
+  const status: OrderStatus =
+    rawStatus === 'preparing' ||
+    rawStatus === 'out_for_delivery' ||
+    rawStatus === 'delivered' ||
+    rawStatus === 'cancelled'
+      ? rawStatus
+      : 'new';
+  const rawFulfill = String(row.fulfillment_type || 'home_delivery');
+  const fulfillmentType: FulfillmentType =
+    rawFulfill === 'self_pickup' || rawFulfill === 'dine_in' ? rawFulfill : 'home_delivery';
+  const paymentMethod: PaymentMethod = row.payment_method === 'upi' ? 'upi' : 'cod';
+
+  return {
+    id: String(row.id || ''),
+    orderCode: String(row.order_code || ''),
+    shopId: String(row.shop_id || ''),
+    customerName: String(row.customer_name || ''),
+    customerPhone: String(row.customer_phone || ''),
+    customerAddress: String(row.customer_address || ''),
+    tableNumber: row.table_number ? String(row.table_number) : undefined,
+    fulfillmentType,
+    paymentMethod,
+    status,
+    items: rawItems.map((item) => ({
+      productId: String(item.productId || ''),
+      name: String(item.name || ''),
+      price: toNum(item.price, 0),
+      quantity: Math.max(1, Math.floor(toNum(item.quantity, 1))),
+      unit: String(item.unit || ''),
+      dietary:
+        item.dietary === 'veg' || item.dietary === 'non_veg' ? item.dietary : 'na',
+    })),
+    subtotal: toNum(row.subtotal, 0),
+    deliveryFee: toNum(row.delivery_fee, 0),
+    loyaltyPointsRedeemed: Math.max(0, Math.floor(toNum(row.loyalty_points_redeemed, 0))),
+    loyaltyDiscount: toNum(row.loyalty_discount, 0),
+    loyaltyPointsEarned: Math.max(0, Math.floor(toNum(row.loyalty_points_earned, 0))),
+    totalAmount: toNum(row.total_amount, 0),
+    notes: row.notes ? String(row.notes) : undefined,
+    createdAt: String(row.created_at || new Date().toISOString()),
+  };
+}
+
+export function mapCampaignRow(row: Row): Campaign {
+  return {
+    id: String(row.id || ''),
+    shopId: String(row.shop_id || ''),
+    shopSlug: String(row.shop_slug || ''),
+    shopName: String(row.shop_name || ''),
+    title: String(row.title || ''),
+    subtitle: String(row.subtitle || ''),
+    label: String(row.label || 'Featured'),
+    ctaText: String(row.cta_text || 'Visit Store'),
+    accentColor: String(row.accent_color || '#0B6E4F'),
+    imageUrl: row.image_url ? String(row.image_url) : undefined,
+    billingType: row.billing_type === 'subscription' ? 'subscription' : 'paid',
+    amountCharged: toNum(row.amount_charged, 0),
+    paymentStatus:
+      row.payment_status === 'paid' || row.payment_status === 'included'
+        ? row.payment_status
+        : 'pending',
+    durationDays: Math.max(1, Math.floor(toNum(row.duration_days, 14))),
+    startDate: String(row.start_date || new Date().toISOString().slice(0, 10)),
+    endDate: String(row.end_date || new Date().toISOString().slice(0, 10)),
+    isActive: Boolean(row.is_active),
+    sortOrder: Math.floor(toNum(row.sort_order, 0)),
+    createdAt: String(row.created_at || new Date().toISOString()),
+  };
+}
+
+export function mapLoyaltyAccountRow(row: Row): LoyaltyAccount {
+  return {
+    shopId: String(row.shop_id || ''),
+    customerPhone: String(row.customer_phone || ''),
+    customerName: String(row.customer_name || ''),
+    pointsBalance: Math.max(0, Math.floor(toNum(row.points_balance, 0))),
+    lifetimeEarned: Math.max(0, Math.floor(toNum(row.lifetime_earned, 0))),
+    lifetimeRedeemed: Math.max(0, Math.floor(toNum(row.lifetime_redeemed, 0))),
+    transactions: [],
+    updatedAt: String(row.updated_at || new Date().toISOString()),
+  };
+}
+
+/* ------------------ Pure Server-Side Safety Recalculation ------------------ */
+
+export interface SafeOrderInput {
+  authoritativeProducts: Product[];
+  requestedItems: Array<{ productId: string; quantity: number }>;
+  deliverySettings: DeliverySettings;
+  loyaltySettings: LoyaltySettings;
+  fulfillmentType: FulfillmentType;
+  availableLoyaltyPoints: number;
+  requestedRedeemPoints: number;
+}
+
+export interface SafeOrderTotals {
+  items: OrderItemSnapshot[];
+  subtotal: number;
+  deliveryFee: number;
+  loyaltyPointsRedeemed: number;
+  loyaltyDiscount: number;
+  loyaltyPointsEarned: number;
+  totalAmount: number;
+}
+
+/**
+ * Recomputes order subtotal, delivery fee, loyalty discount, points earned,
+ * and final total strictly from authoritative catalog prices and store rules.
+ * Throws if any requested product does not exist or is out of stock.
+ */
+export function computeSafeOrderTotals(input: SafeOrderInput): SafeOrderTotals {
+  const catalogById = new Map(input.authoritativeProducts.map((p) => [p.id, p]));
+  const items: OrderItemSnapshot[] = [];
+  let subtotal = 0;
+
+  for (const req of input.requestedItems) {
+    const qty = Math.floor(req.quantity);
+    if (!Number.isFinite(qty) || qty <= 0) continue;
+    const product = catalogById.get(req.productId);
+    if (!product) {
+      throw new Error('One or more items in your cart are no longer available.');
+    }
+    if (!product.inStock) {
+      throw new Error(`"${product.name}" is currently out of stock.`);
+    }
+    const unitPrice = Math.max(0, product.price);
+    subtotal += unitPrice * qty;
+    items.push({
+      productId: product.id,
+      name: product.name,
+      price: unitPrice,
+      quantity: qty,
+      unit: product.unit,
+      dietary: product.dietary,
+    });
+  }
+
+  if (items.length === 0) {
+    throw new Error('Your cart is empty.');
+  }
+
+  const deliveryCalc = calculateDelivery(subtotal, input.deliverySettings, input.fulfillmentType);
+  if (!deliveryCalc.meetsMinOrder) {
+    throw new Error(
+      `Minimum order amount for delivery is ₹${Math.round(input.deliverySettings.minOrderAmount)}.`
+    );
+  }
+
+  const loyaltyCalc = calculateLoyalty(
+    subtotal,
+    deliveryCalc.deliveryFee,
+    input.availableLoyaltyPoints,
+    input.requestedRedeemPoints,
+    input.loyaltySettings
+  );
+
+  return {
+    items,
+    subtotal: Math.round(subtotal),
+    deliveryFee: Math.round(deliveryCalc.deliveryFee),
+    loyaltyPointsRedeemed: loyaltyCalc.redeemedPoints,
+    loyaltyDiscount: Math.round(loyaltyCalc.discountInr),
+    loyaltyPointsEarned: loyaltyCalc.pointsToEarn,
+    totalAmount: Math.round(loyaltyCalc.finalPayable),
+  };
+}
+
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+}
+
+/* ------------------ 1. Public Storefront & Hydration ------------------ */
+
+export interface StorefrontPayload {
+  shop: Shop;
+  products: Product[];
+  offers: OfferTemplate[];
+}
+
+export async function fetchStorefrontBySlug(slug: string): Promise<StorefrontPayload | null> {
+  if (!isSupabaseConfigured || !supabase) return null;
+
+  const { data: shopRow, error: shopError } = await supabase
+    .from('shops')
+    .select('*, delivery_settings(*), loyalty_settings(*)')
+    .eq('slug', slug.toLowerCase())
+    .maybeSingle();
+
+  if (shopError) throw new Error(shopError.message);
+  if (!shopRow) return null;
+
+  const shop = mapShopRow(shopRow as Row);
+  const [productsRes, offersRes] = await Promise.all([
+    supabase
+      .from('products')
+      .select('*')
+      .eq('shop_id', shop.id)
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('offers')
+      .select('*')
+      .eq('shop_id', shop.id)
+      .eq('is_active', true),
+  ]);
+
+  if (productsRes.error) throw new Error(productsRes.error.message);
+  if (offersRes.error) throw new Error(offersRes.error.message);
+
+  return {
+    shop,
+    products: (productsRes.data || []).map((r) => mapProductRow(r as Row)),
+    offers: (offersRes.data || []).map((r) => mapOfferRow(r as Row)),
+  };
+}
+
+export async function fetchPublicDirectory(): Promise<{
+  shops: Shop[];
+  products: Product[];
+  campaigns: Campaign[];
+}> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { shops: [], products: [], campaigns: [] };
+  }
+
+  const [shopsRes, productsRes, campaignsRes] = await Promise.all([
+    supabase
+      .from('shops')
+      .select('*, delivery_settings(*), loyalty_settings(*)')
+      .order('created_at', { ascending: false }),
+    supabase.from('products').select('*').order('sort_order', { ascending: true }),
+    supabase.from('campaigns').select('*').order('sort_order', { ascending: true }),
+  ]);
+
+  if (shopsRes.error) throw new Error(shopsRes.error.message);
+  if (productsRes.error) throw new Error(productsRes.error.message);
+  if (campaignsRes.error) throw new Error(campaignsRes.error.message);
+
+  return {
+    shops: (shopsRes.data || []).map((r) => mapShopRow(r as Row)),
+    products: (productsRes.data || []).map((r) => mapProductRow(r as Row)),
+    campaigns: (campaignsRes.data || []).map((r) => mapCampaignRow(r as Row)),
+  };
+}
+
+/* ------------------ 2. Order Placement (with Safety Check) ------------------ */
+
+export interface PlaceOrderApiInput {
+  shopId: string;
+  shopSlug: string;
+  existingOrderCount: number;
+  customerName: string;
+  customerPhone: string;
+  customerAddress: string;
+  tableNumber?: string;
+  fulfillmentType: FulfillmentType;
+  paymentMethod: PaymentMethod;
+  requestedItems: Array<{ productId: string; quantity: number }>;
+  requestedRedeemPoints: number;
+  notes?: string;
+}
+
+export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<Order> {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Supabase is not configured.');
+  }
+
+  const normPhone = normalizePhone(input.customerPhone);
+  if (normPhone.length < 10) {
+    throw new Error('Please enter a valid 10-digit mobile number.');
+  }
+
+  // Re-fetch authoritative shop rules, active products, and loyalty balance before writing
+  const [shopRes, productsRes, loyaltyRes] = await Promise.all([
+    supabase
+      .from('shops')
+      .select('*, delivery_settings(*), loyalty_settings(*)')
+      .eq('id', input.shopId)
+      .single(),
+    supabase
+      .from('products')
+      .select('*')
+      .eq('shop_id', input.shopId),
+    supabase
+      .from('loyalty_accounts')
+      .select('points_balance')
+      .eq('shop_id', input.shopId)
+      .eq('customer_phone', normPhone)
+      .maybeSingle(),
+  ]);
+
+  if (shopRes.error || !shopRes.data) {
+    throw new Error(shopRes.error?.message || 'Store not found.');
+  }
+  const shop = mapShopRow(shopRes.data as Row);
+  if (shop.status !== 'active' || !shop.isOpen) {
+    throw new Error('This store is not accepting new orders right now.');
+  }
+  if (productsRes.error) throw new Error(productsRes.error.message);
+
+  const authoritativeProducts = (productsRes.data || []).map((r) => mapProductRow(r as Row));
+  const availablePoints = loyaltyRes.data ? toNum((loyaltyRes.data as Row).points_balance, 0) : 0;
+
+  const safeTotals = computeSafeOrderTotals({
+    authoritativeProducts,
+    requestedItems: input.requestedItems,
+    deliverySettings: shop.deliverySettings,
+    loyaltySettings: shop.loyaltySettings,
+    fulfillmentType: input.fulfillmentType,
+    availableLoyaltyPoints: availablePoints,
+    requestedRedeemPoints: input.requestedRedeemPoints,
+  });
+
+  const orderCode = generateOrderCode(shop.slug, input.existingOrderCount);
+  const { data: inserted, error: insertError } = await supabase
+    .from('orders')
+    .insert({
+      order_code: orderCode,
+      shop_id: shop.id,
+      customer_name: input.customerName.trim(),
+      customer_phone: normPhone,
+      customer_address: input.customerAddress.trim(),
+      table_number: input.tableNumber || null,
+      fulfillment_type: input.fulfillmentType,
+      payment_method: input.paymentMethod,
+      status: 'new',
+      items: safeTotals.items,
+      subtotal: safeTotals.subtotal,
+      delivery_fee: safeTotals.deliveryFee,
+      loyalty_points_redeemed: safeTotals.loyaltyPointsRedeemed,
+      loyalty_discount: safeTotals.loyaltyDiscount,
+      loyalty_points_earned: safeTotals.loyaltyPointsEarned,
+      total_amount: safeTotals.totalAmount,
+      notes: input.notes?.trim() || '',
+    })
+    .select('*')
+    .single();
+
+  if (insertError || !inserted) {
+    throw new Error(insertError?.message || 'Failed to place order. Please try again.');
+  }
+
+  return mapOrderRow(inserted as Row);
+}
+
+/* ------------------ 3. Shop Owner Dashboard API ------------------ */
+
+export async function fetchOwnerShopData(shopId: string): Promise<{
+  products: Product[];
+  orders: Order[];
+  offers: OfferTemplate[];
+  loyaltyAccounts: LoyaltyAccount[];
+}> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { products: [], orders: [], offers: [], loyaltyAccounts: [] };
+  }
+
+  const [productsRes, ordersRes, offersRes, loyaltyRes] = await Promise.all([
+    supabase
+      .from('products')
+      .select('*')
+      .eq('shop_id', shopId)
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('orders')
+      .select('*')
+      .eq('shop_id', shopId)
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('offers')
+      .select('*')
+      .eq('shop_id', shopId)
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('loyalty_accounts')
+      .select('*')
+      .eq('shop_id', shopId)
+      .order('updated_at', { ascending: false }),
+  ]);
+
+  if (productsRes.error) throw new Error(productsRes.error.message);
+  if (ordersRes.error) throw new Error(ordersRes.error.message);
+  if (offersRes.error) throw new Error(offersRes.error.message);
+  if (loyaltyRes.error) throw new Error(loyaltyRes.error.message);
+
+  return {
+    products: (productsRes.data || []).map((r) => mapProductRow(r as Row)),
+    orders: (ordersRes.data || []).map((r) => mapOrderRow(r as Row)),
+    offers: (offersRes.data || []).map((r) => mapOfferRow(r as Row)),
+    loyaltyAccounts: (loyaltyRes.data || []).map((r) => mapLoyaltyAccountRow(r as Row)),
+  };
+}
+
+export async function createProductInSupabase(product: Product): Promise<Product> {
+  if (!isSupabaseConfigured || !supabase) return product;
+  const payload: Record<string, unknown> = {
+    shop_id: product.shopId,
+    category: product.category,
+    name: product.name,
+    description: product.description,
+    price: product.price,
+    unit: product.unit,
+    image_url: product.imageUrl || null,
+    dietary: product.dietary,
+    in_stock: product.inStock,
+    is_bestseller: Boolean(product.isBestseller),
+  };
+  if (isUuid(product.id)) payload.id = product.id;
+
+  const { data, error } = await supabase
+    .from('products')
+    .insert(payload)
+    .select('*')
+    .single();
+  if (error || !data) throw new Error(error?.message || 'Failed to add product.');
+  return mapProductRow(data as Row);
+}
+
+export async function updateProductInSupabase(product: Product): Promise<Product> {
+  if (!isSupabaseConfigured || !supabase) return product;
+  const { data, error } = await supabase
+    .from('products')
+    .update({
+      category: product.category,
+      name: product.name,
+      description: product.description,
+      price: product.price,
+      unit: product.unit,
+      image_url: product.imageUrl || null,
+      dietary: product.dietary,
+      in_stock: product.inStock,
+      is_bestseller: Boolean(product.isBestseller),
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', product.id)
+    .select('*')
+    .single();
+  if (error || !data) throw new Error(error?.message || 'Failed to update product.');
+  return mapProductRow(data as Row);
+}
+
+export async function toggleProductStockInSupabase(
+  productId: string,
+  inStock: boolean
+): Promise<Product | null> {
+  if (!isSupabaseConfigured || !supabase) return null;
+  const { data, error } = await supabase
+    .from('products')
+    .update({ in_stock: inStock, updated_at: new Date().toISOString() })
+    .eq('id', productId)
+    .select('*')
+    .single();
+  if (error || !data) throw new Error(error?.message || 'Failed to update stock status.');
+  return mapProductRow(data as Row);
+}
+
+export async function deleteProductInSupabase(productId: string): Promise<void> {
+  if (!isSupabaseConfigured || !supabase) return;
+  const { error } = await supabase.from('products').delete().eq('id', productId);
+  if (error) throw new Error(error.message);
+}
+
+export async function updateOrderStatusInSupabase(
+  orderId: string,
+  status: OrderStatus
+): Promise<Order | null> {
+  if (!isSupabaseConfigured || !supabase) return null;
+  const { data, error } = await supabase
+    .from('orders')
+    .update({ status, updated_at: new Date().toISOString() })
+    .eq('id', orderId)
+    .select('*')
+    .single();
+  if (error || !data) throw new Error(error?.message || 'Failed to update order status.');
+  return mapOrderRow(data as Row);
+}
+
+export async function updateDeliverySettingsInSupabase(
+  shopId: string,
+  settings: DeliverySettings
+): Promise<void> {
+  if (!isSupabaseConfigured || !supabase) return;
+  const { error } = await supabase.from('delivery_settings').upsert({
+    shop_id: shopId,
+    min_order_amount: settings.minOrderAmount,
+    free_delivery_above: settings.freeDeliveryAbove,
+    delivery_fee_below_threshold: settings.deliveryFeeBelowThreshold,
+    home_delivery_enabled: settings.homeDeliveryEnabled,
+    self_pickup_enabled: settings.selfPickupEnabled,
+    dine_in_enabled: settings.dineInEnabled,
+    estimated_time_minutes: settings.estimatedTimeMinutes,
+    updated_at: new Date().toISOString(),
+  });
+  if (error) throw new Error(error.message);
+}
+
+export async function updateLoyaltySettingsInSupabase(
+  shopId: string,
+  settings: LoyaltySettings
+): Promise<void> {
+  if (!isSupabaseConfigured || !supabase) return;
+  const { error } = await supabase.from('loyalty_settings').upsert({
+    shop_id: shopId,
+    enabled: settings.enabled,
+    points_per_100: settings.pointsPer100,
+    point_value_inr: settings.pointValueInr,
+    min_points_to_redeem: settings.minPointsToRedeem,
+    max_redeem_percent: settings.maxRedeemPercent,
+    updated_at: new Date().toISOString(),
+  });
+  if (error) throw new Error(error.message);
+}
+
+export async function saveOfferInSupabase(offer: OfferTemplate): Promise<OfferTemplate> {
+  if (!isSupabaseConfigured || !supabase) return offer;
+  const row: Record<string, unknown> = {
+    shop_id: offer.shopId,
+    template_type: offer.templateType,
+    title: offer.title,
+    discount_percent: offer.discountPercent,
+    promo_code: offer.promoCode,
+    message_body: offer.messageBody,
+    is_active: offer.isActive,
+    updated_at: new Date().toISOString(),
+  };
+  if (isUuid(offer.id)) row.id = offer.id;
+
+  const { data, error } = await supabase
+    .from('offers')
+    .upsert(row)
+    .select('*')
+    .single();
+  if (error || !data) throw new Error(error?.message || 'Failed to save offer template.');
+  return mapOfferRow(data as Row);
+}
+
+export async function updateShopProfileInSupabase(shop: Shop): Promise<Shop> {
+  if (!isSupabaseConfigured || !supabase) return shop;
+  const { data, error } = await supabase
+    .from('shops')
+    .update({
+      slug: shop.slug,
+      name: shop.name,
+      tagline: shop.tagline,
+      business_type: shop.businessType,
+      theme_color: shop.themeColor,
+      hero_image_url: shop.heroImageUrl || null,
+      phone_whatsapp: shop.phoneWhatsApp,
+      upi_id: shop.upiId,
+      address: shop.address,
+      is_open: shop.isOpen,
+      status: shop.status,
+      plan: shop.plan,
+      table_count: shop.tableCount,
+      qr_design: shop.qrDesign || {},
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', shop.id)
+    .select('*')
+    .single();
+  if (error || !data) throw new Error(error?.message || 'Failed to save store profile.');
+
+  await Promise.all([
+    updateDeliverySettingsInSupabase(shop.id, shop.deliverySettings),
+    updateLoyaltySettingsInSupabase(shop.id, shop.loyaltySettings),
+  ]);
+
+  return {
+    ...mapShopRow(data as Row),
+    deliverySettings: shop.deliverySettings,
+    loyaltySettings: shop.loyaltySettings,
+  };
+}
+
+/* ------------------ 4. Super Admin API ------------------ */
+
+export interface AdminSnapshot {
+  shops: Shop[];
+  orders: Order[];
+  campaigns: Campaign[];
+  metrics: AdminOverviewMetrics;
+}
+
+export async function fetchAdminSnapshot(): Promise<AdminSnapshot> {
+  if (!isSupabaseConfigured || !supabase) {
+    return {
+      shops: [],
+      orders: [],
+      campaigns: [],
+      metrics: computeAdminOverview([], [], []),
+    };
+  }
+
+  const [shopsRes, ordersRes, campaignsRes] = await Promise.all([
+    supabase
+      .from('shops')
+      .select('*, delivery_settings(*), loyalty_settings(*)')
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('orders')
+      .select('*')
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('campaigns')
+      .select('*')
+      .order('sort_order', { ascending: true }),
+  ]);
+
+  if (shopsRes.error) throw new Error(shopsRes.error.message);
+  if (ordersRes.error) throw new Error(ordersRes.error.message);
+  if (campaignsRes.error) throw new Error(campaignsRes.error.message);
+
+  const shops = (shopsRes.data || []).map((r) => mapShopRow(r as Row));
+  const orders = (ordersRes.data || []).map((r) => mapOrderRow(r as Row));
+  const campaigns = (campaignsRes.data || []).map((r) => mapCampaignRow(r as Row));
+
+  return {
+    shops,
+    orders,
+    campaigns,
+    metrics: computeAdminOverview(shops, orders, campaigns),
+  };
+}
+
+export async function createShopInSupabase(shop: Shop): Promise<Shop> {
+  if (!isSupabaseConfigured || !supabase) return shop;
+  const payload: Record<string, unknown> = {
+    slug: shop.slug,
+    name: shop.name,
+    tagline: shop.tagline,
+    business_type: shop.businessType,
+    theme_color: shop.themeColor,
+    hero_image_url: shop.heroImageUrl || null,
+    phone_whatsapp: shop.phoneWhatsApp,
+    upi_id: shop.upiId,
+    address: shop.address,
+    is_open: shop.isOpen,
+    status: shop.status,
+    plan: shop.plan,
+    table_count: shop.tableCount,
+    qr_design: shop.qrDesign || {},
+  };
+  if (isUuid(shop.id)) payload.id = shop.id;
+
+  const { data, error } = await supabase
+    .from('shops')
+    .insert(payload)
+    .select('*')
+    .single();
+  if (error || !data) throw new Error(error?.message || 'Failed to create store.');
+
+  const created = mapShopRow(data as Row);
+  await Promise.all([
+    updateDeliverySettingsInSupabase(created.id, shop.deliverySettings),
+    updateLoyaltySettingsInSupabase(created.id, shop.loyaltySettings),
+  ]);
+
+  return {
+    ...created,
+    deliverySettings: shop.deliverySettings,
+    loyaltySettings: shop.loyaltySettings,
+  };
+}
+
+export async function deleteShopInSupabase(shopId: string): Promise<void> {
+  if (!isSupabaseConfigured || !supabase) return;
+  const { error } = await supabase.from('shops').delete().eq('id', shopId);
+  if (error) throw new Error(error.message);
+}
+
+export async function createCampaignInSupabase(campaign: Campaign): Promise<Campaign> {
+  if (!isSupabaseConfigured || !supabase) return campaign;
+  const payload: Record<string, unknown> = {
+    shop_id: campaign.shopId,
+    shop_slug: campaign.shopSlug,
+    shop_name: campaign.shopName,
+    title: campaign.title,
+    subtitle: campaign.subtitle,
+    label: campaign.label,
+    cta_text: campaign.ctaText,
+    accent_color: campaign.accentColor,
+    image_url: campaign.imageUrl || null,
+    billing_type: campaign.billingType,
+    amount_charged: campaign.amountCharged,
+    payment_status: campaign.paymentStatus,
+    duration_days: campaign.durationDays,
+    start_date: campaign.startDate,
+    end_date: campaign.endDate,
+    is_active: campaign.isActive,
+    sort_order: campaign.sortOrder,
+  };
+  if (isUuid(campaign.id)) payload.id = campaign.id;
+
+  const { data, error } = await supabase
+    .from('campaigns')
+    .insert(payload)
+    .select('*')
+    .single();
+  if (error || !data) throw new Error(error?.message || 'Failed to publish campaign.');
+  return mapCampaignRow(data as Row);
+}
+
+export async function updateCampaignInSupabase(campaign: Campaign): Promise<Campaign> {
+  if (!isSupabaseConfigured || !supabase) return campaign;
+  const { data, error } = await supabase
+    .from('campaigns')
+    .update({
+      shop_id: campaign.shopId,
+      shop_slug: campaign.shopSlug,
+      shop_name: campaign.shopName,
+      title: campaign.title,
+      subtitle: campaign.subtitle,
+      label: campaign.label,
+      cta_text: campaign.ctaText,
+      accent_color: campaign.accentColor,
+      image_url: campaign.imageUrl || null,
+      billing_type: campaign.billingType,
+      amount_charged: campaign.amountCharged,
+      payment_status: campaign.paymentStatus,
+      duration_days: campaign.durationDays,
+      start_date: campaign.startDate,
+      end_date: campaign.endDate,
+      is_active: campaign.isActive,
+      sort_order: campaign.sortOrder,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', campaign.id)
+    .select('*')
+    .single();
+  if (error || !data) throw new Error(error?.message || 'Failed to update campaign.');
+  return mapCampaignRow(data as Row);
+}
+
+export async function deleteCampaignInSupabase(campaignId: string): Promise<void> {
+  if (!isSupabaseConfigured || !supabase) return;
+  const { error } = await supabase.from('campaigns').delete().eq('id', campaignId);
+  if (error) throw new Error(error.message);
+}
+
+/* ------------------ 5. Realtime Order Subscription ------------------ */
+
+export function subscribeToShopOrders(
+  shopId: string,
+  onNewOrder: (order: Order) => void,
+  onOrderUpdated?: (order: Order) => void
+): () => void {
+  if (!isSupabaseConfigured || !supabase || !shopId) {
+    return () => {};
+  }
+
+  const client = supabase;
+  const channel = client
+    .channel(`snaporder-orders-${shopId}`)
+    .on(
+      'postgres_changes',
+      {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'orders',
+        filter: `shop_id=eq.${shopId}`,
+      },
+      (payload) => {
+        if (payload.new && typeof payload.new === 'object') {
+          onNewOrder(mapOrderRow(payload.new as Row));
+        }
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'orders',
+        filter: `shop_id=eq.${shopId}`,
+      },
+      (payload) => {
+        if (onOrderUpdated && payload.new && typeof payload.new === 'object') {
+          onOrderUpdated(mapOrderRow(payload.new as Row));
+        }
+      }
+    )
+    .subscribe();
+
+  return () => {
+    void client.removeChannel(channel);
+  };
+}

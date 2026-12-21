@@ -1,0 +1,394 @@
+import type {
+  DeliverySettings,
+  FulfillmentType,
+  LoyaltySettings,
+  Order,
+  OrderStatus,
+  Shop,
+} from '../types';
+
+export interface DeliveryCalculation {
+  subtotal: number;
+  deliveryFee: number;
+  isFreeDelivery: boolean;
+  amountNeededForFreeDelivery: number;
+  freeDeliveryProgress: number; // 0..100
+  meetsMinOrder: boolean;
+  amountNeededForMinOrder: number;
+}
+
+export interface LoyaltyCalculation {
+  maxRedeemablePoints: number;
+  redeemedPoints: number;
+  discountInr: number;
+  pointsToEarn: number;
+  finalPayable: number;
+}
+
+export interface DailySalesPoint {
+  dateKey: string;
+  label: string;
+  revenue: number;
+  orders: number;
+  avgOrderValue: number;
+}
+
+export interface PopularProductPoint {
+  productId: string;
+  name: string;
+  quantity: number;
+  revenue: number;
+}
+
+export function normalizeSlug(input: string): string {
+  return input
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s-]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+export const RESERVED_SLUGS = [
+  'admin',
+  'dashboard',
+  'auth',
+  'login',
+  'api',
+  'developer',
+  'privacy',
+  'terms',
+  'pricing',
+  'about',
+  's',
+  'app',
+] as const;
+
+export function isReservedSlug(slug: string): boolean {
+  return (RESERVED_SLUGS as readonly string[]).includes(slug.toLowerCase());
+}
+
+export function isValidSlug(slug: string): boolean {
+  return (
+    /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) &&
+    slug.length >= 2 &&
+    slug.length <= 50 &&
+    !isReservedSlug(slug)
+  );
+}
+
+export function getSlugValidationError(slug: string): string | null {
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length < 2 || slug.length > 50) {
+    return 'Slug must be 2–50 lowercase letters, numbers, or hyphens.';
+  }
+  if (isReservedSlug(slug)) {
+    return `"${slug}" is a reserved system route. Please choose a different store slug.`;
+  }
+  return null;
+}
+
+export function normalizePhone(phone: string): string {
+  return phone.replace(/\D/g, '').slice(-10);
+}
+
+export function formatINR(amount: number): string {
+  return `₹${Math.round(amount).toLocaleString('en-IN')}`;
+}
+
+export function calculateDelivery(
+  subtotal: number,
+  settings: DeliverySettings,
+  fulfillmentType: FulfillmentType
+): DeliveryCalculation {
+  const safeSubtotal = Math.max(0, Number.isFinite(subtotal) ? subtotal : 0);
+
+  if (fulfillmentType !== 'home_delivery') {
+    return {
+      subtotal: safeSubtotal,
+      deliveryFee: 0,
+      isFreeDelivery: true,
+      amountNeededForFreeDelivery: 0,
+      freeDeliveryProgress: 100,
+      meetsMinOrder: true,
+      amountNeededForMinOrder: 0,
+    };
+  }
+
+  const meetsMinOrder = safeSubtotal >= settings.minOrderAmount;
+  const amountNeededForMinOrder = Math.max(0, settings.minOrderAmount - safeSubtotal);
+
+  if (settings.freeDeliveryAbove <= 0) {
+    return {
+      subtotal: safeSubtotal,
+      deliveryFee: 0,
+      isFreeDelivery: true,
+      amountNeededForFreeDelivery: 0,
+      freeDeliveryProgress: 100,
+      meetsMinOrder,
+      amountNeededForMinOrder,
+    };
+  }
+
+  const isFreeDelivery = safeSubtotal >= settings.freeDeliveryAbove;
+  const deliveryFee = isFreeDelivery || safeSubtotal === 0 ? 0 : settings.deliveryFeeBelowThreshold;
+  const amountNeededForFreeDelivery = Math.max(0, settings.freeDeliveryAbove - safeSubtotal);
+  const freeDeliveryProgress = Math.min(
+    100,
+    Math.round((safeSubtotal / settings.freeDeliveryAbove) * 100)
+  );
+
+  return {
+    subtotal: safeSubtotal,
+    deliveryFee,
+    isFreeDelivery,
+    amountNeededForFreeDelivery,
+    freeDeliveryProgress,
+    meetsMinOrder,
+    amountNeededForMinOrder,
+  };
+}
+
+export function calculateLoyalty(
+  subtotal: number,
+  deliveryFee: number,
+  availablePoints: number,
+  requestedRedeemPoints: number,
+  settings: LoyaltySettings
+): LoyaltyCalculation {
+  const safeSubtotal = Math.max(0, subtotal);
+  const safeDelivery = Math.max(0, deliveryFee);
+  const safeBalance = Math.max(0, Math.floor(availablePoints));
+
+  if (!settings.enabled || safeSubtotal <= 0) {
+    return {
+      maxRedeemablePoints: 0,
+      redeemedPoints: 0,
+      discountInr: 0,
+      pointsToEarn: 0,
+      finalPayable: safeSubtotal + safeDelivery,
+    };
+  }
+
+  const maxDiscountInr = (safeSubtotal * Math.min(100, Math.max(0, settings.maxRedeemPercent))) / 100;
+  const maxByOrderCap = Math.floor(maxDiscountInr / Math.max(0.01, settings.pointValueInr));
+  const rawMaxRedeemable = Math.min(safeBalance, maxByOrderCap);
+  const maxRedeemablePoints = rawMaxRedeemable >= settings.minPointsToRedeem ? rawMaxRedeemable : 0;
+
+  let redeemedPoints = 0;
+  if (requestedRedeemPoints > 0 && maxRedeemablePoints > 0) {
+    const clamped = Math.min(Math.floor(requestedRedeemPoints), maxRedeemablePoints);
+    redeemedPoints = clamped >= settings.minPointsToRedeem ? clamped : 0;
+  }
+
+  const discountInr = Math.round(redeemedPoints * settings.pointValueInr);
+  const discountedSubtotal = Math.max(0, safeSubtotal - discountInr);
+  const pointsToEarn = Math.floor((discountedSubtotal / 100) * Math.max(0, settings.pointsPer100));
+  const finalPayable = discountedSubtotal + safeDelivery;
+
+  return {
+    maxRedeemablePoints,
+    redeemedPoints,
+    discountInr,
+    pointsToEarn,
+    finalPayable,
+  };
+}
+
+const STATUS_SEQUENCE: OrderStatus[] = ['new', 'preparing', 'out_for_delivery', 'delivered'];
+
+export function getNextOrderStatus(current: OrderStatus): OrderStatus | null {
+  const idx = STATUS_SEQUENCE.indexOf(current);
+  if (idx === -1 || idx >= STATUS_SEQUENCE.length - 1) return null;
+  return STATUS_SEQUENCE[idx + 1];
+}
+
+export function getOrderStatusLabel(status: OrderStatus, isDineIn = false): string {
+  switch (status) {
+    case 'new':
+      return 'New';
+    case 'preparing':
+      return 'Preparing';
+    case 'out_for_delivery':
+      return isDineIn ? 'Ready to Serve' : 'Out for Delivery';
+    case 'delivered':
+      return isDineIn ? 'Served' : 'Delivered';
+    case 'cancelled':
+      return 'Cancelled';
+  }
+}
+
+export function buildWhatsAppLink(phone: string, message: string): string {
+  const digits = phone.replace(/\D/g, '');
+  const withCountry = digits.length === 10 ? `91${digits}` : digits;
+  return `https://wa.me/${withCountry}?text=${encodeURIComponent(message)}`;
+}
+
+export function buildOrderCustomerWhatsAppMessage(order: Order, shop: Shop): string {
+  const statusLabel = getOrderStatusLabel(order.status, order.fulfillmentType === 'dine_in');
+  const lines = [
+    `Hello ${order.customerName}, update from ${shop.name}!`,
+    `Order ID: ${order.orderCode}`,
+    `Status: ${statusLabel}`,
+    `Total: ${formatINR(order.totalAmount)} (${order.paymentMethod === 'upi' ? 'UPI' : 'Cash on Delivery'})`,
+  ];
+  if (order.loyaltyPointsEarned > 0) {
+    lines.push(`Rewards earned: +${order.loyaltyPointsEarned} pts`);
+  }
+  lines.push(`Thank you for ordering with ${shop.name}.`);
+  return lines.join('\n');
+}
+
+export function buildOrderMerchantWhatsAppMessage(order: Order, shop: Shop): string {
+  const itemLines = order.items
+    .map((item) => `- ${item.name} x${item.quantity} (${formatINR(item.price * item.quantity)})`)
+    .join('\n');
+
+  const fulfillmentLabel =
+    order.fulfillmentType === 'dine_in'
+      ? `Dine-In (Table ${order.tableNumber || 'N/A'})`
+      : order.fulfillmentType === 'self_pickup'
+        ? 'Self-Pickup'
+        : `Home Delivery (${order.customerAddress})`;
+
+  const parts = [
+    `New Order at ${shop.name}`,
+    `Order ID: ${order.orderCode}`,
+    `Customer: ${order.customerName} (${order.customerPhone})`,
+    `Mode: ${fulfillmentLabel}`,
+    '',
+    'Items:',
+    itemLines,
+    '',
+    `Subtotal: ${formatINR(order.subtotal)}`,
+  ];
+  if (order.deliveryFee > 0) parts.push(`Delivery Fee: ${formatINR(order.deliveryFee)}`);
+  if (order.loyaltyDiscount > 0) {
+    parts.push(`Loyalty Discount (${order.loyaltyPointsRedeemed} pts): -${formatINR(order.loyaltyDiscount)}`);
+  }
+  parts.push(`Total: ${formatINR(order.totalAmount)}`);
+  parts.push(`Payment: ${order.paymentMethod === 'upi' ? `Shop UPI (${shop.upiId})` : 'Cash on Delivery'}`);
+  return parts.join('\n');
+}
+
+export function buildOfferWhatsAppMessage(
+  shopName: string,
+  storeUrl: string,
+  templateBody: string,
+  discountPercent: number,
+  promoCode: string
+): string {
+  return templateBody
+    .replaceAll('{SHOP_NAME}', shopName)
+    .replaceAll('{DISCOUNT}', `${discountPercent}%`)
+    .replaceAll('{CODE}', promoCode.trim() || 'SAVE10')
+    .replaceAll('{LINK}', storeUrl);
+}
+
+export function generateOrderCode(shopSlug: string, existingCount: number): string {
+  const prefix = shopSlug
+    .split('-')
+    .map((w) => w[0] || '')
+    .join('')
+    .toUpperCase()
+    .slice(0, 3) || 'DQ';
+  return `${prefix}-${1001 + existingCount}`;
+}
+
+export function computeDailySalesSeries(
+  orders: Order[],
+  days: number,
+  now: Date = new Date()
+): DailySalesPoint[] {
+  const validOrders = orders.filter((o) => o.status !== 'cancelled');
+  const buckets = new Map<string, { revenue: number; orders: number; date: Date }>();
+
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(now);
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() - i);
+    const key = d.toISOString().slice(0, 10);
+    buckets.set(key, { revenue: 0, orders: 0, date: d });
+  }
+
+  for (const order of validOrders) {
+    const d = new Date(order.createdAt);
+    if (Number.isNaN(d.getTime())) continue;
+    const key = d.toISOString().slice(0, 10);
+    const bucket = buckets.get(key);
+    if (bucket) {
+      bucket.revenue += order.totalAmount;
+      bucket.orders += 1;
+    }
+  }
+
+  return Array.from(buckets.entries()).map(([dateKey, b]) => ({
+    dateKey,
+    label: b.date.toLocaleDateString('en-IN', { month: 'short', day: 'numeric' }),
+    revenue: Math.round(b.revenue),
+    orders: b.orders,
+    avgOrderValue: b.orders > 0 ? Math.round(b.revenue / b.orders) : 0,
+  }));
+}
+
+export function computePopularProducts(orders: Order[], limit = 6): PopularProductPoint[] {
+  const validOrders = orders.filter((o) => o.status !== 'cancelled');
+  const map = new Map<string, PopularProductPoint>();
+
+  for (const order of validOrders) {
+    for (const item of order.items) {
+      const existing = map.get(item.productId);
+      if (existing) {
+        existing.quantity += item.quantity;
+        existing.revenue += item.price * item.quantity;
+      } else {
+        map.set(item.productId, {
+          productId: item.productId,
+          name: item.name,
+          quantity: item.quantity,
+          revenue: item.price * item.quantity,
+        });
+      }
+    }
+  }
+
+  return Array.from(map.values())
+    .sort((a, b) => b.quantity - a.quantity || b.revenue - a.revenue)
+    .slice(0, limit);
+}
+
+export function computeAnalyticsSummary(orders: Order[], days: number, now: Date = new Date()) {
+  const cutoff = new Date(now);
+  cutoff.setHours(0, 0, 0, 0);
+  cutoff.setDate(cutoff.getDate() - (days - 1));
+
+  const windowOrders = orders.filter((o) => {
+    if (o.status === 'cancelled') return false;
+    const t = new Date(o.createdAt).getTime();
+    return Number.isFinite(t) && t >= cutoff.getTime();
+  });
+
+  const totalRevenue = windowOrders.reduce((sum, o) => sum + o.totalAmount, 0);
+  const totalOrders = windowOrders.length;
+  const avgOrderValue = totalOrders > 0 ? Math.round(totalRevenue / totalOrders) : 0;
+  const upiCount = windowOrders.filter((o) => o.paymentMethod === 'upi').length;
+  const upiSharePercent = totalOrders > 0 ? Math.round((upiCount / totalOrders) * 100) : 0;
+  const loyaltyPointsIssued = windowOrders.reduce((sum, o) => sum + (o.loyaltyPointsEarned || 0), 0);
+  const loyaltyPointsRedeemed = windowOrders.reduce((sum, o) => sum + (o.loyaltyPointsRedeemed || 0), 0);
+
+  return {
+    totalRevenue: Math.round(totalRevenue),
+    totalOrders,
+    avgOrderValue,
+    upiSharePercent,
+    loyaltyPointsIssued,
+    loyaltyPointsRedeemed,
+  };
+}
+
+export function getStorefrontUrl(shopSlug: string, tableNumber?: string): string {
+  const origin =
+    typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.app';
+  const base = `${origin}/${shopSlug}`;
+  return tableNumber ? `${base}?table=${encodeURIComponent(tableNumber)}` : base;
+}

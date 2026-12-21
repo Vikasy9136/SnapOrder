@@ -1,0 +1,428 @@
+import React, { useState } from 'react';
+import {
+  ArrowLeft,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Lock,
+  LogOut,
+  Mail,
+  Store,
+} from 'lucide-react';
+import type { AuthUser, PortalRoute, Shop } from '../types';
+import {
+  authenticateUser,
+  generateResetCode,
+  isValidEmail,
+  normalizeEmail,
+  verifyAndResetPassword,
+} from '../utils/auth';
+
+interface ShopOwnerLoginProps {
+  shop: Shop;
+  users: AuthUser[];
+  currentUser: AuthUser | null;
+  onAuthSuccess: (user: AuthUser, nextUsers?: AuthUser[]) => void;
+  onSignOut: () => void;
+  onNavigate: (route: PortalRoute) => void;
+}
+
+export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
+  shop,
+  users,
+  currentUser,
+  onAuthSuccess,
+  onSignOut,
+  onNavigate,
+}) => {
+  const [mode, setMode] = useState<'login' | 'forgot' | 'reset'>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [issuedCode, setIssuedCode] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [error, setError] = useState('');
+  const [statusMsg, setStatusMsg] = useState('');
+
+  const assignedOwner = users.find((u) => u.role === 'owner' && u.shopSlug === shop.slug);
+  const isWrongOwner =
+    Boolean(currentUser) &&
+    currentUser!.role === 'owner' &&
+    currentUser!.shopSlug !== shop.slug;
+
+  const switchMode = (next: 'login' | 'forgot' | 'reset') => {
+    setMode(next);
+    setError('');
+    setStatusMsg('');
+  };
+
+  const handleLogin = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setStatusMsg('');
+    const result = authenticateUser(users, email, password);
+    if (result.error || !result.user) {
+      setError(result.error || 'Sign in failed.');
+      return;
+    }
+    if (result.user.role === 'owner' && result.user.shopSlug !== shop.slug) {
+      setError(`This login belongs to another store. Please sign in with ${shop.name}'s owner account.`);
+      return;
+    }
+    onAuthSuccess(result.user);
+  };
+
+  const handleForgot = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setStatusMsg('');
+    const norm = normalizeEmail(email);
+    if (!isValidEmail(norm)) {
+      setError('Enter a valid account email address.');
+      return;
+    }
+    const target = users.find(
+      (u) =>
+        normalizeEmail(u.email) === norm &&
+        (u.role === 'admin' || u.shopSlug === shop.slug)
+    );
+    if (!target) {
+      setError(`No owner or admin account for ${shop.name} matches that email.`);
+      return;
+    }
+    const code = generateResetCode(norm);
+    setIssuedCode(code);
+    setResetCode('');
+    setStatusMsg(`A 6-digit verification code has been generated for ${norm}.`);
+    setMode('reset');
+  };
+
+  const handleReset = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (password !== confirmPassword) {
+      setError('New passwords do not match.');
+      return;
+    }
+    const res = verifyAndResetPassword(users, email, resetCode, password);
+    if (res.error || !res.user || !res.users) {
+      setError(res.error || 'Password reset failed.');
+      return;
+    }
+    if (res.user.role === 'owner' && res.user.shopSlug !== shop.slug) {
+      setError(`This account does not have access to ${shop.name}.`);
+      return;
+    }
+    onAuthSuccess(res.user, res.users);
+  };
+
+  const logoSrc = shop.qrDesign?.logoImageUrl;
+
+  return (
+    <div className="min-h-screen bg-[#F7F8FA] text-[#111827] flex flex-col">
+      <header className="bg-white border-b border-slate-200">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <button
+            type="button"
+            onClick={() => onNavigate({ view: 'storefront', shopSlug: shop.slug })}
+            className="inline-flex items-center gap-2 text-sm font-semibold text-slate-700 hover:text-slate-900 cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            <span>Back to {shop.name}</span>
+          </button>
+          <span className="text-xs font-mono text-slate-500 hidden sm:inline">
+            /{shop.slug}/login
+          </span>
+        </div>
+      </header>
+
+      <main className="flex-1 flex items-center justify-center px-4 py-10 sm:py-14">
+        <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 rounded-2xl overflow-hidden border border-slate-200 bg-white shadow-lg">
+          {/* Branded Store Side Panel */}
+          <aside
+            className="lg:col-span-5 text-white p-7 sm:p-9 flex flex-col justify-between"
+            style={{
+              background: `linear-gradient(155deg, ${shop.themeColor} 0%, #0F172A 100%)`,
+            }}
+          >
+            <div>
+              <div className="w-14 h-14 rounded-2xl bg-white/15 border border-white/25 overflow-hidden flex items-center justify-center mb-5">
+                {logoSrc ? (
+                  <img src={logoSrc} alt={`${shop.name} logo`} className="w-full h-full object-cover" />
+                ) : (
+                  <span className="text-2xl font-extrabold font-display">
+                    {shop.name.slice(0, 1).toUpperCase()}
+                  </span>
+                )}
+              </div>
+              <div className="text-xs font-semibold uppercase tracking-wider text-white/75">
+                {shop.businessType === 'restaurant' ? 'Restaurant Owner Portal' : 'Shop Owner Portal'}
+              </div>
+              <h1 className="mt-1 text-2xl sm:text-3xl font-bold leading-tight font-display">
+                {shop.name}
+              </h1>
+              <p className="mt-2.5 text-sm text-white/85 leading-relaxed">
+                {shop.tagline || 'Manage live orders, menu items, delivery charges, QR posters, offers, and customer loyalty rewards.'}
+              </p>
+            </div>
+
+            <div className="mt-8 pt-4 border-t border-white/15 space-y-2 text-xs text-white/80">
+              <div className="flex items-center gap-2 font-medium">
+                <Store className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Powered by SnapOrder</span>
+              </div>
+              {import.meta.env.DEV && assignedOwner && (
+                <div className="mt-2 rounded-lg bg-black/25 border border-white/15 p-3 space-y-1.5">
+                  <div className="font-semibold text-white">Dev Hint — Assigned Owner</div>
+                  <div className="font-mono text-[11px] text-white/90 break-all">
+                    {assignedOwner.email}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('login');
+                      setEmail(assignedOwner.email);
+                      setPassword('');
+                      setError('');
+                      setStatusMsg(`Prefilled ${assignedOwner.email}. Enter the owner password to sign in.`);
+                    }}
+                    className="text-[11px] font-semibold underline underline-offset-2 text-white hover:text-emerald-200 cursor-pointer"
+                  >
+                    Prefill email
+                  </button>
+                </div>
+              )}
+            </div>
+          </aside>
+
+          {/* Login Form */}
+          <div className="lg:col-span-7 p-7 sm:p-9 flex flex-col justify-center">
+            {isWrongOwner && currentUser && (
+              <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-xs text-amber-900">
+                  <div className="font-semibold">Signed in to another store ({currentUser.email})</div>
+                  <p className="mt-0.5 text-amber-800">
+                    Sign out or enter {shop.name}&apos;s owner credentials below to switch stores.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                  Sign Out
+                </button>
+              </div>
+            )}
+
+            <div className="mb-6">
+              <h2 className="text-2xl font-bold text-slate-900 font-display">
+                {mode === 'login' && 'Owner Sign In'}
+                {mode === 'forgot' && 'Reset Owner Password'}
+                {mode === 'reset' && 'Set a New Password'}
+              </h2>
+              <p className="mt-1 text-sm text-slate-600">
+                {mode === 'login' && `Sign in to open the ${shop.name} management dashboard.`}
+                {mode === 'forgot' && 'Enter your registered owner email to generate a reset code.'}
+                {mode === 'reset' && 'Enter the 6-digit code and choose a new password.'}
+              </p>
+            </div>
+
+            {error && (
+              <div role="alert" className="mb-4 rounded-lg bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-700">
+                {error}
+              </div>
+            )}
+
+            {statusMsg && (
+              <div role="status" className="mb-4 rounded-lg bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-medium text-emerald-800">
+                {statusMsg}
+                {issuedCode && mode === 'reset' && (
+                  <div className="mt-1.5 font-mono text-sm font-bold text-[#0B6E4F]">
+                    Verification Code: {issuedCode}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {mode === 'login' && (
+              <form onSubmit={handleLogin} className="space-y-4">
+                <div>
+                  <label htmlFor="owner-login-email" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Email Address
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                    <input
+                      id="owner-login-email"
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="owner@yourstore.app"
+                      className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label htmlFor="owner-login-password" className="text-xs font-semibold text-slate-700">
+                      Password
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => switchMode('forgot')}
+                      className="text-xs font-semibold text-[#0B6E4F] hover:underline cursor-pointer"
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                    <input
+                      id="owner-login-password"
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Enter password"
+                      className="w-full pl-9 pr-10 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full rounded-lg py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-95 cursor-pointer"
+                  style={{ backgroundColor: shop.themeColor }}
+                >
+                  Sign In to {shop.name}
+                </button>
+
+                <div className="pt-3 border-t border-slate-100 text-xs text-slate-500">
+                  Accounts are provisioned by your SnapOrder administrator. Customer ordering requires no login.
+                </div>
+              </form>
+            )}
+
+            {mode === 'forgot' && (
+              <form onSubmit={handleForgot} className="space-y-4">
+                <div>
+                  <label htmlFor="owner-fp-email" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Owner Email Address
+                  </label>
+                  <input
+                    id="owner-fp-email"
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="owner@yourstore.app"
+                    className="w-full px-3 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="w-full rounded-lg py-2.5 text-sm font-semibold text-white cursor-pointer"
+                  style={{ backgroundColor: shop.themeColor }}
+                >
+                  Send Reset Code
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchMode('login')}
+                  className="w-full text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                >
+                  Back to Sign In
+                </button>
+              </form>
+            )}
+
+            {mode === 'reset' && (
+              <form onSubmit={handleReset} className="space-y-4">
+                <div>
+                  <label htmlFor="owner-rs-code" className="block text-xs font-semibold text-slate-700 mb-1">
+                    6-Digit Verification Code
+                  </label>
+                  <div className="relative">
+                    <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                    <input
+                      id="owner-rs-code"
+                      type="text"
+                      required
+                      maxLength={6}
+                      inputMode="numeric"
+                      value={resetCode}
+                      onChange={(e) => setResetCode(e.target.value)}
+                      placeholder="Enter 6-digit code"
+                      className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="owner-rs-pass" className="block text-xs font-semibold text-slate-700 mb-1">
+                      New Password
+                    </label>
+                    <input
+                      id="owner-rs-pass"
+                      type="password"
+                      required
+                      minLength={6}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="At least 6 characters"
+                      className="w-full px-3 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="owner-rs-confirm" className="block text-xs font-semibold text-slate-700 mb-1">
+                      Confirm Password
+                    </label>
+                    <input
+                      id="owner-rs-confirm"
+                      type="password"
+                      required
+                      minLength={6}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Repeat password"
+                      className="w-full px-3 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  className="w-full rounded-lg py-2.5 text-sm font-semibold text-white cursor-pointer"
+                  style={{ backgroundColor: shop.themeColor }}
+                >
+                  Update Password &amp; Sign In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchMode('forgot')}
+                  className="w-full text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                >
+                  Request a new code
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+};

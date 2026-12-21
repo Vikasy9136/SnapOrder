@@ -1,0 +1,1066 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { AdminDashboard } from './components/AdminDashboard';
+import { AdminLoginGate } from './components/admin/AdminLoginGate';
+import { AuthPage } from './components/AuthPage';
+import { CustomerStorefront } from './components/CustomerStorefront';
+import { LandingPage } from './components/LandingPage';
+import { LegalAndDeveloperPage } from './components/LegalPages';
+import { DashboardSkeleton, StorefrontSkeleton } from './components/LoadingSkeleton';
+import { OwnerDashboard } from './components/OwnerDashboard';
+import { OfflineIndicator } from './components/PWAControls';
+import { ShopOwnerLogin } from './components/ShopOwnerLogin';
+import { ToastProvider, useToast } from './components/Toast';
+import { isSupabaseConfigured } from './lib/supabase';
+import {
+  computeSafeOrderTotals,
+  createCampaignInSupabase,
+  createProductInSupabase,
+  createShopInSupabase,
+  deleteCampaignInSupabase,
+  deleteProductInSupabase,
+  deleteShopInSupabase,
+  fetchAdminSnapshot,
+  fetchOwnerShopData,
+  fetchPublicDirectory,
+  fetchStorefrontBySlug,
+  placeOrderInSupabase,
+  saveOfferInSupabase,
+  updateCampaignInSupabase,
+  updateOrderStatusInSupabase,
+  updateProductInSupabase,
+  updateShopProfileInSupabase,
+} from './services/api';
+import type {
+  AdminTab,
+  AuthMode,
+  AuthUser,
+  Campaign,
+  CartItem,
+  DashboardTab,
+  FulfillmentType,
+  OfferTemplate,
+  Order,
+  OrderStatus,
+  PaymentMethod,
+  PortalRoute,
+  Product,
+  Shop,
+  SnapOrderDatabase,
+} from './types';
+import {
+  loadSessionUser,
+  loadUsers,
+  resetUsers,
+  saveSessionUser,
+  saveUsers,
+} from './utils/auth';
+import { generateOrderCode, normalizePhone } from './utils/commerce';
+import { loadDatabase, resetDatabase, saveDatabase } from './utils/storage';
+
+function parseCurrentRoute(): PortalRoute {
+  // Clean up any legacy hash links gracefully (e.g. #/s/sharma-kirana -> /s/sharma-kirana)
+  const rawHash = window.location.hash.replace(/^#/, '');
+  const useHash = rawHash.startsWith('/');
+  const combined = useHash
+    ? rawHash
+    : `${window.location.pathname}${window.location.search}`;
+  const [pathPartRaw, queryPart] = combined.split('?');
+  const path = (pathPartRaw || '/').replace(/\/+$/, '') || '/';
+  const params = new URLSearchParams(queryPart || window.location.search || '');
+  const tableNumber = params.get('table') || undefined;
+
+  if (path === '/') return { view: 'landing' };
+
+  if (path === '/auth') {
+    const rawMode = params.get('mode');
+    const mode: AuthMode =
+      rawMode === 'forgot' || rawMode === 'reset' ? rawMode : 'login';
+    const redirectTo = (params.get('redirect') as 'admin' | 'dashboard') || undefined;
+    return { view: 'auth', mode, redirectTo };
+  }
+  if (path === '/developer') return { view: 'developer' };
+  if (path === '/privacy') return { view: 'privacy' };
+  if (path === '/terms') return { view: 'terms' };
+  if (path === '/admin') {
+    const rawTab = params.get('tab');
+    const validTabs: AdminTab[] = ['overview', 'stores', 'campaigns', 'orders', 'accounts'];
+    const tab = validTabs.includes(rawTab as AdminTab) ? (rawTab as AdminTab) : 'overview';
+    return { view: 'admin', tab };
+  }
+  if (path === '/dashboard') {
+    const shopSlug = params.get('shop') || 'sharma-kirana';
+    const tab = (params.get('tab') as DashboardTab) || 'orders';
+    return { view: 'dashboard', shopSlug, tab };
+  }
+
+  // Legacy /s/:shopSlug support
+  const legacyStoreMatch = path.match(/^\/s\/([a-z0-9-]+)$/i);
+  if (legacyStoreMatch) {
+    return { view: 'storefront', shopSlug: legacyStoreMatch[1].toLowerCase(), tableNumber };
+  }
+
+  // /:shopSlug/login
+  const ownerLoginMatch = path.match(/^\/([a-z0-9-]+)\/login$/i);
+  if (ownerLoginMatch) {
+    return { view: 'owner_login', shopSlug: ownerLoginMatch[1].toLowerCase() };
+  }
+
+  // /:shopSlug/dashboard
+  const ownerDashMatch = path.match(/^\/([a-z0-9-]+)\/dashboard$/i);
+  if (ownerDashMatch) {
+    const tab = (params.get('tab') as DashboardTab) || 'orders';
+    return { view: 'dashboard', shopSlug: ownerDashMatch[1].toLowerCase(), tab };
+  }
+
+  // /:shopSlug (customer storefront)
+  const storeMatch = path.match(/^\/([a-z0-9-]+)$/i);
+  if (storeMatch) {
+    return { view: 'storefront', shopSlug: storeMatch[1].toLowerCase(), tableNumber };
+  }
+
+  return { view: 'landing' };
+}
+
+function routeToPath(route: PortalRoute): string {
+  switch (route.view) {
+    case 'landing':
+      return '/';
+    case 'auth': {
+      const sp = new URLSearchParams();
+      if (route.mode) sp.set('mode', route.mode);
+      if (route.redirectTo) sp.set('redirect', route.redirectTo);
+      const q = sp.toString();
+      return q ? `/auth?${q}` : '/auth';
+    }
+    case 'developer':
+      return '/developer';
+    case 'privacy':
+      return '/privacy';
+    case 'terms':
+      return '/terms';
+    case 'admin': {
+      const q = route.tab && route.tab !== 'overview' ? `?tab=${encodeURIComponent(route.tab)}` : '';
+      return `/admin${q}`;
+    }
+    case 'owner_login':
+      return `/${route.shopSlug}/login`;
+    case 'dashboard': {
+      const slug = route.shopSlug || 'sharma-kirana';
+      const q = route.tab && route.tab !== 'orders' ? `?tab=${encodeURIComponent(route.tab)}` : '';
+      return `/${slug}/dashboard${q}`;
+    }
+    case 'storefront': {
+      const q = route.tableNumber ? `?table=${encodeURIComponent(route.tableNumber)}` : '';
+      return `/${route.shopSlug}${q}`;
+    }
+  }
+}
+
+function AppContent() {
+  const [db, setDb] = useState<SnapOrderDatabase>(() => loadDatabase());
+  const [users, setUsers] = useState<AuthUser[]>(() => loadUsers());
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => loadSessionUser());
+  const [route, setRoute] = useState<PortalRoute>(() => parseCurrentRoute());
+  const [isHydrating, setIsHydrating] = useState<boolean>(isSupabaseConfigured);
+  const { showToast } = useToast();
+
+  // Keep localStorage synced cleanly as fallback cache
+  useEffect(() => {
+    saveDatabase(db);
+  }, [db]);
+
+  useEffect(() => {
+    saveUsers(users);
+  }, [users]);
+
+  useEffect(() => {
+    saveSessionUser(currentUser);
+  }, [currentUser]);
+
+  // Initial Supabase public directory hydration when configured
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    let active = true;
+    (async () => {
+      try {
+        const snapshot = await fetchPublicDirectory();
+        if (!active) return;
+        setDb((prev) => ({
+          ...prev,
+          shops: snapshot.shops,
+          products: snapshot.products,
+          campaigns: snapshot.campaigns,
+        }));
+      } catch (err) {
+        if (!active) return;
+        showToast({
+          title: 'Using cached local data',
+          description:
+            err instanceof Error
+              ? err.message
+              : 'Could not reach Supabase right now.',
+          variant: 'error',
+        });
+      } finally {
+        if (active) setIsHydrating(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [showToast]);
+
+  // Route-scoped live Supabase refreshes
+  const activeRouteShopSlug =
+    route.view === 'storefront' || route.view === 'dashboard' ? route.shopSlug : undefined;
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !activeRouteShopSlug) return;
+    let active = true;
+
+    if (route.view === 'storefront') {
+      (async () => {
+        try {
+          const payload = await fetchStorefrontBySlug(activeRouteShopSlug);
+          if (!active || !payload) return;
+          setDb((prev) => ({
+            ...prev,
+            shops: prev.shops.some((s) => s.id === payload.shop.id)
+              ? prev.shops.map((s) => (s.id === payload.shop.id ? payload.shop : s))
+              : [payload.shop, ...prev.shops],
+            products: [
+              ...prev.products.filter((p) => p.shopId !== payload.shop.id),
+              ...payload.products,
+            ],
+            offers: [
+              ...prev.offers.filter((o) => o.shopId !== payload.shop.id),
+              ...payload.offers,
+            ],
+          }));
+        } catch (err) {
+          if (!active) return;
+          showToast({
+            title: 'Storefront sync issue',
+            description: err instanceof Error ? err.message : 'Showing cached catalog.',
+            variant: 'error',
+          });
+        }
+      })();
+    }
+
+    if (route.view === 'dashboard') {
+      const targetShop = db.shops.find((s) => s.slug === activeRouteShopSlug);
+      const canAccess =
+        currentUser?.role === 'admin' ||
+        (currentUser?.role === 'owner' && currentUser.shopSlug === activeRouteShopSlug);
+      if (targetShop && canAccess) {
+        (async () => {
+          try {
+            const ownerData = await fetchOwnerShopData(targetShop.id);
+            if (!active) return;
+            setDb((prev) => ({
+              ...prev,
+              products: [
+                ...prev.products.filter((p) => p.shopId !== targetShop.id),
+                ...ownerData.products,
+              ],
+              orders: [
+                ...prev.orders.filter((o) => o.shopId !== targetShop.id),
+                ...ownerData.orders,
+              ],
+              offers: [
+                ...prev.offers.filter((o) => o.shopId !== targetShop.id),
+                ...ownerData.offers,
+              ],
+              loyaltyAccounts: [
+                ...prev.loyaltyAccounts.filter((a) => a.shopId !== targetShop.id),
+                ...ownerData.loyaltyAccounts,
+              ],
+            }));
+          } catch (err) {
+            if (!active) return;
+            showToast({
+              title: 'Dashboard sync issue',
+              description: err instanceof Error ? err.message : 'Showing cached store records.',
+              variant: 'error',
+            });
+          }
+        })();
+      }
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [route.view, activeRouteShopSlug, currentUser?.role, currentUser?.shopSlug, showToast]);
+
+  // Admin cross-tenant refresh
+  useEffect(() => {
+    if (!isSupabaseConfigured || route.view !== 'admin' || currentUser?.role !== 'admin') return;
+    let active = true;
+    (async () => {
+      try {
+        const snapshot = await fetchAdminSnapshot();
+        if (!active) return;
+        setDb((prev) => ({
+          ...prev,
+          shops: snapshot.shops,
+          orders: snapshot.orders,
+          campaigns: snapshot.campaigns,
+        }));
+      } catch (err) {
+        if (!active) return;
+        showToast({
+          title: 'Admin sync issue',
+          description: err instanceof Error ? err.message : 'Showing cached platform records.',
+          variant: 'error',
+        });
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [route.view, currentUser?.role, showToast]);
+
+  useEffect(() => {
+    const onPopState = () => setRoute(parseCurrentRoute());
+    window.addEventListener('popstate', onPopState);
+    // Normalize any legacy hash URL on boot to clean History API pathname
+    if (window.location.hash.startsWith('#/')) {
+      const parsed = parseCurrentRoute();
+      window.history.replaceState({}, '', routeToPath(parsed));
+    }
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigate = useCallback((nextRoute: PortalRoute) => {
+    const nextPath = routeToPath(nextRoute);
+    const currentFull = `${window.location.pathname}${window.location.search}`;
+    if (currentFull !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+    setRoute(nextRoute);
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, []);
+
+  const handleAuthSuccess = (
+    user: AuthUser,
+    nextUsers?: AuthUser[],
+    redirectTo?: 'admin' | 'dashboard'
+  ) => {
+    if (nextUsers) setUsers(nextUsers);
+    setCurrentUser(user);
+    if (redirectTo === 'admin' || user.role === 'admin') {
+      navigate({ view: 'admin' });
+    } else {
+      navigate({
+        view: 'dashboard',
+        shopSlug: user.shopSlug || 'sharma-kirana',
+        tab: 'orders',
+      });
+    }
+  };
+
+  const handleSignOut = () => {
+    setCurrentUser(null);
+    navigate({ view: 'landing' });
+  };
+
+  const handleAddShop = (shop: Shop) => {
+    setDb((prev) => ({ ...prev, shops: [shop, ...prev.shops] }));
+    if (isSupabaseConfigured) {
+      void createShopInSupabase(shop)
+        .then((saved) => {
+          setDb((prev) => ({
+            ...prev,
+            shops: prev.shops.map((s) => (s.id === shop.id ? saved : s)),
+          }));
+          showToast({ title: `${saved.name} created`, variant: 'success' });
+        })
+        .catch((err) => {
+          setDb((prev) => ({
+            ...prev,
+            shops: prev.shops.filter((s) => s.id !== shop.id),
+          }));
+          showToast({
+            title: 'Could not create store',
+            description: err instanceof Error ? err.message : 'Please try again.',
+            variant: 'error',
+          });
+        });
+    }
+  };
+
+  const handleUpdateShop = (updated: Shop) => {
+    const prevSnapshot = db.shops.find((s) => s.id === updated.id);
+    setDb((prev) => ({
+      ...prev,
+      shops: prev.shops.map((s) => (s.id === updated.id ? updated : s)),
+      campaigns: prev.campaigns.map((c) =>
+        c.shopId === updated.id
+          ? { ...c, shopSlug: updated.slug, shopName: updated.name }
+          : c
+      ),
+    }));
+    if (isSupabaseConfigured) {
+      void updateShopProfileInSupabase(updated)
+        .then(() => {
+          showToast({ title: 'Store changes saved', variant: 'success' });
+        })
+        .catch((err) => {
+          if (prevSnapshot) {
+            setDb((prev) => ({
+              ...prev,
+              shops: prev.shops.map((s) => (s.id === updated.id ? prevSnapshot : s)),
+            }));
+          }
+          showToast({
+            title: 'Failed to save store settings',
+            description: err instanceof Error ? err.message : 'Please try again.',
+            variant: 'error',
+          });
+        });
+    }
+  };
+
+  const handleDeleteShop = (shopId: string) => {
+    const target = db.shops.find((s) => s.id === shopId);
+    const snapshot = db;
+    setDb((prev) => ({
+      ...prev,
+      shops: prev.shops.filter((s) => s.id !== shopId),
+      products: prev.products.filter((p) => p.shopId !== shopId),
+      orders: prev.orders.filter((o) => o.shopId !== shopId),
+      offers: prev.offers.filter((o) => o.shopId !== shopId),
+      loyaltyAccounts: prev.loyaltyAccounts.filter((a) => a.shopId !== shopId),
+      campaigns: prev.campaigns.filter((c) => c.shopId !== shopId),
+    }));
+    if (target) {
+      setUsers((prev) =>
+        prev.filter((u) => !(u.role === 'owner' && u.shopSlug === target.slug))
+      );
+      if (currentUser?.role === 'owner' && currentUser.shopSlug === target.slug) {
+        setCurrentUser(null);
+      }
+    }
+    if (isSupabaseConfigured) {
+      void deleteShopInSupabase(shopId)
+        .then(() => {
+          showToast({ title: 'Store deleted', variant: 'success' });
+        })
+        .catch((err) => {
+          setDb(snapshot);
+          showToast({
+            title: 'Could not delete store',
+            description: err instanceof Error ? err.message : 'Please try again.',
+            variant: 'error',
+          });
+        });
+    }
+  };
+
+  const handleAddProduct = (product: Product) => {
+    setDb((prev) => ({ ...prev, products: [product, ...prev.products] }));
+    if (isSupabaseConfigured) {
+      void createProductInSupabase(product)
+        .then((saved) => {
+          setDb((prev) => ({
+            ...prev,
+            products: prev.products.map((p) => (p.id === product.id ? saved : p)),
+          }));
+          showToast({ title: `${saved.name} added`, variant: 'success' });
+        })
+        .catch((err) => {
+          setDb((prev) => ({
+            ...prev,
+            products: prev.products.filter((p) => p.id !== product.id),
+          }));
+          showToast({
+            title: 'Could not add item',
+            description: err instanceof Error ? err.message : 'Please try again.',
+            variant: 'error',
+          });
+        });
+    }
+  };
+
+  const handleUpdateProduct = (updated: Product) => {
+    const prevProduct = db.products.find((p) => p.id === updated.id);
+    setDb((prev) => ({
+      ...prev,
+      products: prev.products.map((p) => (p.id === updated.id ? updated : p)),
+    }));
+    if (isSupabaseConfigured) {
+      void updateProductInSupabase(updated)
+        .then(() => {
+          showToast({ title: 'Item updated', variant: 'success' });
+        })
+        .catch((err) => {
+          if (prevProduct) {
+            setDb((prev) => ({
+              ...prev,
+              products: prev.products.map((p) => (p.id === updated.id ? prevProduct : p)),
+            }));
+          }
+          showToast({
+            title: 'Could not update item',
+            description: err instanceof Error ? err.message : 'Please try again.',
+            variant: 'error',
+          });
+        });
+    }
+  };
+
+  const handleDeleteProduct = (productId: string) => {
+    const prevProducts = db.products;
+    setDb((prev) => ({
+      ...prev,
+      products: prev.products.filter((p) => p.id !== productId),
+    }));
+    if (isSupabaseConfigured) {
+      void deleteProductInSupabase(productId)
+        .then(() => {
+          showToast({ title: 'Item removed', variant: 'success' });
+        })
+        .catch((err) => {
+          setDb((prev) => ({ ...prev, products: prevProducts }));
+          showToast({
+            title: 'Could not delete item',
+            description: err instanceof Error ? err.message : 'Please try again.',
+            variant: 'error',
+          });
+        });
+    }
+  };
+
+  const handleUpdateOrderStatus = (orderId: string, status: OrderStatus) => {
+    const prevOrders = db.orders;
+    setDb((prev) => ({
+      ...prev,
+      orders: prev.orders.map((o) => (o.id === orderId ? { ...o, status } : o)),
+    }));
+    if (isSupabaseConfigured) {
+      void updateOrderStatusInSupabase(orderId, status)
+        .then(() => {
+          showToast({ title: 'Order status updated', variant: 'success' });
+        })
+        .catch((err) => {
+          setDb((prev) => ({ ...prev, orders: prevOrders }));
+          showToast({
+            title: 'Could not update order',
+            description: err instanceof Error ? err.message : 'Please try again.',
+            variant: 'error',
+          });
+        });
+    }
+  };
+
+  const handleIncomingOrder = useCallback((incoming: Order) => {
+    setDb((prev) => {
+      if (prev.orders.some((o) => o.id === incoming.id)) return prev;
+      return { ...prev, orders: [incoming, ...prev.orders] };
+    });
+  }, []);
+
+  const handleOrderUpdated = useCallback((updated: Order) => {
+    setDb((prev) => ({
+      ...prev,
+      orders: prev.orders.map((o) => (o.id === updated.id ? updated : o)),
+    }));
+  }, []);
+
+  const handleSaveOffer = (offer: OfferTemplate) => {
+    const prevOffers = db.offers;
+    setDb((prev) => {
+      const exists = prev.offers.some((o) => o.id === offer.id);
+      return {
+        ...prev,
+        offers: exists
+          ? prev.offers.map((o) => (o.id === offer.id ? offer : o))
+          : [offer, ...prev.offers],
+      };
+    });
+    if (isSupabaseConfigured) {
+      void saveOfferInSupabase(offer)
+        .then((saved) => {
+          setDb((prev) => ({
+            ...prev,
+            offers: prev.offers.map((o) => (o.id === offer.id ? saved : o)),
+          }));
+          showToast({ title: 'Offer template saved', variant: 'success' });
+        })
+        .catch((err) => {
+          setDb((prev) => ({ ...prev, offers: prevOffers }));
+          showToast({
+            title: 'Could not save offer',
+            description: err instanceof Error ? err.message : 'Please try again.',
+            variant: 'error',
+          });
+        });
+    }
+  };
+
+  const handleAddCampaign = (campaign: Campaign) => {
+    setDb((prev) => ({
+      ...prev,
+      campaigns: [...prev.campaigns, campaign],
+    }));
+    if (isSupabaseConfigured) {
+      void createCampaignInSupabase(campaign)
+        .then((saved) => {
+          setDb((prev) => ({
+            ...prev,
+            campaigns: prev.campaigns.map((c) => (c.id === campaign.id ? saved : c)),
+          }));
+          showToast({ title: 'Campaign published', variant: 'success' });
+        })
+        .catch((err) => {
+          setDb((prev) => ({
+            ...prev,
+            campaigns: prev.campaigns.filter((c) => c.id !== campaign.id),
+          }));
+          showToast({
+            title: 'Could not publish campaign',
+            description: err instanceof Error ? err.message : 'Please try again.',
+            variant: 'error',
+          });
+        });
+    }
+  };
+
+  const handleUpdateCampaign = (updated: Campaign) => {
+    const prevCampaigns = db.campaigns;
+    setDb((prev) => ({
+      ...prev,
+      campaigns: prev.campaigns.map((c) => (c.id === updated.id ? updated : c)),
+    }));
+    if (isSupabaseConfigured) {
+      void updateCampaignInSupabase(updated)
+        .then(() => {
+          showToast({ title: 'Campaign updated', variant: 'success' });
+        })
+        .catch((err) => {
+          setDb((prev) => ({ ...prev, campaigns: prevCampaigns }));
+          showToast({
+            title: 'Could not update campaign',
+            description: err instanceof Error ? err.message : 'Please try again.',
+            variant: 'error',
+          });
+        });
+    }
+  };
+
+  const handleDeleteCampaign = (campaignId: string) => {
+    const prevCampaigns = db.campaigns;
+    setDb((prev) => ({
+      ...prev,
+      campaigns: prev.campaigns.filter((c) => c.id !== campaignId),
+    }));
+    if (isSupabaseConfigured) {
+      void deleteCampaignInSupabase(campaignId)
+        .then(() => {
+          showToast({ title: 'Campaign deleted', variant: 'success' });
+        })
+        .catch((err) => {
+          setDb((prev) => ({ ...prev, campaigns: prevCampaigns }));
+          showToast({
+            title: 'Could not delete campaign',
+            description: err instanceof Error ? err.message : 'Please try again.',
+            variant: 'error',
+          });
+        });
+    }
+  };
+
+  const handlePlaceOrder = async (payload: {
+    shopId: string;
+    customerName: string;
+    customerPhone: string;
+    customerAddress: string;
+    tableNumber?: string;
+    fulfillmentType: FulfillmentType;
+    paymentMethod: PaymentMethod;
+    items: CartItem[];
+    subtotal: number;
+    deliveryFee: number;
+    loyaltyPointsRedeemed: number;
+    loyaltyDiscount: number;
+    loyaltyPointsEarned: number;
+    totalAmount: number;
+    notes?: string;
+  }): Promise<Order> => {
+    const shop = db.shops.find((s) => s.id === payload.shopId) || db.shops[0];
+    const shopOrderCount = db.orders.filter((o) => o.shopId === shop.id).length;
+    const normPhone = normalizePhone(payload.customerPhone);
+
+    // Live Supabase path with server-side authoritative price, fee & loyalty recalculation
+    if (isSupabaseConfigured) {
+      const savedOrder = await placeOrderInSupabase({
+        shopId: shop.id,
+        shopSlug: shop.slug,
+        existingOrderCount: shopOrderCount,
+        customerName: payload.customerName,
+        customerPhone: normPhone,
+        customerAddress: payload.customerAddress,
+        tableNumber: payload.tableNumber,
+        fulfillmentType: payload.fulfillmentType,
+        paymentMethod: payload.paymentMethod,
+        requestedItems: payload.items.map(({ product, quantity }) => ({
+          productId: product.id,
+          quantity,
+        })),
+        requestedRedeemPoints: payload.loyaltyPointsRedeemed,
+        notes: payload.notes,
+      });
+
+      setDb((prev) => ({
+        ...prev,
+        orders: prev.orders.some((o) => o.id === savedOrder.id)
+          ? prev.orders
+          : [savedOrder, ...prev.orders],
+      }));
+      showToast({
+        title: `Order ${savedOrder.orderCode} placed`,
+        variant: 'success',
+      });
+      return savedOrder;
+    }
+
+    // Local demo fallback path (also runs safety recalculation against local catalog)
+    const existingAcct = db.loyaltyAccounts.find(
+      (a) => a.shopId === shop.id && normalizePhone(a.customerPhone) === normPhone
+    );
+    const safeTotals = computeSafeOrderTotals({
+      authoritativeProducts: db.products.filter((p) => p.shopId === shop.id),
+      requestedItems: payload.items.map(({ product, quantity }) => ({
+        productId: product.id,
+        quantity,
+      })),
+      deliverySettings: shop.deliverySettings,
+      loyaltySettings: shop.loyaltySettings,
+      fulfillmentType: payload.fulfillmentType,
+      availableLoyaltyPoints: existingAcct?.pointsBalance || 0,
+      requestedRedeemPoints: payload.loyaltyPointsRedeemed,
+    });
+
+    const nowIso = new Date().toISOString();
+    const orderCode = generateOrderCode(shop.slug, shopOrderCount);
+    const newOrder: Order = {
+      id: `ord-${Date.now()}`,
+      orderCode,
+      shopId: shop.id,
+      customerName: payload.customerName,
+      customerPhone: normPhone,
+      customerAddress: payload.customerAddress,
+      tableNumber: payload.tableNumber,
+      fulfillmentType: payload.fulfillmentType,
+      paymentMethod: payload.paymentMethod,
+      status: 'new',
+      items: safeTotals.items,
+      subtotal: safeTotals.subtotal,
+      deliveryFee: safeTotals.deliveryFee,
+      loyaltyPointsRedeemed: safeTotals.loyaltyPointsRedeemed,
+      loyaltyDiscount: safeTotals.loyaltyDiscount,
+      loyaltyPointsEarned: safeTotals.loyaltyPointsEarned,
+      totalAmount: safeTotals.totalAmount,
+      notes: payload.notes,
+      createdAt: nowIso,
+    };
+
+    setDb((prev) => {
+      const accounts = [...prev.loyaltyAccounts];
+      const idx = accounts.findIndex(
+        (a) => a.shopId === shop.id && normalizePhone(a.customerPhone) === normPhone
+      );
+      const netDelta = safeTotals.loyaltyPointsEarned - safeTotals.loyaltyPointsRedeemed;
+
+      const newTxs = [];
+      if (safeTotals.loyaltyPointsRedeemed > 0) {
+        newTxs.push({
+          id: `tx-r-${Date.now()}`,
+          orderCode,
+          pointsDelta: -safeTotals.loyaltyPointsRedeemed,
+          reason: `Redeemed on order ${orderCode}`,
+          createdAt: nowIso,
+        });
+      }
+      if (safeTotals.loyaltyPointsEarned > 0) {
+        newTxs.push({
+          id: `tx-e-${Date.now() + 1}`,
+          orderCode,
+          pointsDelta: safeTotals.loyaltyPointsEarned,
+          reason: `Earned on order ${orderCode}`,
+          createdAt: nowIso,
+        });
+      }
+
+      if (idx >= 0) {
+        const cur = accounts[idx];
+        accounts[idx] = {
+          ...cur,
+          customerName: payload.customerName,
+          pointsBalance: Math.max(0, cur.pointsBalance + netDelta),
+          lifetimeEarned: cur.lifetimeEarned + safeTotals.loyaltyPointsEarned,
+          lifetimeRedeemed: cur.lifetimeRedeemed + safeTotals.loyaltyPointsRedeemed,
+          transactions: [...newTxs, ...cur.transactions],
+          updatedAt: nowIso,
+        };
+      } else if (safeTotals.loyaltyPointsEarned > 0) {
+        accounts.unshift({
+          shopId: shop.id,
+          customerPhone: normPhone,
+          customerName: payload.customerName,
+          pointsBalance: safeTotals.loyaltyPointsEarned,
+          lifetimeEarned: safeTotals.loyaltyPointsEarned,
+          lifetimeRedeemed: 0,
+          transactions: newTxs,
+          updatedAt: nowIso,
+        });
+      }
+
+      return {
+        ...prev,
+        orders: [newOrder, ...prev.orders],
+        loyaltyAccounts: accounts,
+      };
+    });
+
+    showToast({
+      title: `Order ${newOrder.orderCode} placed`,
+      variant: 'success',
+    });
+    return newOrder;
+  };
+
+  const handleResetDemo = () => {
+    setDb(resetDatabase());
+    const freshUsers = resetUsers();
+    setUsers(freshUsers);
+    if (currentUser) {
+      const match = freshUsers.find((u) => u.id === currentUser.id) || null;
+      setCurrentUser(match);
+    }
+    showToast({ title: 'Demo data reset', variant: 'info' });
+  };
+
+  if (isHydrating && isSupabaseConfigured) {
+    if (route.view === 'storefront') return <StorefrontSkeleton />;
+    if (route.view === 'admin' || route.view === 'dashboard') {
+      return <DashboardSkeleton label="Connecting to Supabase..." />;
+    }
+  }
+
+  return (
+    <>
+      {route.view === 'landing' && (
+        <LandingPage
+          shops={db.shops}
+          products={db.products}
+          orders={db.orders}
+          campaigns={db.campaigns}
+          currentUser={currentUser}
+          onSignOut={handleSignOut}
+          onNavigate={navigate}
+        />
+      )}
+
+      {route.view === 'auth' && (
+        <AuthPage
+          key={route.mode || 'login'}
+          initialMode={route.mode}
+          redirectTo={route.redirectTo}
+          users={users}
+          shops={db.shops}
+          currentUser={currentUser}
+          onAuthSuccess={handleAuthSuccess}
+          onSignOut={handleSignOut}
+          onNavigate={navigate}
+        />
+      )}
+
+      {(route.view === 'developer' || route.view === 'privacy' || route.view === 'terms') && (
+        <LegalAndDeveloperPage page={route.view} onNavigate={navigate} />
+      )}
+
+      {route.view === 'admin' && (
+        currentUser?.role === 'admin' ? (
+          <AdminDashboard
+            shops={db.shops}
+            orders={db.orders}
+            campaigns={db.campaigns}
+            users={users}
+            currentUser={currentUser}
+            initialTab={route.tab}
+            onSignOut={handleSignOut}
+            onAddShop={handleAddShop}
+            onUpdateShop={handleUpdateShop}
+            onDeleteShop={handleDeleteShop}
+            onUpdateOrderStatus={handleUpdateOrderStatus}
+            onUsersChange={setUsers}
+            onCurrentUserChange={setCurrentUser}
+            onAddCampaign={handleAddCampaign}
+            onUpdateCampaign={handleUpdateCampaign}
+            onDeleteCampaign={handleDeleteCampaign}
+            onResetDemoData={handleResetDemo}
+            onNavigate={navigate}
+          />
+        ) : (
+          <AdminLoginGate
+            users={users}
+            currentUser={currentUser}
+            onAdminAuthSuccess={(user, nextUsers) => {
+              if (nextUsers) setUsers(nextUsers);
+              setCurrentUser(user);
+              navigate({ view: 'admin', tab: route.tab || 'overview' });
+            }}
+            onSignOut={handleSignOut}
+            onNavigate={navigate}
+          />
+        )
+      )}
+
+      {route.view === 'owner_login' && (() => {
+        const targetShop = db.shops.find((s) => s.slug === route.shopSlug);
+        if (!targetShop) {
+          return (
+            <div className="min-h-screen flex flex-col items-center justify-center bg-[#F7F8FA] p-6 text-center">
+              <h1 className="text-2xl font-bold text-slate-900">Store not found</h1>
+              <p className="mt-2 text-sm text-slate-600">
+                No store is registered under <span className="font-mono">/{route.shopSlug}</span>.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigate({ view: 'landing' })}
+                className="mt-5 rounded-lg bg-[#0B6E4F] px-5 py-2.5 text-sm font-semibold text-white cursor-pointer"
+              >
+                Back to SnapOrder
+              </button>
+            </div>
+          );
+        }
+        return (
+          <ShopOwnerLogin
+            shop={targetShop}
+            users={users}
+            currentUser={currentUser}
+            onAuthSuccess={(user, nextUsers) => {
+              if (nextUsers) setUsers(nextUsers);
+              setCurrentUser(user);
+              navigate({ view: 'dashboard', shopSlug: targetShop.slug, tab: 'orders' });
+            }}
+            onSignOut={handleSignOut}
+            onNavigate={navigate}
+          />
+        );
+      })()}
+
+      {route.view === 'dashboard' && (() => {
+        const requestedSlug = route.shopSlug || db.shops[0]?.slug;
+        const activeShop = db.shops.find((s) => s.slug === requestedSlug);
+        if (!activeShop) {
+          return (
+            <div className="min-h-screen flex flex-col items-center justify-center bg-[#F7F8FA] p-6 text-center">
+              <h1 className="text-2xl font-bold text-slate-900">Store not found</h1>
+              <p className="mt-2 text-sm text-slate-600">
+                No store is registered under <span className="font-mono">/{requestedSlug || ''}</span>.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigate({ view: 'landing' })}
+                className="mt-5 rounded-lg bg-[#0B6E4F] px-5 py-2.5 text-sm font-semibold text-white cursor-pointer"
+              >
+                Back to SnapOrder
+              </button>
+            </div>
+          );
+        }
+        const canAccess =
+          currentUser?.role === 'admin' ||
+          (currentUser?.role === 'owner' && currentUser.shopSlug === activeShop.slug);
+
+        if (!canAccess) {
+          return (
+            <ShopOwnerLogin
+              shop={activeShop}
+              users={users}
+              currentUser={currentUser}
+              onAuthSuccess={(user, nextUsers) => {
+                if (nextUsers) setUsers(nextUsers);
+                setCurrentUser(user);
+                navigate({ view: 'dashboard', shopSlug: activeShop.slug, tab: route.tab || 'orders' });
+              }}
+              onSignOut={handleSignOut}
+              onNavigate={navigate}
+            />
+          );
+        }
+
+        return (
+          <OwnerDashboard
+            key={activeShop.id}
+            shops={db.shops}
+            activeShop={activeShop}
+            initialTab={route.tab}
+            products={db.products.filter((p) => p.shopId === activeShop.id)}
+            orders={db.orders.filter((o) => o.shopId === activeShop.id)}
+            offers={db.offers.filter((o) => o.shopId === activeShop.id)}
+            loyaltyAccounts={db.loyaltyAccounts.filter((a) => a.shopId === activeShop.id)}
+            currentUser={currentUser}
+            onSignOut={handleSignOut}
+            onNavigate={navigate}
+            onUpdateShop={handleUpdateShop}
+            onAddProduct={handleAddProduct}
+            onUpdateProduct={handleUpdateProduct}
+            onDeleteProduct={handleDeleteProduct}
+            onUpdateOrderStatus={handleUpdateOrderStatus}
+            onIncomingOrder={handleIncomingOrder}
+            onOrderUpdated={handleOrderUpdated}
+            onSaveOffer={handleSaveOffer}
+          />
+        );
+      })()}
+
+      {route.view === 'storefront' && (() => {
+        const shop = db.shops.find((s) => s.slug === route.shopSlug);
+        if (!shop) {
+          return (
+            <div className="min-h-screen flex flex-col items-center justify-center bg-[#F7F8FA] p-6 text-center">
+              <h1 className="text-2xl font-bold text-slate-900">Store not found</h1>
+              <p className="mt-2 text-sm text-slate-600">
+                No store is registered under <span className="font-mono">/{route.shopSlug}</span>.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigate({ view: 'landing' })}
+                className="mt-5 rounded-lg bg-[#0B6E4F] px-5 py-2.5 text-sm font-semibold text-white cursor-pointer"
+              >
+                Back to SnapOrder
+              </button>
+            </div>
+          );
+        }
+        return (
+          <CustomerStorefront
+            key={`${shop.id}-${route.tableNumber || 'std'}`}
+            shop={shop}
+            products={db.products.filter((p) => p.shopId === shop.id)}
+            loyaltyAccounts={db.loyaltyAccounts}
+            tableNumberFromUrl={route.tableNumber}
+            onPlaceOrder={handlePlaceOrder}
+            onNavigate={navigate}
+          />
+        );
+      })()}
+
+      <OfflineIndicator />
+    </>
+  );
+}
+
+export default function App() {
+  return (
+    <ToastProvider>
+      <AppContent />
+    </ToastProvider>
+  );
+}

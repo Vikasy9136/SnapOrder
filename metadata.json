@@ -1,0 +1,6 @@
+{
+  "name": "SnapOrder",
+  "description": "Multi-tenant QR ordering SaaS and PWA for local retail shops and restaurants with live order management, analytics, loyalty rewards, and UPI checkout.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

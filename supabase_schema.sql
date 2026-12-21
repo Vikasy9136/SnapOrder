@@ -226,8 +226,36 @@ create table if not exists public.campaigns (
 create index if not exists idx_campaigns_active_order on public.campaigns (is_active, sort_order, start_date, end_date);
 
 -- ----------------------------------------------------------------------------
--- 9. ROW LEVEL SECURITY (RLS) — Safe to re-run
+-- 9. ROLE GRANTS + ROW LEVEL SECURITY (RLS) — Safe to re-run
 -- ----------------------------------------------------------------------------
+grant usage on schema public to anon, authenticated;
+
+-- Public storefront read access (still filtered by RLS policies below)
+grant select on table
+  public.shops,
+  public.delivery_settings,
+  public.loyalty_settings,
+  public.products,
+  public.offers,
+  public.campaigns
+to anon, authenticated;
+
+-- Public checkout can insert orders without login
+grant insert on table public.orders to anon, authenticated;
+
+-- Authenticated owners & admins (still strictly enforced by RLS policies below)
+grant select, insert, update, delete on table
+  public.shops,
+  public.delivery_settings,
+  public.loyalty_settings,
+  public.products,
+  public.offers,
+  public.orders,
+  public.loyalty_accounts,
+  public.loyalty_transactions,
+  public.campaigns
+to authenticated;
+
 alter table public.shops enable row level security;
 alter table public.delivery_settings enable row level security;
 alter table public.loyalty_settings enable row level security;
@@ -317,12 +345,54 @@ create policy "Public can read active homepage campaigns"
     and end_date >= current_date
   );
 
--- Super Admin full management policies
+-- Super Admin full management policies (strictly verifies server-managed app_metadata.role)
+drop policy if exists "Super admins manage all shops" on public.shops;
+create policy "Super admins manage all shops"
+  on public.shops for all
+  using ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin')
+  with check ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
+
+drop policy if exists "Super admins manage all delivery settings" on public.delivery_settings;
+create policy "Super admins manage all delivery settings"
+  on public.delivery_settings for all
+  using ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin')
+  with check ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
+
+drop policy if exists "Super admins manage all loyalty settings" on public.loyalty_settings;
+create policy "Super admins manage all loyalty settings"
+  on public.loyalty_settings for all
+  using ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin')
+  with check ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
+
+drop policy if exists "Super admins manage all products" on public.products;
+create policy "Super admins manage all products"
+  on public.products for all
+  using ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin')
+  with check ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
+
+drop policy if exists "Super admins manage all offers" on public.offers;
+create policy "Super admins manage all offers"
+  on public.offers for all
+  using ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin')
+  with check ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
+
+drop policy if exists "Super admins manage all orders" on public.orders;
+create policy "Super admins manage all orders"
+  on public.orders for all
+  using ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin')
+  with check ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
+
+drop policy if exists "Super admins manage all loyalty accounts" on public.loyalty_accounts;
+create policy "Super admins manage all loyalty accounts"
+  on public.loyalty_accounts for all
+  using ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin')
+  with check ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
+
 drop policy if exists "Super admins manage all campaigns" on public.campaigns;
 create policy "Super admins manage all campaigns"
   on public.campaigns for all
-  using ((auth.jwt() ->> 'role') = 'admin' or (auth.jwt() -> 'app_metadata' ->> 'role') = 'admin')
-  with check ((auth.jwt() ->> 'role') = 'admin' or (auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
+  using ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin')
+  with check ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
 
 drop policy if exists "Owners read own loyalty transactions" on public.loyalty_transactions;
 create policy "Owners read own loyalty transactions"
@@ -332,8 +402,8 @@ create policy "Owners read own loyalty transactions"
 drop policy if exists "Super admins manage all loyalty transactions" on public.loyalty_transactions;
 create policy "Super admins manage all loyalty transactions"
   on public.loyalty_transactions for all
-  using ((auth.jwt() ->> 'role') = 'admin' or (auth.jwt() -> 'app_metadata' ->> 'role') = 'admin')
-  with check ((auth.jwt() ->> 'role') = 'admin' or (auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
+  using ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin')
+  with check ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
 
 -- ----------------------------------------------------------------------------
 -- 10. STORAGE BUCKET (Public read media for products, logos & banners)

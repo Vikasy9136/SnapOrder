@@ -85,6 +85,7 @@ export interface Campaign {
 
 export interface Shop {
   id: string;
+  ownerId?: string;
   slug: string;
   name: string;
   tagline: string;
@@ -195,6 +196,7 @@ export interface AuthUser {
   shopSlug?: string;
   passwordHash: string;
   createdAt: string;
+  authSource?: 'supabase' | 'local';
 }
 
 export interface SnapOrderDatabase {

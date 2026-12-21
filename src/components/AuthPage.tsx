@@ -11,6 +11,12 @@ import {
   Store,
 } from 'lucide-react';
 import type { AuthMode, AuthUser, PortalRoute, Shop } from '../types';
+import { isSupabaseConfigured } from '../lib/supabase';
+import {
+  sendSupabasePasswordReset,
+  signInWithSupabase,
+  updateSupabasePassword,
+} from '../services/authService';
 import {
   authenticateAdminUser,
   authenticateUser,
@@ -52,6 +58,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const showLocalDirectory = import.meta.env.DEV && !isSupabaseConfigured;
 
   const switchMode = (nextMode: AuthMode) => {
     setMode(nextMode);
@@ -59,9 +68,24 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     setSuccessMsg('');
   };
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setSuccessMsg('');
+    if (isSupabaseConfigured) {
+      setSubmitting(true);
+      const result = await signInWithSupabase(email, password, {
+        requireRole: redirectTo === 'admin' ? 'admin' : undefined,
+        shops,
+      });
+      setSubmitting(false);
+      if (result.error || !result.user) {
+        setError(result.error || 'Sign in failed.');
+        return;
+      }
+      onAuthSuccess(result.user, undefined, redirectTo);
+      return;
+    }
     const result =
       redirectTo === 'admin'
         ? authenticateAdminUser(users, email, password)
@@ -73,12 +97,26 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     onAuthSuccess(result.user, undefined, redirectTo);
   };
 
-  const handleForgotSubmit = (e: React.FormEvent) => {
+  const handleForgotSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setSuccessMsg('');
     const norm = normalizeEmail(email);
     if (!isValidEmail(norm)) {
       setError('Enter a valid account email address.');
+      return;
+    }
+    if (isSupabaseConfigured) {
+      setSubmitting(true);
+      const res = await sendSupabasePasswordReset(norm, '/auth?mode=reset');
+      setSubmitting(false);
+      if (res.error) {
+        setError(res.error);
+        return;
+      }
+      setSuccessMsg(
+        `Password reset link sent to ${norm}. Open the email link to choose a new password.`
+      );
       return;
     }
     const exists = users.some((u) => normalizeEmail(u.email) === norm);
@@ -93,11 +131,25 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     setMode('reset');
   };
 
-  const handleResetSubmit = (e: React.FormEvent) => {
+  const handleResetSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     if (password !== confirmPassword) {
       setError('New passwords do not match.');
+      return;
+    }
+    if (isSupabaseConfigured) {
+      setSubmitting(true);
+      const res = await updateSupabasePassword(password, shops);
+      setSubmitting(false);
+      if (res.error || !res.user) {
+        setError(res.error || 'Password reset failed.');
+        return;
+      }
+      setSuccessMsg('Password updated successfully. You are now signed in.');
+      setTimeout(() => {
+        onAuthSuccess(res.user!, undefined, redirectTo);
+      }, 400);
       return;
     }
     const result = verifyAndResetPassword(users, email, resetCode, password);
@@ -160,9 +212,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       </header>
 
       <main className="flex-1 flex items-center justify-center px-4 py-8 sm:py-12">
-        <div className={`w-full ${import.meta.env.DEV ? 'max-w-4xl lg:grid-cols-12' : 'max-w-md'} grid grid-cols-1 gap-6 items-stretch`}>
+        <div className={`w-full ${showLocalDirectory ? 'max-w-4xl lg:grid-cols-12' : 'max-w-md'} grid grid-cols-1 gap-6 items-stretch`}>
           {/* Left Form Card (Sign In / Forgot / Reset only — no public register page) */}
-          <div className={`${import.meta.env.DEV ? 'lg:col-span-7' : ''} bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 flex flex-col justify-center`}>
+          <div className={`${showLocalDirectory ? 'lg:col-span-7' : ''} bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 flex flex-col justify-center`}>
             {currentUser && mode !== 'reset' ? (
               <div className="space-y-5 text-center sm:text-left">
                 <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-emerald-50 text-[#0B6E4F]">
@@ -212,8 +264,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                       (redirectTo === 'admin'
                         ? 'Enter your Super Admin Email ID and Password to open the Admin Console.'
                         : 'Sign in with your Super Admin or assigned Shop Owner account.')}
-                    {mode === 'forgot' && 'Enter your account email to generate a 6-digit verification code.'}
-                    {mode === 'reset' && 'Enter the verification code and choose a new password.'}
+                    {mode === 'forgot' &&
+                      (isSupabaseConfigured
+                        ? 'Enter your account email to receive a secure password reset link.'
+                        : 'Enter your account email to generate a 6-digit verification code.')}
+                    {mode === 'reset' &&
+                      (isSupabaseConfigured
+                        ? 'Choose a new password for your SnapOrder account.'
+                        : 'Enter the verification code and choose a new password.')}
                   </p>
                 </div>
 
@@ -299,9 +357,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
                     <button
                       type="submit"
-                      className="w-full rounded-lg bg-[#0B6E4F] py-2.5 text-sm font-semibold text-white hover:bg-[#095a40] transition-colors cursor-pointer"
+                      disabled={submitting}
+                      className="w-full rounded-lg bg-[#0B6E4F] py-2.5 text-sm font-semibold text-white hover:bg-[#095a40] disabled:opacity-60 transition-colors cursor-pointer"
                     >
-                      Sign In
+                      {submitting ? 'Signing In...' : 'Sign In'}
                     </button>
 
                     <p className="text-xs text-slate-500 pt-2 border-t border-slate-100 leading-relaxed">
@@ -328,9 +387,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     </div>
                     <button
                       type="submit"
-                      className="w-full rounded-lg bg-[#0B6E4F] py-2.5 text-sm font-semibold text-white hover:bg-[#095a40] cursor-pointer"
+                      disabled={submitting}
+                      className="w-full rounded-lg bg-[#0B6E4F] py-2.5 text-sm font-semibold text-white hover:bg-[#095a40] disabled:opacity-60 cursor-pointer"
                     >
-                      Send Reset Code
+                      {submitting
+                        ? 'Sending...'
+                        : isSupabaseConfigured
+                          ? 'Send Password Reset Email'
+                          : 'Send Reset Code'}
                     </button>
                     <button
                       type="button"
@@ -344,25 +408,27 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
                 {mode === 'reset' && (
                   <form onSubmit={handleResetSubmit} className="space-y-4">
-                    <div>
-                      <label htmlFor="rs-code" className="block text-xs font-semibold text-slate-700 mb-1">
-                        6-Digit Verification Code
-                      </label>
-                      <div className="relative">
-                        <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
-                        <input
-                          id="rs-code"
-                          type="text"
-                          required
-                          inputMode="numeric"
-                          maxLength={6}
-                          value={resetCode}
-                          onChange={(e) => setResetCode(e.target.value)}
-                          placeholder="Enter 6-digit code"
-                          className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-200 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
-                        />
+                    {!isSupabaseConfigured && (
+                      <div>
+                        <label htmlFor="rs-code" className="block text-xs font-semibold text-slate-700 mb-1">
+                          6-Digit Verification Code
+                        </label>
+                        <div className="relative">
+                          <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                          <input
+                            id="rs-code"
+                            type="text"
+                            required
+                            inputMode="numeric"
+                            maxLength={6}
+                            value={resetCode}
+                            onChange={(e) => setResetCode(e.target.value)}
+                            placeholder="Enter 6-digit code"
+                            className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-200 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
+                          />
+                        </div>
                       </div>
-                    </div>
+                    )}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label htmlFor="rs-pass" className="block text-xs font-semibold text-slate-700 mb-1">
@@ -397,16 +463,17 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     </div>
                     <button
                       type="submit"
-                      className="w-full rounded-lg bg-[#0B6E4F] py-2.5 text-sm font-semibold text-white hover:bg-[#095a40] cursor-pointer"
+                      disabled={submitting}
+                      className="w-full rounded-lg bg-[#0B6E4F] py-2.5 text-sm font-semibold text-white hover:bg-[#095a40] disabled:opacity-60 cursor-pointer"
                     >
-                      Update Password &amp; Sign In
+                      {submitting ? 'Updating...' : 'Update Password & Sign In'}
                     </button>
                     <button
                       type="button"
                       onClick={() => switchMode('forgot')}
                       className="w-full text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
                     >
-                      Request a new code
+                      {isSupabaseConfigured ? 'Request a new reset email' : 'Request a new code'}
                     </button>
                   </form>
                 )}
@@ -414,8 +481,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             )}
           </div>
 
-          {/* Right Panel: Dev-only Active Portal Accounts & demo credentials */}
-          {import.meta.env.DEV && (
+          {/* Right Panel: Dev-only Active Portal Accounts & demo credentials (local mode only) */}
+          {showLocalDirectory && (
             <aside className="lg:col-span-5 bg-slate-900 text-white rounded-2xl p-6 sm:p-8 flex flex-col justify-between">
               <div>
                 <h2 className="text-lg font-bold">Active Portal Accounts ({users.length})</h2>

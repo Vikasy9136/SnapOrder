@@ -10,6 +10,12 @@ import {
   Store,
 } from 'lucide-react';
 import type { AuthUser, PortalRoute, Shop } from '../types';
+import { isSupabaseConfigured } from '../lib/supabase';
+import {
+  sendSupabasePasswordReset,
+  signInWithSupabase,
+  updateSupabasePassword,
+} from '../services/authService';
 import {
   authenticateUser,
   generateResetCode,
@@ -44,8 +50,10 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   const assignedOwner = users.find((u) => u.role === 'owner' && u.shopSlug === shop.slug);
+  const showLocalHint = import.meta.env.DEV && !isSupabaseConfigured && assignedOwner;
   const isWrongOwner =
     Boolean(currentUser) &&
     currentUser!.role === 'owner' &&
@@ -57,10 +65,24 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
     setStatusMsg('');
   };
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setStatusMsg('');
+    if (isSupabaseConfigured) {
+      setSubmitting(true);
+      const result = await signInWithSupabase(email, password, {
+        requireShopSlug: shop.slug,
+        shops: [shop],
+      });
+      setSubmitting(false);
+      if (result.error || !result.user) {
+        setError(result.error || 'Sign in failed.');
+        return;
+      }
+      onAuthSuccess(result.user);
+      return;
+    }
     const result = authenticateUser(users, email, password);
     if (result.error || !result.user) {
       setError(result.error || 'Sign in failed.');
@@ -73,13 +95,26 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
     onAuthSuccess(result.user);
   };
 
-  const handleForgot = (e: React.FormEvent) => {
+  const handleForgot = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setStatusMsg('');
     const norm = normalizeEmail(email);
     if (!isValidEmail(norm)) {
       setError('Enter a valid account email address.');
+      return;
+    }
+    if (isSupabaseConfigured) {
+      setSubmitting(true);
+      const res = await sendSupabasePasswordReset(norm, '/auth?mode=reset&redirect=dashboard');
+      setSubmitting(false);
+      if (res.error) {
+        setError(res.error);
+        return;
+      }
+      setStatusMsg(
+        `Password reset link sent to ${norm}. Open the email link to choose a new password.`
+      );
       return;
     }
     const target = users.find(
@@ -98,11 +133,26 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
     setMode('reset');
   };
 
-  const handleReset = (e: React.FormEvent) => {
+  const handleReset = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     if (password !== confirmPassword) {
       setError('New passwords do not match.');
+      return;
+    }
+    if (isSupabaseConfigured) {
+      setSubmitting(true);
+      const res = await updateSupabasePassword(password, [shop]);
+      setSubmitting(false);
+      if (res.error || !res.user) {
+        setError(res.error || 'Password reset failed.');
+        return;
+      }
+      if (res.user.role === 'owner' && res.user.shopSlug !== shop.slug) {
+        setError(`This account does not have access to ${shop.name}.`);
+        return;
+      }
+      onAuthSuccess(res.user);
       return;
     }
     const res = verifyAndResetPassword(users, email, resetCode, password);
@@ -172,7 +222,7 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
                 <Store className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Powered by SnapOrder</span>
               </div>
-              {import.meta.env.DEV && assignedOwner && (
+              {showLocalHint && assignedOwner && (
                 <div className="mt-2 rounded-lg bg-black/25 border border-white/15 p-3 space-y-1.5">
                   <div className="font-semibold text-white">Dev Hint — Assigned Owner</div>
                   <div className="font-mono text-[11px] text-white/90 break-all">
@@ -225,8 +275,14 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
               </h2>
               <p className="mt-1 text-sm text-slate-600">
                 {mode === 'login' && `Sign in to open the ${shop.name} management dashboard.`}
-                {mode === 'forgot' && 'Enter your registered owner email to generate a reset code.'}
-                {mode === 'reset' && 'Enter the 6-digit code and choose a new password.'}
+                {mode === 'forgot' &&
+                  (isSupabaseConfigured
+                    ? 'Enter your registered owner email to receive a reset link.'
+                    : 'Enter your registered owner email to generate a reset code.')}
+                {mode === 'reset' &&
+                  (isSupabaseConfigured
+                    ? 'Choose a new password for your owner account.'
+                    : 'Enter the 6-digit code and choose a new password.')}
               </p>
             </div>
 
@@ -306,10 +362,11 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
 
                 <button
                   type="submit"
-                  className="w-full rounded-lg py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-95 cursor-pointer"
+                  disabled={submitting}
+                  className="w-full rounded-lg py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-95 disabled:opacity-60 cursor-pointer"
                   style={{ backgroundColor: shop.themeColor }}
                 >
-                  Sign In to {shop.name}
+                  {submitting ? 'Signing In...' : `Sign In to ${shop.name}`}
                 </button>
 
                 <div className="pt-3 border-t border-slate-100 text-xs text-slate-500">
@@ -336,10 +393,15 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
                 </div>
                 <button
                   type="submit"
-                  className="w-full rounded-lg py-2.5 text-sm font-semibold text-white cursor-pointer"
+                  disabled={submitting}
+                  className="w-full rounded-lg py-2.5 text-sm font-semibold text-white disabled:opacity-60 cursor-pointer"
                   style={{ backgroundColor: shop.themeColor }}
                 >
-                  Send Reset Code
+                  {submitting
+                    ? 'Sending...'
+                    : isSupabaseConfigured
+                      ? 'Send Password Reset Email'
+                      : 'Send Reset Code'}
                 </button>
                 <button
                   type="button"
@@ -353,25 +415,27 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
 
             {mode === 'reset' && (
               <form onSubmit={handleReset} className="space-y-4">
-                <div>
-                  <label htmlFor="owner-rs-code" className="block text-xs font-semibold text-slate-700 mb-1">
-                    6-Digit Verification Code
-                  </label>
-                  <div className="relative">
-                    <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
-                    <input
-                      id="owner-rs-code"
-                      type="text"
-                      required
-                      maxLength={6}
-                      inputMode="numeric"
-                      value={resetCode}
-                      onChange={(e) => setResetCode(e.target.value)}
-                      placeholder="Enter 6-digit code"
-                      className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
-                    />
+                {!isSupabaseConfigured && (
+                  <div>
+                    <label htmlFor="owner-rs-code" className="block text-xs font-semibold text-slate-700 mb-1">
+                      6-Digit Verification Code
+                    </label>
+                    <div className="relative">
+                      <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                      <input
+                        id="owner-rs-code"
+                        type="text"
+                        required
+                        maxLength={6}
+                        inputMode="numeric"
+                        value={resetCode}
+                        onChange={(e) => setResetCode(e.target.value)}
+                        placeholder="Enter 6-digit code"
+                        className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
+                      />
+                    </div>
                   </div>
-                </div>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label htmlFor="owner-rs-pass" className="block text-xs font-semibold text-slate-700 mb-1">

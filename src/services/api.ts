@@ -109,6 +109,7 @@ export function mapShopRow(
 
   return {
     id: String(row.id || ''),
+    ownerId: row.owner_id ? String(row.owner_id) : undefined,
     slug: String(row.slug || ''),
     name: String(row.name || ''),
     tagline: String(row.tagline || ''),

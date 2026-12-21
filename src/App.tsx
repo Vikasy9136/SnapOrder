@@ -30,6 +30,12 @@ import {
   updateProductInSupabase,
   updateShopProfileInSupabase,
 } from './services/api';
+import {
+  getCurrentSupabaseUser,
+  hydrateSupabaseAuthUser,
+  signOutFromSupabase,
+  subscribeToSupabaseAuth,
+} from './services/authService';
 import type {
   AdminTab,
   AuthMode,
@@ -159,7 +165,9 @@ function routeToPath(route: PortalRoute): string {
 function AppContent() {
   const [db, setDb] = useState<SnapOrderDatabase>(() => loadDatabase());
   const [users, setUsers] = useState<AuthUser[]>(() => loadUsers());
-  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => loadSessionUser());
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() =>
+    isSupabaseConfigured ? null : loadSessionUser()
+  );
   const [route, setRoute] = useState<PortalRoute>(() => parseCurrentRoute());
   const [isHydrating, setIsHydrating] = useState<boolean>(isSupabaseConfigured);
   const { showToast } = useToast();
@@ -170,11 +178,11 @@ function AppContent() {
   }, [db]);
 
   useEffect(() => {
-    saveUsers(users);
+    if (!isSupabaseConfigured) saveUsers(users);
   }, [users]);
 
   useEffect(() => {
-    saveSessionUser(currentUser);
+    if (!isSupabaseConfigured) saveSessionUser(currentUser);
   }, [currentUser]);
 
   // Initial Supabase public directory hydration when configured
@@ -185,12 +193,18 @@ function AppContent() {
       try {
         const snapshot = await fetchPublicDirectory();
         if (!active) return;
-        setDb((prev) => ({
-          ...prev,
+        setDb({
           shops: snapshot.shops,
           products: snapshot.products,
           campaigns: snapshot.campaigns,
-        }));
+          orders: [],
+          offers: [],
+          loyaltyAccounts: [],
+        });
+        const sbUser = await getCurrentSupabaseUser(snapshot.shops);
+        if (active && sbUser) {
+          setCurrentUser(sbUser);
+        }
       } catch (err) {
         if (!active) return;
         showToast({
@@ -210,12 +224,32 @@ function AppContent() {
     };
   }, [showToast]);
 
+  // Keep currentUser synced with live Supabase Auth events (sign in, sign out, recovery)
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    const unsubscribe = subscribeToSupabaseAuth((event, sbUser) => {
+      if (event === 'SIGNED_OUT' || !sbUser) {
+        setCurrentUser(null);
+        return;
+      }
+      if (event === 'PASSWORD_RECOVERY') {
+        const nextRoute: PortalRoute = { view: 'auth', mode: 'reset' };
+        window.history.pushState({}, '', routeToPath(nextRoute));
+        setRoute(nextRoute);
+      }
+      void hydrateSupabaseAuthUser(sbUser, db.shops).then((hydrated) => {
+        setCurrentUser(hydrated);
+      });
+    });
+    return unsubscribe;
+  }, [db.shops]);
+
   // Route-scoped live Supabase refreshes
   const activeRouteShopSlug =
     route.view === 'storefront' || route.view === 'dashboard' ? route.shopSlug : undefined;
 
   useEffect(() => {
-    if (!isSupabaseConfigured || !activeRouteShopSlug) return;
+    if (!isSupabaseConfigured || isHydrating || !activeRouteShopSlug) return;
     let active = true;
 
     if (route.view === 'storefront') {
@@ -252,7 +286,9 @@ function AppContent() {
       const targetShop = db.shops.find((s) => s.slug === activeRouteShopSlug);
       const canAccess =
         currentUser?.role === 'admin' ||
-        (currentUser?.role === 'owner' && currentUser.shopSlug === activeRouteShopSlug);
+        (currentUser?.role === 'owner' &&
+          (currentUser.shopSlug === activeRouteShopSlug ||
+            Boolean(targetShop?.ownerId && targetShop.ownerId === currentUser.id)));
       if (targetShop && canAccess) {
         (async () => {
           try {
@@ -292,11 +328,11 @@ function AppContent() {
     return () => {
       active = false;
     };
-  }, [route.view, activeRouteShopSlug, currentUser?.role, currentUser?.shopSlug, showToast]);
+  }, [route.view, activeRouteShopSlug, isHydrating, currentUser?.role, currentUser?.shopSlug, showToast]);
 
   // Admin cross-tenant refresh
   useEffect(() => {
-    if (!isSupabaseConfigured || route.view !== 'admin' || currentUser?.role !== 'admin') return;
+    if (!isSupabaseConfigured || isHydrating || route.view !== 'admin' || currentUser?.role !== 'admin') return;
     let active = true;
     (async () => {
       try {
@@ -320,7 +356,7 @@ function AppContent() {
     return () => {
       active = false;
     };
-  }, [route.view, currentUser?.role, showToast]);
+  }, [route.view, isHydrating, currentUser?.role, showToast]);
 
   useEffect(() => {
     const onPopState = () => setRoute(parseCurrentRoute());
@@ -362,6 +398,9 @@ function AppContent() {
   };
 
   const handleSignOut = () => {
+    if (isSupabaseConfigured) {
+      void signOutFromSupabase();
+    }
     setCurrentUser(null);
     navigate({ view: 'landing' });
   };
@@ -976,7 +1015,9 @@ function AppContent() {
         }
         const canAccess =
           currentUser?.role === 'admin' ||
-          (currentUser?.role === 'owner' && currentUser.shopSlug === activeShop.slug);
+          (currentUser?.role === 'owner' &&
+            (currentUser.shopSlug === activeShop.slug ||
+              Boolean(activeShop.ownerId && activeShop.ownerId === currentUser.id)));
 
         if (!canAccess) {
           return (

@@ -11,6 +11,12 @@ import {
   Store,
 } from 'lucide-react';
 import type { AuthUser, PortalRoute } from '../../types';
+import { isSupabaseConfigured } from '../../lib/supabase';
+import {
+  sendSupabasePasswordReset,
+  signInWithSupabase,
+  updateSupabasePassword,
+} from '../../services/authService';
 import {
   authenticateAdminUser,
   generateResetCode,
@@ -43,8 +49,10 @@ export const AdminLoginGate: React.FC<AdminLoginGateProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   const adminAccounts = users.filter((u) => u.role === 'admin');
+  const showLocalDemoHints = import.meta.env.DEV && !isSupabaseConfigured;
 
   const switchMode = (next: 'login' | 'forgot' | 'reset') => {
     setMode(next);
@@ -52,10 +60,21 @@ export const AdminLoginGate: React.FC<AdminLoginGateProps> = ({
     setStatusMsg('');
   };
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setStatusMsg('');
+    if (isSupabaseConfigured) {
+      setSubmitting(true);
+      const res = await signInWithSupabase(email, password, { requireRole: 'admin' });
+      setSubmitting(false);
+      if (res.error || !res.user) {
+        setError(res.error || 'Admin sign in failed.');
+        return;
+      }
+      onAdminAuthSuccess(res.user);
+      return;
+    }
     const res = authenticateAdminUser(users, email, password);
     if (res.error || !res.user) {
       setError(res.error || 'Admin sign in failed.');
@@ -64,13 +83,26 @@ export const AdminLoginGate: React.FC<AdminLoginGateProps> = ({
     onAdminAuthSuccess(res.user);
   };
 
-  const handleForgot = (e: React.FormEvent) => {
+  const handleForgot = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setStatusMsg('');
     const norm = normalizeEmail(email);
     if (!isValidEmail(norm)) {
       setError('Enter a valid Super Admin email address.');
+      return;
+    }
+    if (isSupabaseConfigured) {
+      setSubmitting(true);
+      const res = await sendSupabasePasswordReset(norm, '/auth?mode=reset&redirect=admin');
+      setSubmitting(false);
+      if (res.error) {
+        setError(res.error);
+        return;
+      }
+      setStatusMsg(
+        `Password reset link sent to ${norm}. Open the email link to choose a new password.`
+      );
       return;
     }
     const admin = adminAccounts.find((u) => normalizeEmail(u.email) === norm);
@@ -85,11 +117,26 @@ export const AdminLoginGate: React.FC<AdminLoginGateProps> = ({
     setMode('reset');
   };
 
-  const handleReset = (e: React.FormEvent) => {
+  const handleReset = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     if (password !== confirmPassword) {
       setError('New passwords do not match.');
+      return;
+    }
+    if (isSupabaseConfigured) {
+      setSubmitting(true);
+      const res = await updateSupabasePassword(password);
+      setSubmitting(false);
+      if (res.error || !res.user) {
+        setError(res.error || 'Could not reset password.');
+        return;
+      }
+      if (res.user.role !== 'admin') {
+        setError('Only Super Admin accounts can sign in here.');
+        return;
+      }
+      onAdminAuthSuccess(res.user);
       return;
     }
     const res = verifyAndResetPassword(users, email, resetCode, password);
@@ -153,7 +200,7 @@ export const AdminLoginGate: React.FC<AdminLoginGateProps> = ({
               </ul>
             </div>
 
-            {import.meta.env.DEV && (
+            {showLocalDemoHints && (
               <div className="mt-8 pt-4 border-t border-white/15 text-xs text-emerald-100/80 space-y-2">
                 <div className="font-semibold text-white">Default Demo Admin Credentials</div>
                 <div className="font-mono text-[11px] bg-black/25 rounded-lg px-3 py-2 border border-white/10">
@@ -217,8 +264,14 @@ export const AdminLoginGate: React.FC<AdminLoginGateProps> = ({
               </h2>
               <p className="mt-1 text-sm text-slate-600">
                 {mode === 'login' && 'Enter your Super Admin Email ID and Password to unlock the console.'}
-                {mode === 'forgot' && 'Enter your Super Admin email to generate a 6-digit verification code.'}
-                {mode === 'reset' && 'Verify your code and choose a strong new password.'}
+                {mode === 'forgot' &&
+                  (isSupabaseConfigured
+                    ? 'Enter your Super Admin email to receive a password reset link.'
+                    : 'Enter your Super Admin email to generate a 6-digit verification code.')}
+                {mode === 'reset' &&
+                  (isSupabaseConfigured
+                    ? 'Choose a strong new password for your admin account.'
+                    : 'Verify your code and choose a strong new password.')}
               </p>
             </div>
 
@@ -304,9 +357,10 @@ export const AdminLoginGate: React.FC<AdminLoginGateProps> = ({
 
                 <button
                   type="submit"
-                  className="w-full rounded-lg bg-[#0B6E4F] py-2.5 text-sm font-semibold text-white hover:bg-[#095a40] transition-colors cursor-pointer"
+                  disabled={submitting}
+                  className="w-full rounded-lg bg-[#0B6E4F] py-2.5 text-sm font-semibold text-white hover:bg-[#095a40] disabled:opacity-60 transition-colors cursor-pointer"
                 >
-                  Sign In to Admin Console
+                  {submitting ? 'Signing In...' : 'Sign In to Admin Console'}
                 </button>
 
                 <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs text-slate-500">
@@ -340,9 +394,14 @@ export const AdminLoginGate: React.FC<AdminLoginGateProps> = ({
                 </div>
                 <button
                   type="submit"
-                  className="w-full rounded-lg bg-[#0B6E4F] py-2.5 text-sm font-semibold text-white hover:bg-[#095a40] cursor-pointer"
+                  disabled={submitting}
+                  className="w-full rounded-lg bg-[#0B6E4F] py-2.5 text-sm font-semibold text-white hover:bg-[#095a40] disabled:opacity-60 cursor-pointer"
                 >
-                  Generate Reset Code
+                  {submitting
+                    ? 'Sending...'
+                    : isSupabaseConfigured
+                      ? 'Send Password Reset Email'
+                      : 'Generate Reset Code'}
                 </button>
                 <button
                   type="button"
@@ -356,25 +415,27 @@ export const AdminLoginGate: React.FC<AdminLoginGateProps> = ({
 
             {mode === 'reset' && (
               <form onSubmit={handleReset} className="space-y-4">
-                <div>
-                  <label htmlFor="admin-rs-code" className="block text-xs font-semibold text-slate-700 mb-1">
-                    6-Digit Verification Code
-                  </label>
-                  <div className="relative">
-                    <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
-                    <input
-                      id="admin-rs-code"
-                      type="text"
-                      required
-                      maxLength={6}
-                      inputMode="numeric"
-                      value={resetCode}
-                      onChange={(e) => setResetCode(e.target.value)}
-                      placeholder="Enter 6-digit code"
-                      className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
-                    />
+                {!isSupabaseConfigured && (
+                  <div>
+                    <label htmlFor="admin-rs-code" className="block text-xs font-semibold text-slate-700 mb-1">
+                      6-Digit Verification Code
+                    </label>
+                    <div className="relative">
+                      <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                      <input
+                        id="admin-rs-code"
+                        type="text"
+                        required
+                        maxLength={6}
+                        inputMode="numeric"
+                        value={resetCode}
+                        onChange={(e) => setResetCode(e.target.value)}
+                        placeholder="Enter 6-digit code"
+                        className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
+                      />
+                    </div>
                   </div>
-                </div>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label htmlFor="admin-rs-pass" className="block text-xs font-semibold text-slate-700 mb-1">

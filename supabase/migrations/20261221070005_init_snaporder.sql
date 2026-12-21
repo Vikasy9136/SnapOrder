@@ -226,8 +226,36 @@ create table if not exists public.campaigns (
 create index if not exists idx_campaigns_active_order on public.campaigns (is_active, sort_order, start_date, end_date);
 
 -- ----------------------------------------------------------------------------
--- 9. ROW LEVEL SECURITY (RLS) — Safe to re-run
+-- 9. ROLE GRANTS + ROW LEVEL SECURITY (RLS) — Safe to re-run
 -- ----------------------------------------------------------------------------
+grant usage on schema public to anon, authenticated;
+
+-- Public storefront read access (still filtered by RLS policies below)
+grant select on table
+  public.shops,
+  public.delivery_settings,
+  public.loyalty_settings,
+  public.products,
+  public.offers,
+  public.campaigns
+to anon, authenticated;
+
+-- Public checkout can insert orders without login
+grant insert on table public.orders to anon, authenticated;
+
+-- Authenticated owners & admins (still strictly enforced by RLS policies below)
+grant select, insert, update, delete on table
+  public.shops,
+  public.delivery_settings,
+  public.loyalty_settings,
+  public.products,
+  public.offers,
+  public.orders,
+  public.loyalty_accounts,
+  public.loyalty_transactions,
+  public.campaigns
+to authenticated;
+
 alter table public.shops enable row level security;
 alter table public.delivery_settings enable row level security;
 alter table public.loyalty_settings enable row level security;

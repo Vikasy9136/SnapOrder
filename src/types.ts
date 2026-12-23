@@ -140,6 +140,12 @@ export interface Shop {
   phoneWhatsApp: string;
   upiId: string;
   address: string;
+  area?: string;
+  city?: string;
+  pincode?: string;
+  latitude?: number;
+  longitude?: number;
+  deliveryRadiusKm?: number;
   isOpen: boolean;
   status: ShopStatus;
   plan: SubscriptionPlan;
@@ -172,6 +178,11 @@ export interface Product {
 export interface CartItem {
   product: Product;
   quantity: number;
+  storeId?: string;
+  storeName?: string;
+  storeSlug?: string;
+  storeUpiId?: string;
+  storeWhatsapp?: string;
 }
 
 export interface OrderItemSnapshot {
@@ -186,6 +197,7 @@ export interface OrderItemSnapshot {
 export interface Order {
   id: string;
   orderCode: string;
+  groupOrderId?: string;
   shopId: string;
   customerName: string;
   customerPhone: string;
@@ -329,6 +341,7 @@ export type PortalRoute =
   | { view: 'owner_login'; shopSlug: string; upgradePlanId?: string; billing?: 'monthly' | 'yearly' }
   | { view: 'dashboard'; shopSlug?: string; tab?: DashboardTab; upgradePlanId?: string; billing?: 'monthly' | 'yearly' }
   | { view: 'storefront'; shopSlug: string; tableNumber?: string }
+  | { view: 'customer_orders'; shopSlug?: string; groupOrderId?: string; phone?: string }
   | { view: 'developer' }
   | { view: 'privacy' }
   | { view: 'terms' }

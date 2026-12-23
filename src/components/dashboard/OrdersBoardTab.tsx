@@ -108,8 +108,15 @@ export const OrdersBoardTab: React.FC<OrdersBoardTabProps> = ({
       >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <div className="font-mono text-xs font-bold text-[#111827] tracking-tight">
-              {order.orderCode}
+            <div className="flex items-center flex-wrap gap-1.5">
+              <span className="font-mono text-xs font-bold text-[#111827] tracking-tight">
+                {order.orderCode}
+              </span>
+              {order.groupOrderId && (
+                <span className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                  Split · #{order.groupOrderId}
+                </span>
+              )}
             </div>
             <div className="text-sm font-bold text-[#111827] mt-0.5">{order.customerName}</div>
             <div className="mt-1 flex items-center flex-wrap gap-1.5 text-xs text-[#6B7280]">

@@ -2,7 +2,10 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Check,
   CheckCircle2,
+  ClipboardList,
+  Copy,
   Gift,
   Loader2,
   Lock,
@@ -11,8 +14,10 @@ import {
   Minus,
   Plus,
   QrCode,
+  RefreshCw,
   Search,
   ShoppingBag,
+  Store,
   Trash2,
   Truck,
   UtensilsCrossed,
@@ -36,6 +41,20 @@ import {
   getStorefrontUrl,
   normalizePhone,
 } from '../utils/commerce';
+import {
+  findNearbyMatchingProducts,
+  formatDistanceLabel,
+  getShopDistanceKm,
+  type CustomerLocation,
+} from '../utils/geo';
+import {
+  buildStoreUpiUri,
+  groupCartByStore,
+  isCombinedMultiStoreCart,
+  loadLastCustomerPhone,
+  saveLastCustomerPhone,
+  tagCartItemWithStore,
+} from '../utils/splitOrders';
 import { getLoyaltyAccount } from '../utils/storage';
 import { getPaymentStatusMeta, validateUtrNumber } from '../utils/subscriptions';
 import {
@@ -58,9 +77,145 @@ import { DietaryMark, ProductImage } from './ProductImage';
 import { PWAInstallButton } from './PWAControls';
 import { QRCodeCard, QRCodeImage } from './QRCodeCanvas';
 
+export interface SplitOrderSubmitInput {
+  customerName: string;
+  customerPhone: string;
+  customerAddress: string;
+  fulfillmentType: FulfillmentType;
+  paymentByStore: Record<string, PaymentMethod>;
+  cart: CartItem[];
+  notes?: string;
+}
+
+interface NearbyAlternativesBoxProps {
+  targetProduct?: Pick<Product, 'name' | 'category'>;
+  searchQuery?: string;
+  currentShopId: string;
+  allShops: Shop[];
+  allProducts: Product[];
+  customerLocation?: CustomerLocation | null;
+  onAddNearby: (targetShop: Shop, targetProduct: Product) => void;
+  onNavigate: (route: PortalRoute) => void;
+  compact?: boolean;
+}
+
+const NearbyAlternativesBox: React.FC<NearbyAlternativesBoxProps> = ({
+  targetProduct,
+  searchQuery,
+  currentShopId,
+  allShops,
+  allProducts,
+  customerLocation,
+  onAddNearby,
+  onNavigate,
+  compact = false,
+}) => {
+  const matches = useMemo(
+    () =>
+      findNearbyMatchingProducts({
+        targetProduct,
+        searchQuery,
+        currentShopId,
+        allShops,
+        allProducts,
+        customerLocation,
+        maxResults: 3,
+      }),
+    [targetProduct, searchQuery, currentShopId, allShops, allProducts, customerLocation]
+  );
+
+  if (matches.length === 0) return null;
+
+  return (
+    <div
+      className={`rounded-xl border border-[#FED7AA] bg-[#FFF5EB] ${
+        compact ? 'p-2.5 mt-2' : 'p-3.5 mt-4 text-left max-w-xl mx-auto'
+      } space-y-2`}
+    >
+      <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#C2410C]">
+        <RefreshCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        <span>Available nearby:</span>
+      </div>
+      <ul className="space-y-1.5">
+        {matches.map(({ shop: nearbyShop, product: nearbyProd, distanceKm }) => (
+          <li
+            key={`${nearbyShop.id}-${nearbyProd.id}`}
+            className={`rounded-lg bg-white border border-[#FED7AA]/70 px-2.5 py-2 ${
+              compact ? 'space-y-1.5' : 'flex items-center justify-between gap-2'
+            }`}
+          >
+            <div className="min-w-0">
+              <div className="flex items-start justify-between gap-2">
+                <span className="text-xs font-bold text-[#111827] truncate">
+                  {nearbyProd.name}
+                </span>
+                {compact && (
+                  <span className="font-mono text-xs font-bold text-[#111827] tabular-nums shrink-0">
+                    {formatINR(nearbyProd.price)}
+                  </span>
+                )}
+              </div>
+              <div className="text-[11px] text-slate-600 flex flex-wrap items-center gap-x-1">
+                <span className="font-medium text-slate-700">{nearbyShop.name}</span>
+                {distanceKm !== null && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-[#0C831F] font-semibold">
+                      {formatDistanceLabel(distanceKm, '')}
+                    </span>
+                  </>
+                )}
+                {!compact && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono font-bold text-[#111827]">
+                      {formatINR(nearbyProd.price)}
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+            <div
+              className={`flex items-center ${
+                compact ? 'justify-between gap-2' : 'gap-2 shrink-0'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => onNavigate({ view: 'storefront', shopSlug: nearbyShop.slug })}
+                className={`text-[11px] font-semibold text-[#C2410C] hover:underline whitespace-nowrap cursor-pointer ${
+                  compact ? '' : 'hidden sm:inline order-2'
+                }`}
+              >
+                View Store →
+              </button>
+              <button
+                type="button"
+                onClick={() => onAddNearby(nearbyShop, nearbyProd)}
+                className={`inline-flex items-center gap-1 rounded-lg bg-[#FF6B00] hover:bg-[#E65A00] text-white px-2.5 py-1.5 text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                  compact ? '' : 'order-1'
+                }`}
+                aria-label={`Add ${nearbyProd.name} from ${nearbyShop.name} to cart`}
+              >
+                <Plus className="w-3 h-3" aria-hidden="true" />
+                Add to Cart
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+};
+
 interface CustomerStorefrontProps {
   shop: Shop;
   products: Product[];
+  allShops?: Shop[];
+  allProducts?: Product[];
+  customerLocation?: CustomerLocation | null;
+  sharedCart?: CartItem[];
+  onChangeSharedCart?: (next: CartItem[]) => void;
   loyaltyAccounts: LoyaltyAccount[];
   tableNumberFromUrl?: string;
   onPlaceOrder: (payload: {
@@ -81,25 +236,51 @@ interface CustomerStorefrontProps {
     totalAmount: number;
     notes?: string;
   }) => Order | Promise<Order>;
+  onPlaceSplitOrder?: (input: SplitOrderSubmitInput) => Promise<Order[]>;
+  onSubmitOrderUtr?: (orderId: string, utrNumber: string) => Promise<Order | void>;
   onNavigate: (route: PortalRoute) => void;
 }
 
 export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
   shop,
   products,
+  allShops = [],
+  allProducts = [],
+  customerLocation = null,
+  sharedCart,
+  onChangeSharedCart,
   loyaltyAccounts,
   tableNumberFromUrl,
   onPlaceOrder,
+  onPlaceSplitOrder,
+  onSubmitOrderUtr,
   onNavigate,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [vegOnly, setVegOnly] = useState(false);
-  const [cart, setCart] = useState<CartItem[]>([]);
+  const [localCart, setLocalCart] = useState<CartItem[]>([]);
+  const cart = sharedCart !== undefined ? sharedCart : localCart;
+  const setCart = (updater: CartItem[] | ((prev: CartItem[]) => CartItem[])) => {
+    const next = typeof updater === 'function' ? updater(cart) : updater;
+    if (onChangeSharedCart) {
+      onChangeSharedCart(next);
+    } else {
+      setLocalCart(next);
+    }
+  };
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [step, setStep] = useState<'cart' | 'checkout' | 'confirmed'>('cart');
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
+  const [confirmedSplitOrders, setConfirmedSplitOrders] = useState<Order[]>([]);
+  const [paymentByStore, setPaymentByStore] = useState<Record<string, PaymentMethod>>({});
+  const [splitUtrDrafts, setSplitUtrDrafts] = useState<Record<string, string>>({});
+  const [splitUtrErrors, setSplitUtrErrors] = useState<Record<string, string>>({});
+  const [splitUtrSaving, setSplitUtrSaving] = useState<Record<string, boolean>>({});
+  const [splitUtrSaved, setSplitUtrSaved] = useState<Record<string, boolean>>({});
+  const [copiedUpiOrderId, setCopiedUpiOrderId] = useState<string | null>(null);
+  const [nearbyAddedNotice, setNearbyAddedNotice] = useState<string>('');
 
   const tableOrderingEnabled = resolveEnableTableOrdering(shop);
   const dineInAllowed = tableOrderingEnabled && shop.deliverySettings.dineInEnabled;
@@ -141,7 +322,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
     computeDefaultFulfillment(Boolean(activeTableFromQr))
   );
   const [customerName, setCustomerName] = useState('');
-  const [customerPhone, setCustomerPhone] = useState('');
+  const [customerPhone, setCustomerPhone] = useState(() => loadLastCustomerPhone());
   const [customerAddress, setCustomerAddress] = useState('');
   const [tableNumber, setTableNumber] = useState(() =>
     tableOrderingEnabled ? activeTableFromQr : ''
@@ -274,11 +455,59 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
     [subtotal, deliveryCalc.deliveryFee, availablePoints, effectiveRequestedPoints, shop.loyaltySettings]
   );
 
+  const catalogShops = useMemo(
+    () => (allShops.length > 0 ? allShops : [shop]),
+    [allShops, shop]
+  );
+  const shopDistanceKm = useMemo(
+    () => getShopDistanceKm(shop, customerLocation),
+    [shop, customerLocation]
+  );
+  const isMultiStore = useMemo(() => isCombinedMultiStoreCart(cart), [cart]);
+  const storeGroups = useMemo(
+    () =>
+      groupCartByStore(
+        cart,
+        catalogShops,
+        customerLocation,
+        fulfillmentType === 'self_pickup' ? 'self_pickup' : 'home_delivery'
+      ),
+    [cart, catalogShops, customerLocation, fulfillmentType]
+  );
+  const primaryCartShop = useMemo(() => {
+    if (isMultiStore) return shop;
+    const onlySid = cart[0]?.storeId || cart[0]?.product.shopId;
+    return catalogShops.find((s) => s.id === onlySid) || shop;
+  }, [isMultiStore, cart, catalogShops, shop]);
+  const combinedSubtotal = useMemo(
+    () => storeGroups.reduce((sum, g) => sum + g.subtotal, 0),
+    [storeGroups]
+  );
+  const combinedDeliveryFee = useMemo(
+    () => storeGroups.reduce((sum, g) => sum + g.deliveryCalc.deliveryFee, 0),
+    [storeGroups]
+  );
+  const combinedGrandTotal = combinedSubtotal + combinedDeliveryFee;
+  const allMultiGroupsMeetMin = useMemo(
+    () => storeGroups.every((g) => g.deliveryCalc.meetsMinOrder),
+    [storeGroups]
+  );
+  const hasOnlyOutOfStockSearchMatches = useMemo(
+    () =>
+      searchQuery.trim().length > 0 &&
+      filteredProducts.length > 0 &&
+      filteredProducts.every((p) => !p.inStock),
+    [searchQuery, filteredProducts]
+  );
+
+  const getStorePaymentMethod = (storeId: string): PaymentMethod =>
+    paymentByStore[storeId] || 'upi';
+
   const getQty = (productId: string) =>
     cart.find((item) => item.product.id === productId)?.quantity || 0;
 
-  const addToCart = (product: Product) => {
-    if (!product.inStock || !shop.isOpen) return;
+  const addItemFromShop = (targetShop: Shop, product: Product, showNotice = false) => {
+    if (!product.inStock || !targetShop.isOpen || targetShop.status !== 'active') return;
     setCart((prev) => {
       const existing = prev.find((i) => i.product.id === product.id);
       if (existing) {
@@ -286,9 +515,15 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
           i.product.id === product.id ? { ...i, quantity: i.quantity + 1 } : i
         );
       }
-      return [...prev, { product, quantity: 1 }];
+      return [...prev, tagCartItemWithStore(product, targetShop, 1)];
     });
+    if (showNotice) {
+      setNearbyAddedNotice(`Added ${product.name} from ${targetShop.name}`);
+      window.setTimeout(() => setNearbyAddedNotice(''), 2600);
+    }
   };
+
+  const addToCart = (product: Product) => addItemFromShop(shop, product, false);
 
   const updateQty = (productId: string, delta: number) => {
     setCart((prev) =>
@@ -315,6 +550,57 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
       setCheckoutError('Please enter a valid 10-digit phone number.');
       return;
     }
+    if (isMultiStore && onPlaceSplitOrder) {
+      const multiFulfillment: FulfillmentType =
+        fulfillmentType === 'self_pickup' ? 'self_pickup' : 'home_delivery';
+      if (multiFulfillment === 'home_delivery' && !customerAddress.trim()) {
+        setCheckoutError('Please enter your delivery address.');
+        return;
+      }
+      if (!allMultiGroupsMeetMin) {
+        setCheckoutError('One or more stores have not met their minimum delivery order amount.');
+        return;
+      }
+      if (!privacyConsent) {
+        setCheckoutError(
+          'Please agree to share your order details with the selected stores and accept the Privacy Policy & Terms.'
+        );
+        return;
+      }
+      setPlacingOrder(true);
+      try {
+        const cleanPhone = normalizePhone(customerPhone);
+        saveLastCustomerPhone(cleanPhone);
+        const resolvedPayments: Record<string, PaymentMethod> = {};
+        for (const g of storeGroups) {
+          resolvedPayments[g.storeId] = getStorePaymentMethod(g.storeId);
+        }
+        const createdOrders = await onPlaceSplitOrder({
+          customerName: customerName.trim(),
+          customerPhone: cleanPhone,
+          customerAddress:
+            multiFulfillment === 'home_delivery' ? customerAddress.trim() : 'Self-Pickup',
+          fulfillmentType: multiFulfillment,
+          paymentByStore: resolvedPayments,
+          cart,
+        });
+        setConfirmedSplitOrders(createdOrders);
+        setConfirmedOrder(createdOrders[0] || null);
+        setCart([]);
+        setSplitUtrDrafts({});
+        setSplitUtrErrors({});
+        setSplitUtrSaved({});
+        setStep('confirmed');
+      } catch (err) {
+        setCheckoutError(
+          err instanceof Error ? err.message : 'Unable to place your combined order right now.'
+        );
+      } finally {
+        setPlacingOrder(false);
+      }
+      return;
+    }
+
     const effectiveFulfillment: FulfillmentType =
       !tableOrderingEnabled && fulfillmentType === 'dine_in'
         ? shop.deliverySettings.homeDeliveryEnabled
@@ -341,7 +627,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
     }
     if (!privacyConsent) {
       setCheckoutError(
-        `Please agree to share your order details with ${shop.name} and accept the Privacy Policy & Terms.`
+        `Please agree to share your order details with ${primaryCartShop.name} and accept the Privacy Policy & Terms.`
       );
       return;
     }
@@ -359,10 +645,12 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
 
     setPlacingOrder(true);
     try {
+      const cleanPhone = normalizePhone(customerPhone);
+      saveLastCustomerPhone(cleanPhone);
       const order = await onPlaceOrder({
-        shopId: shop.id,
+        shopId: primaryCartShop.id,
         customerName: customerName.trim(),
-        customerPhone: normalizePhone(customerPhone),
+        customerPhone: cleanPhone,
         customerAddress:
           effectiveFulfillment === 'home_delivery'
             ? customerAddress.trim()
@@ -382,6 +670,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
         totalAmount: loyaltyCalc.finalPayable,
       });
 
+      setConfirmedSplitOrders([]);
       setConfirmedOrder(order);
       setCart([]);
       setUtrNumber('');
@@ -395,6 +684,50 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
       );
     } finally {
       setPlacingOrder(false);
+    }
+  };
+
+  const handleSaveSplitUtr = async (order: Order) => {
+    const raw = (splitUtrDrafts[order.id] ?? order.utrNumber ?? '').trim();
+    const check = validateUtrNumber(raw);
+    if (!check.valid || !check.normalized) {
+      setSplitUtrErrors((p) => ({
+        ...p,
+        [order.id]: check.error || 'Enter a valid 12-digit UTR number.',
+      }));
+      return;
+    }
+    setSplitUtrErrors((p) => ({ ...p, [order.id]: '' }));
+    setSplitUtrSaving((p) => ({ ...p, [order.id]: true }));
+    try {
+      if (onSubmitOrderUtr) {
+        await onSubmitOrderUtr(order.id, check.normalized);
+      }
+      setConfirmedSplitOrders((prev) =>
+        prev.map((o) =>
+          o.id === order.id
+            ? { ...o, utrNumber: check.normalized, paymentStatus: 'pending_verification' }
+            : o
+        )
+      );
+      setSplitUtrSaved((p) => ({ ...p, [order.id]: true }));
+    } catch (err) {
+      setSplitUtrErrors((p) => ({
+        ...p,
+        [order.id]: err instanceof Error ? err.message : 'Could not save UTR proof.',
+      }));
+    } finally {
+      setSplitUtrSaving((p) => ({ ...p, [order.id]: false }));
+    }
+  };
+
+  const handleCopyStoreUpi = async (orderId: string, upiId: string) => {
+    try {
+      await navigator.clipboard.writeText(upiId);
+      setCopiedUpiOrderId(orderId);
+      window.setTimeout(() => setCopiedUpiOrderId(null), 1800);
+    } catch {
+      // Clipboard API unavailable
     }
   };
 
@@ -438,15 +771,26 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
               </div>
               <div className="text-[11px] text-slate-500 truncate">
                 {shop.isOpen ? 'Open' : 'Closed'} · {shop.deliverySettings.estimatedTimeMinutes} min
+                {shopDistanceKm !== null ? ` · ${formatDistanceLabel(shopDistanceKm)}` : ''}
                 {isTableLocked ? ` · ${formatTableBadgeLabel(activeTableFromQr)}` : ''}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <div className="hidden sm:block">
               <PWAInstallButton />
             </div>
+            <button
+              type="button"
+              onClick={() => onNavigate({ view: 'customer_orders', shopSlug: shop.slug })}
+              aria-label="My Orders and live tracking"
+              title="My Orders"
+              className={`inline-flex items-center gap-1.5 ${buttonRadiusClass} border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer`}
+            >
+              <ClipboardList className="w-4 h-4" aria-hidden="true" />
+              <span className="hidden sm:inline">My Orders</span>
+            </button>
             <button
               type="button"
               onClick={() => setQrModalOpen(true)}
@@ -455,16 +799,20 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
               className={`inline-flex items-center gap-1.5 ${buttonRadiusClass} border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer`}
             >
               <QrCode className="w-4 h-4" aria-hidden="true" />
-              <span className="hidden sm:inline">Share QR</span>
+              <span className="hidden md:inline">Share QR</span>
             </button>
             <button
               type="button"
               onClick={() => {
-                setStep(confirmedOrder && cart.length === 0 ? 'confirmed' : 'cart');
+                setStep(
+                  (confirmedSplitOrders.length >= 2 || confirmedOrder) && cart.length === 0
+                    ? 'confirmed'
+                    : 'cart'
+                );
                 setDrawerOpen(true);
               }}
               aria-label={`Open cart with ${cartItemCount} items`}
-              className={`inline-flex items-center gap-2 ${buttonRadiusClass} px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer`}
+              className={`inline-flex items-center gap-1.5 sm:gap-2 ${buttonRadiusClass} px-3 sm:px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer`}
               style={{ backgroundColor: theme.primaryColor }}
             >
               <ShoppingBag className="w-4 h-4" aria-hidden="true" />
@@ -712,11 +1060,11 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
         <section>
           {filteredProducts.length === 0 ? (
             <div
-              className={`border border-slate-200 ${cardRadiusClass} p-12 text-center`}
+              className={`border border-slate-200 ${cardRadiusClass} p-8 sm:p-12 text-center`}
               style={{ backgroundColor: theme.surfaceColor }}
             >
               <p className="text-sm font-medium text-slate-600">
-                No items match your search or filter.
+                No items match your search or filter in {shop.name}.
               </p>
               <button
                 type="button"
@@ -730,6 +1078,17 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
               >
                 Reset filters
               </button>
+              {searchQuery.trim() && allShops.length > 1 && (
+                <NearbyAlternativesBox
+                  searchQuery={searchQuery}
+                  currentShopId={shop.id}
+                  allShops={allShops}
+                  allProducts={allProducts}
+                  customerLocation={customerLocation}
+                  onAddNearby={(s, p) => addItemFromShop(s, p, true)}
+                  onNavigate={onNavigate}
+                />
+              )}
             </div>
           ) : theme.cardStyle === 'list' ? (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
@@ -739,91 +1098,105 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                 return (
                   <article
                     key={product.id}
-                    className={`border border-slate-200 ${cardRadiusClass} p-3.5 flex items-center gap-3.5 transition-colors ${
-                      disabled ? 'opacity-70' : ''
-                    }`}
+                    className={`border border-slate-200 ${cardRadiusClass} p-3.5 transition-colors`}
                     style={{ backgroundColor: theme.surfaceColor }}
                   >
-                    <div
-                      className={`w-24 h-24 sm:w-28 sm:h-24 shrink-0 ${buttonRadiusClass} bg-slate-100 overflow-hidden`}
-                    >
-                      <ProductImage
-                        src={product.imageUrl}
-                        alt={product.name}
-                        category={product.category}
-                      />
-                    </div>
-                    <div className="min-w-0 flex-1 flex flex-col justify-between gap-2">
-                      <div>
-                        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                          <span className="truncate">
-                            {product.category} · {product.unit}
+                    <div className={`flex items-center gap-3.5 ${disabled ? 'opacity-75' : ''}`}>
+                      <div
+                        className={`w-24 h-24 sm:w-28 sm:h-24 shrink-0 ${buttonRadiusClass} bg-slate-100 overflow-hidden`}
+                      >
+                        <ProductImage
+                          src={product.imageUrl}
+                          alt={product.name}
+                          category={product.category}
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1 flex flex-col justify-between gap-2">
+                        <div>
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                            <span className="truncate">
+                              {product.category} · {product.unit}
+                            </span>
+                            {shop.businessType === 'restaurant' && (
+                              <DietaryMark dietary={product.dietary} />
+                            )}
+                          </div>
+                          <h2
+                            className="mt-0.5 text-sm sm:text-base font-bold leading-snug truncate"
+                            style={{ color: theme.textColor }}
+                          >
+                            {product.name}
+                          </h2>
+                          <p className="mt-0.5 text-xs text-slate-600 line-clamp-1">
+                            {product.description}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className="text-sm sm:text-base font-bold font-mono tabular-nums"
+                            style={{ color: theme.textColor }}
+                          >
+                            {formatINR(product.price)}
                           </span>
-                          {shop.businessType === 'restaurant' && (
-                            <DietaryMark dietary={product.dietary} />
+
+                          {!product.inStock ? (
+                            <span className="text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-md px-2 py-0.5">
+                              Out of stock
+                            </span>
+                          ) : qty === 0 ? (
+                            <button
+                              type="button"
+                              disabled={disabled}
+                              onClick={() => addToCart(product)}
+                              className={`inline-flex items-center gap-1 ${buttonRadiusClass} px-3.5 py-1.5 text-xs font-bold text-white transition-colors disabled:bg-slate-300 cursor-pointer disabled:cursor-not-allowed min-h-[34px]`}
+                              style={!disabled ? { backgroundColor: theme.primaryColor } : undefined}
+                              aria-label={`Add ${product.name} to cart`}
+                            >
+                              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                              Add
+                            </button>
+                          ) : (
+                            <div
+                              className={`inline-flex items-center ${buttonRadiusClass} text-white overflow-hidden`}
+                              style={{ backgroundColor: theme.primaryColor }}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => updateQty(product.id, -1)}
+                                aria-label={`Remove one ${product.name}`}
+                                className="px-2 py-1.5 hover:bg-black/15 cursor-pointer"
+                              >
+                                <Minus className="w-3.5 h-3.5" />
+                              </button>
+                              <span className="px-2 text-xs font-bold font-mono tabular-nums">
+                                {qty}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => updateQty(product.id, 1)}
+                                aria-label={`Add one more ${product.name}`}
+                                className="px-2 py-1.5 hover:bg-black/15 cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           )}
                         </div>
-                        <h2
-                          className="mt-0.5 text-sm sm:text-base font-bold leading-snug truncate"
-                          style={{ color: theme.textColor }}
-                        >
-                          {product.name}
-                        </h2>
-                        <p className="mt-0.5 text-xs text-slate-600 line-clamp-1">
-                          {product.description}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className="text-sm sm:text-base font-bold font-mono tabular-nums"
-                          style={{ color: theme.textColor }}
-                        >
-                          {formatINR(product.price)}
-                        </span>
-
-                        {!product.inStock ? (
-                          <span className="text-xs font-semibold text-slate-400">Out of stock</span>
-                        ) : qty === 0 ? (
-                          <button
-                            type="button"
-                            disabled={disabled}
-                            onClick={() => addToCart(product)}
-                            className={`inline-flex items-center gap-1 ${buttonRadiusClass} px-3.5 py-1.5 text-xs font-bold text-white transition-colors disabled:bg-slate-300 cursor-pointer disabled:cursor-not-allowed min-h-[34px]`}
-                            style={!disabled ? { backgroundColor: theme.primaryColor } : undefined}
-                            aria-label={`Add ${product.name} to cart`}
-                          >
-                            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                            Add
-                          </button>
-                        ) : (
-                          <div
-                            className={`inline-flex items-center ${buttonRadiusClass} text-white overflow-hidden`}
-                            style={{ backgroundColor: theme.primaryColor }}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => updateQty(product.id, -1)}
-                              aria-label={`Remove one ${product.name}`}
-                              className="px-2 py-1.5 hover:bg-black/15 cursor-pointer"
-                            >
-                              <Minus className="w-3.5 h-3.5" />
-                            </button>
-                            <span className="px-2 text-xs font-bold font-mono tabular-nums">
-                              {qty}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => updateQty(product.id, 1)}
-                              aria-label={`Add one more ${product.name}`}
-                              className="px-2 py-1.5 hover:bg-black/15 cursor-pointer"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        )}
                       </div>
                     </div>
+                    {!product.inStock && allShops.length > 1 && (
+                      <NearbyAlternativesBox
+                        targetProduct={product}
+                        currentShopId={shop.id}
+                        allShops={allShops}
+                        allProducts={allProducts}
+                        customerLocation={customerLocation}
+                        onAddNearby={(s, p) => addItemFromShop(s, p, true)}
+                        onNavigate={onNavigate}
+                        compact
+                      />
+                    )}
                   </article>
                 );
               })}
@@ -837,11 +1210,11 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                   <article
                     key={product.id}
                     className={`border border-slate-200 ${cardRadiusClass} overflow-hidden flex flex-col transition-transform duration-150 ${
-                      disabled ? 'opacity-70' : 'hover:-translate-y-0.5'
+                      disabled && product.inStock ? 'opacity-70' : product.inStock ? 'hover:-translate-y-0.5' : ''
                     }`}
                     style={{ backgroundColor: theme.surfaceColor }}
                   >
-                    <div className="relative aspect-[4/3] w-full bg-slate-100 overflow-hidden">
+                    <div className={`relative aspect-[4/3] w-full bg-slate-100 overflow-hidden ${!product.inStock ? 'opacity-70 grayscale-[20%]' : ''}`}>
                       <ProductImage
                         src={product.imageUrl}
                         alt={product.name}
@@ -850,6 +1223,11 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                       {product.isBestseller && (
                         <span className="absolute top-2.5 left-2.5 rounded-full bg-[#FFF7ED]/95 border border-[#FED7AA] px-2.5 py-0.5 text-[10px] font-bold text-[#CC5500] shadow-xs">
                           Bestseller
+                        </span>
+                      )}
+                      {!product.inStock && (
+                        <span className="absolute top-2.5 right-2.5 rounded-full bg-red-600 text-white px-2.5 py-0.5 text-[10px] font-bold shadow-xs">
+                          Out of Stock
                         </span>
                       )}
                     </div>
@@ -879,7 +1257,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                         </span>
 
                         {!product.inStock ? (
-                          <span className="text-xs font-semibold text-slate-400">Out of stock</span>
+                          <span className="text-xs font-semibold text-red-600">Out of stock</span>
                         ) : qty === 0 ? (
                           <button
                             type="button"
@@ -919,11 +1297,35 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                           </div>
                         )}
                       </div>
+
+                      {!product.inStock && allShops.length > 1 && (
+                        <NearbyAlternativesBox
+                          targetProduct={product}
+                          currentShopId={shop.id}
+                          allShops={allShops}
+                          allProducts={allProducts}
+                          customerLocation={customerLocation}
+                          onAddNearby={(s, p) => addItemFromShop(s, p, true)}
+                          onNavigate={onNavigate}
+                          compact
+                        />
+                      )}
                     </div>
                   </article>
                 );
               })}
             </div>
+          )}
+          {hasOnlyOutOfStockSearchMatches && allShops.length > 1 && (
+            <NearbyAlternativesBox
+              searchQuery={searchQuery}
+              currentShopId={shop.id}
+              allShops={allShops}
+              allProducts={allProducts}
+              customerLocation={customerLocation}
+              onAddNearby={(s, p) => addItemFromShop(s, p, true)}
+              onNavigate={onNavigate}
+            />
           )}
         </section>
 
@@ -963,6 +1365,15 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
         </footer>
       </main>
 
+      {nearbyAddedNotice && !drawerOpen && (
+        <div
+          role="status"
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 rounded-full bg-[#111827] text-white px-4 py-2 text-xs font-semibold shadow-lg whitespace-nowrap max-w-[92vw] truncate"
+        >
+          ✓ {nearbyAddedNotice}
+        </div>
+      )}
+
       {/* Mobile Floating Cart Bar (compact, emerald green high-contrast checkout CTA) */}
       {cartItemCount > 0 && !drawerOpen && (
         <div className="fixed bottom-4 left-4 right-4 z-30 max-w-lg mx-auto">
@@ -979,7 +1390,9 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                 {cartItemCount}
               </span>
               <span>
-                {cartItemCount === 1 ? 'item' : 'items'} · {formatINR(subtotal)}
+                {isMultiStore
+                  ? `${storeGroups.length} stores · ${formatINR(combinedSubtotal)}`
+                  : `${cartItemCount === 1 ? 'item' : 'items'} · ${formatINR(subtotal)}`}
               </span>
             </span>
             <span className="inline-flex items-center gap-1.5">
@@ -1023,6 +1436,139 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                   {cart.length === 0 ? (
                     <div className="py-16 text-center text-sm text-slate-500">
                       Your cart is empty. Add items from the menu to place an order.
+                    </div>
+                  ) : isMultiStore ? (
+                    <div className="space-y-4">
+                      <div className="rounded-xl border border-[#FED7AA] bg-[#FFF5EB] px-3.5 py-2.5 text-xs text-[#C2410C] font-semibold flex items-center gap-2">
+                        <Store className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>
+                          Multi-Store Cart ({storeGroups.length} stores) — splits into linked orders with direct store-wise payment.
+                        </span>
+                      </div>
+
+                      {/* Fulfillment Switcher */}
+                      <div className="flex gap-1 p-1 bg-slate-100 rounded-lg">
+                        <button
+                          type="button"
+                          onClick={() => setFulfillmentType('home_delivery')}
+                          className={`flex-1 py-2 text-xs font-semibold rounded-md cursor-pointer ${
+                            fulfillmentType !== 'self_pickup'
+                              ? 'bg-white text-slate-900 shadow-sm'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          Home Delivery
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFulfillmentType('self_pickup')}
+                          className={`flex-1 py-2 text-xs font-semibold rounded-md cursor-pointer ${
+                            fulfillmentType === 'self_pickup'
+                              ? 'bg-white text-slate-900 shadow-sm'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          Self-Pickup
+                        </button>
+                      </div>
+
+                      {storeGroups.map((group) => (
+                        <div
+                          key={group.storeId}
+                          className="rounded-xl border border-slate-200 bg-white overflow-hidden"
+                        >
+                          <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-[#111827] truncate">
+                                {group.storeName}
+                              </div>
+                              {group.distanceKm !== null && (
+                                <div className="text-[11px] text-slate-500">
+                                  {formatDistanceLabel(group.distanceKm)}
+                                </div>
+                              )}
+                            </div>
+                            <span className="font-mono text-xs font-bold text-[#111827] tabular-nums shrink-0">
+                              {formatINR(group.grandTotal)}
+                            </span>
+                          </div>
+
+                          <ul className="divide-y divide-slate-100 px-3.5">
+                            {group.items.map(({ product, quantity }) => (
+                              <li key={product.id} className="py-2.5 flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="text-xs font-semibold text-slate-900 truncate">
+                                    {product.name}
+                                  </div>
+                                  <div className="text-[11px] font-mono tabular-nums text-slate-500">
+                                    {formatINR(product.price)} × {quantity}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white">
+                                    <button
+                                      type="button"
+                                      onClick={() => updateQty(product.id, -1)}
+                                      aria-label={`Decrease quantity of ${product.name}`}
+                                      className="px-2 py-1 text-slate-700 hover:bg-slate-50 cursor-pointer"
+                                    >
+                                      <Minus className="w-3 h-3" />
+                                    </button>
+                                    <span className="px-1.5 text-xs font-mono font-bold tabular-nums">
+                                      {quantity}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => updateQty(product.id, 1)}
+                                      aria-label={`Increase quantity of ${product.name}`}
+                                      className="px-2 py-1 text-slate-700 hover:bg-slate-50 cursor-pointer"
+                                    >
+                                      <Plus className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => setCart((p) => p.filter((i) => i.product.id !== product.id))}
+                                    aria-label={`Remove ${product.name}`}
+                                    className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+
+                          <div className="px-3.5 py-2 border-t border-slate-100 bg-slate-50/60 flex justify-between text-[11px] text-slate-600">
+                            <span>Subtotal {formatINR(group.subtotal)}</span>
+                            <span className={group.deliveryCalc.deliveryFee === 0 ? 'text-[#0C831F] font-semibold' : ''}>
+                              Delivery: {group.deliveryCalc.deliveryFee === 0 ? 'FREE' : formatINR(group.deliveryCalc.deliveryFee)}
+                            </span>
+                          </div>
+                          {!group.deliveryCalc.meetsMinOrder && (
+                            <p className="px-3.5 pb-2 text-[11px] text-amber-700 font-medium">
+                              Add {formatINR(group.deliveryCalc.amountNeededForMinOrder)} more for {group.storeName} delivery.
+                            </p>
+                          )}
+                        </div>
+                      ))}
+
+                      <dl className="pt-3 border-t border-slate-200 space-y-1.5 text-sm">
+                        <div className="flex justify-between">
+                          <dt className="text-slate-600">Combined subtotal</dt>
+                          <dd className="font-mono tabular-nums text-slate-900">{formatINR(combinedSubtotal)}</dd>
+                        </div>
+                        <div className="flex justify-between">
+                          <dt className="text-slate-600">Total delivery fees</dt>
+                          <dd className={`font-mono tabular-nums ${combinedDeliveryFee === 0 ? 'text-[#0C831F] font-semibold' : 'text-slate-900'}`}>
+                            {combinedDeliveryFee === 0 ? 'FREE' : formatINR(combinedDeliveryFee)}
+                          </dd>
+                        </div>
+                        <div className="flex justify-between pt-2 border-t border-slate-100 font-bold text-slate-900 text-base">
+                          <dt>Combined total</dt>
+                          <dd className="font-mono tabular-nums">{formatINR(combinedGrandTotal)}</dd>
+                        </div>
+                      </dl>
                     </div>
                   ) : (
                     <>
@@ -1188,6 +1734,189 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                     </div>
                   )}
 
+                  {isMultiStore ? (
+                    <>
+                      <div className="space-y-3">
+                        <div className="text-xs font-bold text-[#111827]">
+                          Split Checkout ({storeGroups.length} Stores) — Choose Payment Per Store
+                        </div>
+                        {storeGroups.map((group) => {
+                          const selectedPm = getStorePaymentMethod(group.storeId);
+                          return (
+                            <div
+                              key={group.storeId}
+                              className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="text-xs font-bold text-[#111827] truncate">
+                                    {group.storeName}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    {group.items.length} item{group.items.length === 1 ? '' : 's'}
+                                    {group.distanceKm !== null ? ` · ${formatDistanceLabel(group.distanceKm, '')}` : ''}
+                                  </div>
+                                </div>
+                                <span className="font-mono text-xs font-bold text-[#111827] tabular-nums shrink-0">
+                                  {formatINR(group.grandTotal)}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-2 gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPaymentByStore((prev) => ({
+                                      ...prev,
+                                      [group.storeId]: 'upi',
+                                    }))
+                                  }
+                                  className={`py-1.5 px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                                    selectedPm === 'upi'
+                                      ? 'border-[#111827] bg-[#111827] text-white'
+                                      : 'border-slate-200 bg-white text-slate-700'
+                                  }`}
+                                >
+                                  Direct UPI
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPaymentByStore((prev) => ({
+                                      ...prev,
+                                      [group.storeId]: 'cod',
+                                    }))
+                                  }
+                                  className={`py-1.5 px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                                    selectedPm === 'cod'
+                                      ? 'border-[#0C831F] bg-[#0C831F] text-white'
+                                      : 'border-slate-200 bg-white text-slate-700'
+                                  }`}
+                                >
+                                  Cash on Delivery
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex gap-1 p-1 bg-slate-100 rounded-lg">
+                        <button
+                          type="button"
+                          onClick={() => setFulfillmentType('home_delivery')}
+                          className={`flex-1 py-2 text-xs font-semibold rounded-md cursor-pointer ${
+                            fulfillmentType !== 'self_pickup'
+                              ? 'bg-white text-slate-900 shadow-sm'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          Home Delivery
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFulfillmentType('self_pickup')}
+                          className={`flex-1 py-2 text-xs font-semibold rounded-md cursor-pointer ${
+                            fulfillmentType === 'self_pickup'
+                              ? 'bg-white text-slate-900 shadow-sm'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          Self-Pickup
+                        </button>
+                      </div>
+
+                      <div>
+                        <label htmlFor="chk-multi-name" className="block text-xs font-semibold text-slate-700 mb-1">
+                          Full Name *
+                        </label>
+                        <input
+                          id="chk-multi-name"
+                          type="text"
+                          required
+                          value={customerName}
+                          onChange={(e) => setCustomerName(e.target.value)}
+                          placeholder="e.g. Ananya Verma"
+                          className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor="chk-multi-phone" className="block text-xs font-semibold text-slate-700 mb-1">
+                          Phone Number * (10 digits)
+                        </label>
+                        <input
+                          id="chk-multi-phone"
+                          type="tel"
+                          required
+                          value={customerPhone}
+                          onChange={(e) => setCustomerPhone(e.target.value)}
+                          placeholder="9876543210"
+                          className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
+                        />
+                      </div>
+
+                      {fulfillmentType !== 'self_pickup' && (
+                        <div>
+                          <label htmlFor="chk-multi-addr" className="block text-xs font-semibold text-slate-700 mb-1">
+                            Delivery Address * (shared across all stores)
+                          </label>
+                          <textarea
+                            id="chk-multi-addr"
+                            rows={2}
+                            required
+                            value={customerAddress}
+                            onChange={(e) => setCustomerAddress(e.target.value)}
+                            placeholder="Flat / House No., Street, Landmark"
+                            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
+                          />
+                        </div>
+                      )}
+
+                      <dl className="pt-3 border-t border-slate-200 space-y-1.5 text-sm">
+                        <div className="flex justify-between">
+                          <dt className="text-slate-600">Combined subtotal</dt>
+                          <dd className="font-mono tabular-nums">{formatINR(combinedSubtotal)}</dd>
+                        </div>
+                        <div className="flex justify-between">
+                          <dt className="text-slate-600">Total delivery fees</dt>
+                          <dd className="font-mono tabular-nums">
+                            {combinedDeliveryFee === 0 ? 'FREE' : formatINR(combinedDeliveryFee)}
+                          </dd>
+                        </div>
+                        <div className="flex justify-between pt-2 border-t border-slate-100 font-bold text-base text-slate-900">
+                          <dt>Total Payable</dt>
+                          <dd className="font-mono tabular-nums">{formatINR(combinedGrandTotal)}</dd>
+                        </div>
+                      </dl>
+
+                      <label className="flex items-start gap-2.5 rounded-xl border border-[#FED7AA] bg-[#FFF5EB] p-3 cursor-pointer">
+                        <input
+                          id="chk-privacy-consent-multi"
+                          type="checkbox"
+                          required
+                          checked={privacyConsent}
+                          onChange={(e) => {
+                            setPrivacyConsent(e.target.checked);
+                            if (checkoutError) setCheckoutError('');
+                          }}
+                          className="mt-0.5 h-4 w-4 accent-[#FF6B00] rounded shrink-0"
+                        />
+                        <span className="text-[11px] leading-relaxed text-[#4B5563]">
+                          I agree to share my name, phone, and address with the selected stores to
+                          fulfill these orders and accept the{' '}
+                          <a href="/privacy" target="_blank" rel="noopener noreferrer" className="font-semibold text-[#FF6B00] hover:underline">
+                            Privacy Policy
+                          </a>{' '}
+                          &amp;{' '}
+                          <a href="/terms" target="_blank" rel="noopener noreferrer" className="font-semibold text-[#FF6B00] hover:underline">
+                            Terms
+                          </a>
+                          . <span className="text-red-600">*</span>
+                        </span>
+                      </label>
+                    </>
+                  ) : (
+                    <>
                   {isTableLocked && dineInAllowed && fulfillmentType === 'dine_in' ? (
                     <div className="flex items-center justify-between gap-2 rounded-xl border border-[#FED7AA] bg-[#FFF5EB] px-3.5 py-2.5 text-xs">
                       <div className="flex items-center gap-2 font-bold text-[#111827]">
@@ -1575,10 +2304,201 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                       </span>
                     </label>
                   </div>
+                    </>
+                  )}
                 </form>
               )}
 
-              {step === 'confirmed' && confirmedOrder && (
+              {step === 'confirmed' && confirmedSplitOrders.length >= 2 && (
+                <div className="py-2 space-y-4">
+                  <div className="text-center space-y-1.5">
+                    <div className="w-12 h-12 mx-auto rounded-full bg-emerald-50 text-[#0C831F] flex items-center justify-center">
+                      <CheckCircle2 className="w-7 h-7" aria-hidden="true" />
+                    </div>
+                    <h3 className="text-lg font-extrabold text-[#111827]">
+                      Combined Order Placed!
+                    </h3>
+                    <p className="text-xs text-slate-600">
+                      Group{' '}
+                      <span className="font-mono font-bold text-[#111827]">
+                        #{confirmedSplitOrders[0].groupOrderId || confirmedSplitOrders[0].orderCode}
+                      </span>{' '}
+                      · {confirmedSplitOrders.length} separate store orders created
+                    </p>
+                  </div>
+
+                  <div className="space-y-3">
+                    {confirmedSplitOrders.map((subOrder) => {
+                      const targetStore =
+                        catalogShops.find((s) => s.id === subOrder.shopId) || shop;
+                      const storeUpiUri = buildStoreUpiUri({
+                        upiId: targetStore.upiId,
+                        storeName: targetStore.name,
+                        amount: subOrder.totalAmount,
+                        orderCode: subOrder.orderCode,
+                      });
+                      const draftUtr = splitUtrDrafts[subOrder.id] ?? subOrder.utrNumber ?? '';
+
+                      return (
+                        <div
+                          key={subOrder.id}
+                          className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-3 shadow-xs"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-sm font-bold text-[#111827] truncate">
+                                {targetStore.name}
+                              </div>
+                              <div className="text-[11px] font-mono text-slate-500">
+                                Sub-Order #{subOrder.orderCode}
+                              </div>
+                            </div>
+                            <span className="font-mono text-sm font-extrabold text-[#111827] tabular-nums shrink-0">
+                              {formatINR(subOrder.totalAmount)}
+                            </span>
+                          </div>
+
+                          <ul className="text-[11px] text-slate-600 space-y-0.5">
+                            {subOrder.items.map((it, idx) => (
+                              <li key={`${subOrder.id}-${idx}`} className="flex justify-between gap-2">
+                                <span className="truncate">{it.quantity}× {it.name}</span>
+                                <span className="font-mono tabular-nums">{formatINR(it.price * it.quantity)}</span>
+                              </li>
+                            ))}
+                          </ul>
+
+                          {subOrder.paymentMethod === 'upi' ? (
+                            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2.5">
+                              <div className="flex items-center gap-3">
+                                <QRCodeImage
+                                  value={storeUpiUri}
+                                  size={82}
+                                  alt={`UPI QR for ${targetStore.name}`}
+                                />
+                                <div className="min-w-0 space-y-1 text-[11px]">
+                                  <div className="font-bold text-[#111827]">
+                                    Direct UPI · Pay {formatINR(subOrder.totalAmount)}
+                                  </div>
+                                  <div className="font-mono text-slate-600 truncate">
+                                    {targetStore.upiId}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleCopyStoreUpi(subOrder.id, targetStore.upiId)}
+                                    className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                                  >
+                                    {copiedUpiOrderId === subOrder.id ? (
+                                      <>
+                                        <Check className="w-3 h-3 text-[#0C831F]" />
+                                        Copied UPI ID
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Copy className="w-3 h-3" />
+                                        Copy UPI ID
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="flex gap-1.5">
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  maxLength={12}
+                                  value={draftUtr}
+                                  onChange={(e) => {
+                                    const cleaned = e.target.value.replace(/\D/g, '').slice(0, 12);
+                                    setSplitUtrDrafts((p) => ({ ...p, [subOrder.id]: cleaned }));
+                                    if (splitUtrErrors[subOrder.id]) {
+                                      setSplitUtrErrors((p) => ({ ...p, [subOrder.id]: '' }));
+                                    }
+                                    if (splitUtrSaved[subOrder.id]) {
+                                      setSplitUtrSaved((p) => ({ ...p, [subOrder.id]: false }));
+                                    }
+                                  }}
+                                  placeholder="12-digit UTR number"
+                                  aria-label={`UTR for ${targetStore.name}`}
+                                  className="flex-1 min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={splitUtrSaving[subOrder.id]}
+                                  onClick={() => void handleSaveSplitUtr(subOrder)}
+                                  className="rounded-lg bg-[#111827] hover:bg-slate-800 text-white px-3 py-1.5 text-[11px] font-bold shrink-0 cursor-pointer disabled:opacity-60"
+                                >
+                                  {splitUtrSaving[subOrder.id] ? 'Saving...' : 'Submit Proof'}
+                                </button>
+                              </div>
+                              {splitUtrErrors[subOrder.id] && (
+                                <p className="text-[11px] font-medium text-red-600">
+                                  {splitUtrErrors[subOrder.id]}
+                                </p>
+                              )}
+                              {splitUtrSaved[subOrder.id] && (
+                                <p className="text-[11px] font-semibold text-[#0C831F]">
+                                  Payment proof submitted!
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-[#0C831F]">
+                              Cash on Delivery: {formatINR(subOrder.totalAmount)}
+                            </div>
+                          )}
+
+                          <a
+                            href={buildWaMeUrl(
+                              targetStore.phoneWhatsApp,
+                              buildNewOrderAlertMessage(
+                                subOrder,
+                                targetStore,
+                                `${getStorefrontUrl(targetStore.slug)}/dashboard?tab=orders`
+                              )
+                            )}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0C831F] hover:bg-[#096c19] text-white px-3.5 py-2.5 text-xs font-bold transition-colors"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                            Send Order to {targetStore.name} on WhatsApp
+                          </a>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDrawerOpen(false);
+                      onNavigate({
+                        view: 'customer_orders',
+                        shopSlug: shop.slug,
+                        groupOrderId: confirmedSplitOrders[0].groupOrderId,
+                        phone: confirmedSplitOrders[0].customerPhone,
+                      });
+                    }}
+                    className="w-full rounded-xl bg-[#FF6B00] hover:bg-[#E65A00] text-white px-4 py-2.5 text-sm font-bold cursor-pointer"
+                  >
+                    Track My Orders
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDrawerOpen(false);
+                      setStep('cart');
+                    }}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Continue Browsing
+                  </button>
+                </div>
+              )}
+
+              {step === 'confirmed' && confirmedSplitOrders.length < 2 && confirmedOrder && (
                 <div className="py-6 text-center space-y-4">
                   <div className="w-14 h-14 mx-auto rounded-full bg-emerald-50 text-[#0C831F] flex items-center justify-center">
                     <CheckCircle2 className="w-8 h-8" aria-hidden="true" />
@@ -1663,6 +2583,21 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                     type="button"
                     onClick={() => {
                       setDrawerOpen(false);
+                      onNavigate({
+                        view: 'customer_orders',
+                        shopSlug: shop.slug,
+                        phone: confirmedOrder.customerPhone,
+                      });
+                    }}
+                    className="w-full rounded-xl border border-[#FED7AA] bg-[#FFF5EB] px-4 py-2.5 text-sm font-bold text-[#C2410C] hover:bg-[#ffedd5] cursor-pointer"
+                  >
+                    Track Live Status
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDrawerOpen(false);
                       setStep('cart');
                     }}
                     className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
@@ -1678,12 +2613,18 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
               <div className="p-4 border-t border-slate-200 bg-white shrink-0">
                 <button
                   type="button"
-                  disabled={!deliveryCalc.meetsMinOrder}
+                  disabled={isMultiStore ? !allMultiGroupsMeetMin : !deliveryCalc.meetsMinOrder}
                   onClick={() => setStep('checkout')}
                   className="w-full h-12 rounded-xl text-sm font-bold text-white transition-colors disabled:bg-slate-300 cursor-pointer disabled:cursor-not-allowed"
-                  style={deliveryCalc.meetsMinOrder ? { backgroundColor: theme.primaryColor } : undefined}
+                  style={
+                    (isMultiStore ? allMultiGroupsMeetMin : deliveryCalc.meetsMinOrder)
+                      ? { backgroundColor: theme.primaryColor }
+                      : undefined
+                  }
                 >
-                  Proceed to Checkout · {formatINR(subtotal + deliveryCalc.deliveryFee)}
+                  {isMultiStore
+                    ? `Proceed to Split Checkout · ${formatINR(combinedGrandTotal)}`
+                    : `Proceed to Checkout · ${formatINR(subtotal + deliveryCalc.deliveryFee)}`}
                 </button>
               </div>
             )}
@@ -1710,6 +2651,8 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                       <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
                       Placing Order...
                     </>
+                  ) : isMultiStore ? (
+                    <>Place Combined Order · {formatINR(combinedGrandTotal)}</>
                   ) : (
                     <>Place Order · {formatINR(loyaltyCalc.finalPayable)}</>
                   )}

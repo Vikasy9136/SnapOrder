@@ -2,7 +2,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AdminDashboard } from './components/AdminDashboard';
 import { AdminLoginGate } from './components/admin/AdminLoginGate';
 import { AuthPage } from './components/AuthPage';
-import { CustomerStorefront } from './components/CustomerStorefront';
+import { CustomerOrdersPage } from './components/CustomerOrdersPage';
+import {
+  CustomerStorefront,
+  type SplitOrderSubmitInput,
+} from './components/CustomerStorefront';
 import { DeleteDataPage } from './components/DeleteDataPage';
 import {
   GetStartedPage,
@@ -39,6 +43,7 @@ import {
   recordSubscriptionPaymentInSupabase,
   saveOfferInSupabase,
   saveSiteSettingsInSupabase,
+  submitOrderUtrInSupabase,
   updateCampaignInSupabase,
   updateOrderPaymentStatusInSupabase,
   updateOrderStatusInSupabase,
@@ -86,7 +91,21 @@ import {
 } from './utils/auth';
 import { parseAuthCallbackState } from './utils/authRedirect';
 import { ADMIN_PATH, generateOrderCode, normalizePhone } from './utils/commerce';
+import {
+  clearCustomerLocation,
+  loadCustomerLocation,
+  saveCustomerLocation,
+  type CustomerLocation,
+} from './utils/geo';
 import { resolveSiteSettings } from './utils/siteSettings';
+import {
+  buildSubOrderCode,
+  generateGroupOrderId,
+  groupCartByStore,
+  loadSharedCart,
+  saveLastCustomerPhone,
+  saveSharedCart,
+} from './utils/splitOrders';
 import { loadDatabase, resetDatabase, saveDatabase } from './utils/storage';
 
 function parseCurrentRoute(): PortalRoute {
@@ -126,6 +145,13 @@ function parseCurrentRoute(): PortalRoute {
   if (path === '/contact') return { view: 'contact' };
   if (path === '/unsubscribe') return { view: 'unsubscribe' };
   if (path === '/delete-data') return { view: 'delete-data' };
+  if (path === '/orders') {
+    return {
+      view: 'customer_orders',
+      groupOrderId: params.get('group') || undefined,
+      phone: params.get('phone') || undefined,
+    };
+  }
   // Explicitly hide & block default /admin paths with a normal 404 view
   if (path === '/admin' || path === '/admin/login' || path.startsWith('/admin/')) {
     return { view: 'not_found', path };
@@ -188,6 +214,17 @@ function parseCurrentRoute(): PortalRoute {
       tab,
       upgradePlanId,
       billing,
+    };
+  }
+
+  // /:shopSlug/orders (customer order tracking)
+  const storeOrdersMatch = path.match(/^\/([a-z0-9-]+)\/orders$/i);
+  if (storeOrdersMatch) {
+    return {
+      view: 'customer_orders',
+      shopSlug: storeOrdersMatch[1].toLowerCase(),
+      groupOrderId: params.get('group') || undefined,
+      phone: params.get('phone') || undefined,
     };
   }
 
@@ -257,6 +294,14 @@ function routeToPath(route: PortalRoute): string {
       const q = route.tableNumber ? `?table=${encodeURIComponent(route.tableNumber)}` : '';
       return `/${route.shopSlug}${q}`;
     }
+    case 'customer_orders': {
+      const base = route.shopSlug ? `/${route.shopSlug}/orders` : '/orders';
+      const sp = new URLSearchParams();
+      if (route.groupOrderId) sp.set('group', route.groupOrderId);
+      if (route.phone) sp.set('phone', route.phone);
+      const q = sp.toString();
+      return q ? `${base}?${q}` : base;
+    }
     case 'not_found':
       return route.path || '/404';
   }
@@ -299,7 +344,24 @@ function AppContent() {
     return parsed;
   });
   const [isHydrating, setIsHydrating] = useState<boolean>(isSupabaseConfigured);
+  const [customerLocation, setCustomerLocation] = useState<CustomerLocation | null>(() =>
+    loadCustomerLocation()
+  );
+  const [sharedCart, setSharedCart] = useState<CartItem[]>(() => loadSharedCart());
   const { showToast } = useToast();
+
+  useEffect(() => {
+    saveSharedCart(sharedCart);
+  }, [sharedCart]);
+
+  const handleUpdateCustomerLocation = useCallback((loc: CustomerLocation | null) => {
+    setCustomerLocation(loc);
+    if (loc) {
+      saveCustomerLocation(loc);
+    } else {
+      clearCustomerLocation();
+    }
+  }, []);
 
   // Clean expired/invalid recovery error hashes from the URL bar once captured
   useEffect(() => {
@@ -1394,6 +1456,147 @@ function AppContent() {
     return newOrder;
   };
 
+  const handlePlaceSplitOrder = async (input: SplitOrderSubmitInput): Promise<Order[]> => {
+    const normPhone = normalizePhone(input.customerPhone);
+    saveLastCustomerPhone(normPhone);
+    const groups = groupCartByStore(
+      input.cart,
+      db.shops,
+      customerLocation,
+      input.fulfillmentType === 'self_pickup' ? 'self_pickup' : 'home_delivery'
+    );
+    if (groups.length === 0) {
+      throw new Error('Your cart is empty.');
+    }
+
+    const groupOrderId = generateGroupOrderId(db.orders.length);
+    const createdOrders: Order[] = [];
+
+    for (let idx = 0; idx < groups.length; idx++) {
+      const group = groups[idx];
+      const shop = db.shops.find((s) => s.id === group.storeId);
+      if (!shop) continue;
+      const subOrderCode = buildSubOrderCode(groupOrderId, idx);
+      const pm: PaymentMethod = input.paymentByStore[group.storeId] || 'upi';
+      const initialPaymentStatus: OrderPaymentStatus =
+        pm === 'upi' ? 'pending_verification' : 'cod_pending';
+
+      if (isSupabaseConfigured) {
+        const savedOrder = await placeOrderInSupabase({
+          shopId: shop.id,
+          shopSlug: shop.slug,
+          existingOrderCount: db.orders.filter((o) => o.shopId === shop.id).length,
+          customOrderCode: subOrderCode,
+          groupOrderId,
+          customerName: input.customerName,
+          customerPhone: normPhone,
+          customerAddress: input.customerAddress,
+          fulfillmentType: input.fulfillmentType,
+          paymentMethod: pm,
+          requestedItems: group.items.map(({ product, quantity }) => ({
+            productId: product.id,
+            quantity,
+          })),
+          requestedRedeemPoints: 0,
+          notes: input.notes,
+        });
+        createdOrders.push(savedOrder);
+      } else {
+        const safeTotals = computeSafeOrderTotals({
+          authoritativeProducts: db.products.filter((p) => p.shopId === shop.id),
+          requestedItems: group.items.map(({ product, quantity }) => ({
+            productId: product.id,
+            quantity,
+          })),
+          deliverySettings: shop.deliverySettings,
+          loyaltySettings: shop.loyaltySettings,
+          fulfillmentType: input.fulfillmentType,
+          availableLoyaltyPoints: 0,
+          requestedRedeemPoints: 0,
+        });
+        createdOrders.push({
+          id: `ord-${Date.now()}-${idx}`,
+          orderCode: subOrderCode,
+          groupOrderId,
+          shopId: shop.id,
+          customerName: input.customerName,
+          customerPhone: normPhone,
+          customerAddress: input.customerAddress,
+          fulfillmentType: input.fulfillmentType,
+          paymentMethod: pm,
+          paymentStatus: initialPaymentStatus,
+          status: 'new',
+          items: safeTotals.items,
+          subtotal: safeTotals.subtotal,
+          deliveryFee: safeTotals.deliveryFee,
+          loyaltyPointsRedeemed: 0,
+          loyaltyDiscount: 0,
+          loyaltyPointsEarned: safeTotals.loyaltyPointsEarned,
+          totalAmount: safeTotals.totalAmount,
+          notes: input.notes,
+          createdAt: new Date().toISOString(),
+        });
+      }
+    }
+
+    if (createdOrders.length === 0) {
+      throw new Error('Could not create orders for the selected stores.');
+    }
+
+    setDb((prev) => ({
+      ...prev,
+      orders: [
+        ...createdOrders.filter((co) => !prev.orders.some((o) => o.id === co.id)),
+        ...prev.orders,
+      ],
+    }));
+    showToast({
+      title: `Combined Order #${groupOrderId} placed`,
+      description: `Split cleanly across ${createdOrders.length} stores.`,
+      variant: 'success',
+    });
+    return createdOrders;
+  };
+
+  const handleSubmitOrderUtr = async (
+    orderId: string,
+    utrNumber: string
+  ): Promise<Order | void> => {
+    const cleanUtr = utrNumber.trim();
+    if (!/^\d{12}$/.test(cleanUtr)) {
+      throw new Error('Enter a valid 12-digit UTR number.');
+    }
+    setDb((prev) => ({
+      ...prev,
+      orders: prev.orders.map((o) =>
+        o.id === orderId
+          ? { ...o, utrNumber: cleanUtr, paymentStatus: 'pending_verification' }
+          : o
+      ),
+    }));
+    if (isSupabaseConfigured) {
+      try {
+        const updated = await submitOrderUtrInSupabase(orderId, cleanUtr);
+        if (updated) {
+          setDb((prev) => ({
+            ...prev,
+            orders: prev.orders.map((o) => (o.id === orderId ? updated : o)),
+          }));
+          showToast({ title: 'UPI UTR proof saved', variant: 'success' });
+          return updated;
+        }
+      } catch {
+        showToast({
+          title: 'UTR saved locally',
+          description: 'Please also send the payment alert on WhatsApp to confirm faster.',
+          variant: 'info',
+        });
+        return;
+      }
+    }
+    showToast({ title: 'UPI UTR proof submitted', variant: 'success' });
+  };
+
   const handleSaveSiteSettings = async (settings: SiteSettings) => {
     if (isSupabaseConfigured) {
       try {
@@ -1452,6 +1655,8 @@ function AppContent() {
           subscriptionPlans={db.subscriptionPlans}
           siteSettings={db.siteSettings}
           currentUser={currentUser}
+          customerLocation={customerLocation}
+          onUpdateCustomerLocation={handleUpdateCustomerLocation}
           onSignOut={handleSignOut}
           onNavigate={navigate}
         />
@@ -1686,13 +1891,32 @@ function AppContent() {
             key={`${shop.id}-${route.tableNumber || 'std'}`}
             shop={shop}
             products={db.products.filter((p) => p.shopId === shop.id)}
+            allShops={db.shops}
+            allProducts={db.products}
+            customerLocation={customerLocation}
+            sharedCart={sharedCart}
+            onChangeSharedCart={setSharedCart}
             loyaltyAccounts={db.loyaltyAccounts}
             tableNumberFromUrl={route.tableNumber}
             onPlaceOrder={handlePlaceOrder}
+            onPlaceSplitOrder={handlePlaceSplitOrder}
+            onSubmitOrderUtr={handleSubmitOrderUtr}
             onNavigate={navigate}
           />
         );
       })()}
+
+      {route.view === 'customer_orders' && (
+        <CustomerOrdersPage
+          shopSlug={route.shopSlug}
+          initialGroupOrderId={route.groupOrderId}
+          initialPhone={route.phone}
+          shops={db.shops}
+          localOrders={db.orders}
+          onSubmitOrderUtr={handleSubmitOrderUtr}
+          onNavigate={navigate}
+        />
+      )}
 
       {route.view === 'not_found' && (
         <div className="min-h-screen auth-peach-glow flex flex-col items-center justify-center p-6 text-center">

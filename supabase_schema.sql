@@ -85,6 +85,12 @@ create table if not exists public.shops (
   phone_whatsapp text not null,
   upi_id text not null default '',
   address text not null default '',
+  area text not null default '',
+  city text not null default '',
+  pincode text not null default '',
+  latitude numeric(9, 6),
+  longitude numeric(9, 6),
+  delivery_radius_km numeric(6, 2) not null default 5 check (delivery_radius_km > 0),
   is_open boolean not null default true,
   status public.shop_status not null default 'active',
   plan public.subscription_plan not null default 'trial',
@@ -102,6 +108,12 @@ alter table public.shops add column if not exists theme_id text default 'retail-
 alter table public.shops add column if not exists theme_config jsonb not null default '{}'::jsonb;
 alter table public.shops add column if not exists plan_id uuid;
 alter table public.shops add column if not exists plan_expires_at timestamptz;
+alter table public.shops add column if not exists area text not null default '';
+alter table public.shops add column if not exists city text not null default '';
+alter table public.shops add column if not exists pincode text not null default '';
+alter table public.shops add column if not exists latitude numeric(9, 6);
+alter table public.shops add column if not exists longitude numeric(9, 6);
+alter table public.shops add column if not exists delivery_radius_km numeric(6, 2) not null default 5;
 do $$
 begin
   if not exists (
@@ -195,6 +207,7 @@ create index if not exists idx_offers_shop on public.offers (shop_id);
 create table if not exists public.orders (
   id uuid primary key default gen_random_uuid(),
   order_code text not null unique,
+  group_order_id text,
   shop_id uuid not null references public.shops(id) on delete cascade,
   customer_name text not null,
   customer_phone text not null,
@@ -219,10 +232,12 @@ create table if not exists public.orders (
 
 alter table public.orders add column if not exists payment_status public.order_payment_status not null default 'cod_pending';
 alter table public.orders add column if not exists utr_number text;
+alter table public.orders add column if not exists group_order_id text;
 
 create index if not exists idx_orders_shop_created on public.orders (shop_id, created_at desc);
 create index if not exists idx_orders_status on public.orders (shop_id, status);
 create index if not exists idx_orders_customer_phone on public.orders (shop_id, customer_phone);
+create index if not exists idx_orders_group_order_id on public.orders (group_order_id);
 
 -- ----------------------------------------------------------------------------
 -- 7. LOYALTY ACCOUNTS (Customer points ledger per shop & phone number)

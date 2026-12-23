@@ -6,7 +6,9 @@ import {
   Check,
   CheckCircle2,
   Gift,
+  LocateFixed,
   LogOut,
+  MapPin,
   Menu,
   MessageCircle,
   Milk,
@@ -37,6 +39,16 @@ import type {
 } from '../types';
 import { getActiveCampaigns } from '../utils/campaigns';
 import { formatINR } from '../utils/commerce';
+import {
+  buildLocationLabel,
+  clearCustomerLocation,
+  formatDistanceLabel,
+  isValidIndianPincode,
+  loadCustomerLocation,
+  saveCustomerLocation,
+  sortShopsByDistance,
+  type CustomerLocation,
+} from '../utils/geo';
 import { parseDemoVideoEmbed, resolveSiteSettings } from '../utils/siteSettings';
 import {
   computePricingDisplay,
@@ -59,6 +71,8 @@ interface LandingPageProps {
   subscriptionPlans: SubscriptionPlanRecord[];
   siteSettings?: SiteSettings;
   currentUser: AuthUser | null;
+  customerLocation?: CustomerLocation | null;
+  onUpdateCustomerLocation?: (loc: CustomerLocation | null) => void;
   onSignOut: () => void;
   onNavigate: (route: PortalRoute) => void;
 }
@@ -94,11 +108,31 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   subscriptionPlans,
   siteSettings,
   currentUser,
+  customerLocation: customerLocationProp,
+  onUpdateCustomerLocation,
   onSignOut,
   onNavigate,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilterKey>('all');
+  const [radiusFilterKm, setRadiusFilterKm] = useState<number | 'all'>('all');
+  const [localLocation, setLocalLocation] = useState<CustomerLocation | null>(() =>
+    loadCustomerLocation()
+  );
+  const activeLocation =
+    customerLocationProp !== undefined ? customerLocationProp : localLocation;
+  const setActiveLocation = (loc: CustomerLocation | null) => {
+    setLocalLocation(loc);
+    if (loc) saveCustomerLocation(loc);
+    else clearCustomerLocation();
+    onUpdateCustomerLocation?.(loc);
+  };
+  const [locationModalOpen, setLocationModalOpen] = useState(false);
+  const [manualArea, setManualArea] = useState(activeLocation?.area || '');
+  const [manualPincode, setManualPincode] = useState(activeLocation?.pincode || '');
+  const [locError, setLocError] = useState('');
+  const [detectingGps, setDetectingGps] = useState(false);
+
   const [themeCategory, setThemeCategory] = useState<ThemeCategory>('retail');
   const [demoModalOpen, setDemoModalOpen] = useState(false);
   const [billingCycle, setBillingCycle] = useState<PricingBillingCycle>('monthly');
@@ -108,6 +142,66 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     name: string;
     billing: PricingBillingCycle;
   } | null>(null);
+
+  const handleDetectCustomerGps = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLocError('Browser GPS is not available. Please enter your Area or Pincode manually.');
+      return;
+    }
+    setLocError('');
+    setDetectingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        const loc: CustomerLocation = {
+          latitude: lat,
+          longitude: lng,
+          area: manualArea.trim() || undefined,
+          pincode: manualPincode.trim() || undefined,
+          label: buildLocationLabel({
+            area: manualArea.trim() || 'Current Location',
+            pincode: manualPincode.trim() || undefined,
+            latitude: lat,
+            longitude: lng,
+          }),
+          updatedAt: new Date().toISOString(),
+        };
+        setActiveLocation(loc);
+        setDetectingGps(false);
+        setLocationModalOpen(false);
+      },
+      (err) => {
+        setDetectingGps(false);
+        setLocError(
+          err.message || 'Location permission denied. Enter your Area or Pincode manually.'
+        );
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
+
+  const handleSaveManualLocation = (e: React.FormEvent) => {
+    e.preventDefault();
+    setLocError('');
+    const areaTrim = manualArea.trim();
+    const pinTrim = manualPincode.trim();
+    if (!areaTrim && !pinTrim) {
+      setLocError('Please enter your Area/Locality or a 6-digit Pincode.');
+      return;
+    }
+    if (pinTrim && !isValidIndianPincode(pinTrim)) {
+      setLocError('Please enter a valid 6-digit Indian pincode.');
+      return;
+    }
+    setActiveLocation({
+      area: areaTrim || undefined,
+      pincode: pinTrim || undefined,
+      label: buildLocationLabel({ area: areaTrim, pincode: pinTrim }),
+      updatedAt: new Date().toISOString(),
+    });
+    setLocationModalOpen(false);
+  };
 
   const resolvedSite = useMemo(() => resolveSiteSettings(siteSettings), [siteSettings]);
   const parsedDemoVideo = useMemo(
@@ -125,38 +219,50 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     [subscriptionPlans]
   );
 
-  const filteredStores = useMemo(() => {
-    if (categoryFilter === 'all') return activeShops;
-    if (categoryFilter === 'grocery') {
-      const matching = activeShops.filter(
-        (s) =>
-          s.businessType === 'retail' ||
-          /kirana|grocery|daily|mart|super/i.test(`${s.name} ${s.tagline}`)
-      );
-      return matching;
-    }
-    if (categoryFilter === 'restaurant') {
-      return activeShops.filter((s) => s.businessType === 'restaurant');
-    }
-    if (categoryFilter === 'bakery') {
-      const specific = activeShops.filter((s) =>
-        /bake|bakery|cake|chai|cafe|coffee|sweet/i.test(`${s.name} ${s.tagline}`)
-      );
-      return specific.length > 0 ? specific : activeShops.filter((s) => s.businessType === 'restaurant');
-    }
-    if (categoryFilter === 'dairy') {
-      const specific = activeShops.filter((s) =>
-        /dairy|milk|daily|kirana|fresh/i.test(`${s.name} ${s.tagline}`)
-      );
-      return specific.length > 0 ? specific : activeShops.filter((s) => s.businessType === 'retail');
-    }
-    if (categoryFilter === 'pharmacy') {
-      return activeShops.filter((s) =>
-        /pharma|medical|clinic|health|chemist/i.test(`${s.name} ${s.tagline}`)
-      );
-    }
-    return activeShops;
-  }, [activeShops, categoryFilter]);
+  const sortedAndFilteredStores = useMemo(() => {
+    const byCategory = (() => {
+      if (categoryFilter === 'all') return activeShops;
+      if (categoryFilter === 'grocery') {
+        return activeShops.filter(
+          (s) =>
+            s.businessType === 'retail' ||
+            /kirana|grocery|daily|mart|super/i.test(`${s.name} ${s.tagline}`)
+        );
+      }
+      if (categoryFilter === 'restaurant') {
+        return activeShops.filter((s) => s.businessType === 'restaurant');
+      }
+      if (categoryFilter === 'bakery') {
+        const specific = activeShops.filter((s) =>
+          /bake|bakery|cake|chai|cafe|coffee|sweet/i.test(`${s.name} ${s.tagline}`)
+        );
+        return specific.length > 0
+          ? specific
+          : activeShops.filter((s) => s.businessType === 'restaurant');
+      }
+      if (categoryFilter === 'dairy') {
+        const specific = activeShops.filter((s) =>
+          /dairy|milk|daily|kirana|fresh/i.test(`${s.name} ${s.tagline}`)
+        );
+        return specific.length > 0
+          ? specific
+          : activeShops.filter((s) => s.businessType === 'retail');
+      }
+      if (categoryFilter === 'pharmacy') {
+        return activeShops.filter((s) =>
+          /pharma|medical|clinic|health|chemist/i.test(`${s.name} ${s.tagline}`)
+        );
+      }
+      return activeShops;
+    })();
+
+    const withDistance = sortShopsByDistance(byCategory, activeLocation);
+    if (radiusFilterKm === 'all' || !activeLocation) return withDistance;
+    return withDistance.filter((entry) => {
+      if (entry.distanceKm !== null) return entry.distanceKm <= radiusFilterKm;
+      return entry.deliversHere === true;
+    });
+  }, [activeShops, categoryFilter, activeLocation, radiusFilterKm]);
 
   const metricsByShop = useMemo(() => {
     const map = new Map<string, { products: number; orders: number }>();
@@ -702,48 +808,129 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         {/* Campaign Slider (Preserved Existing Feature) */}
         <CampaignSlider campaigns={activeCampaigns} onNavigate={onNavigate} />
 
-        {/* 5. Live Store Directory */}
+        {/* 5. Live Store Directory (Smart Nearby Marketplace) */}
         <section id="live-stores" className="scroll-mt-16 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-14">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-7">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-5">
             <div>
               <p className="text-xs font-bold uppercase tracking-wider text-[#FF6B00] mb-1">
-                Live Directory
+                Live Directory · Nearby Marketplace
               </p>
               <h2 className="font-bold tracking-tight text-[#111827]">
                 Explore Live SnapOrder Stores
               </h2>
               <p className="mt-1 text-sm text-[#4B5563]">
-                Open any store to experience zero-login QR ordering, loyalty points, and direct UPI
-                checkout.
+                {activeLocation
+                  ? `Showing stores sorted nearest to ${activeLocation.label}.`
+                  : 'Open any store directly or set your location to discover the closest stores.'}
               </p>
             </div>
-            {categoryFilter !== 'all' && (
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => setCategoryFilter('all')}
-                className="text-xs font-semibold text-[#FF6B00] hover:underline self-start sm:self-auto cursor-pointer"
+                onClick={() => {
+                  setManualArea(activeLocation?.area || '');
+                  setManualPincode(activeLocation?.pincode || '');
+                  setLocError('');
+                  setLocationModalOpen(true);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  activeLocation
+                    ? 'bg-[#FFF5EB] border-[#FED7AA] text-[#111827] hover:bg-[#FFEDD5]'
+                    : 'bg-white border-[#E5E7EB] text-[#111827] hover:border-[#FF6B00]'
+                }`}
               >
-                Show all categories ({activeShops.length})
+                <MapPin className="w-3.5 h-3.5 text-[#FF6B00] shrink-0" aria-hidden="true" />
+                <span>{activeLocation ? activeLocation.label : 'Detect Location'}</span>
+              </button>
+              {categoryFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setCategoryFilter('all')}
+                  className="text-xs font-semibold text-[#FF6B00] hover:underline cursor-pointer"
+                >
+                  All categories ({activeShops.length})
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Sticky Radius Filter Bar */}
+          <div className="sticky top-16 z-20 -mx-4 px-4 sm:mx-0 sm:px-0 py-2.5 mb-5 bg-white/95 backdrop-blur-sm border-b border-slate-100 flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {([
+                { value: 'all', label: 'All' },
+                { value: 2, label: 'Within 2 km' },
+                { value: 5, label: 'Within 5 km' },
+                { value: 10, label: 'Within 10 km' },
+              ] as const).map((chip) => {
+                const selected = radiusFilterKm === chip.value;
+                return (
+                  <button
+                    key={String(chip.value)}
+                    type="button"
+                    onClick={() => {
+                      if (chip.value !== 'all' && !activeLocation) {
+                        setLocationModalOpen(true);
+                      }
+                      setRadiusFilterKm(chip.value);
+                    }}
+                    className={`rounded-full border px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      selected
+                        ? 'bg-[#111827] border-[#111827] text-white'
+                        : 'bg-[#F9FAFB] border-[#E5E7EB] text-[#4B5563] hover:border-[#FED7AA] hover:text-[#111827]'
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                );
+              })}
+            </div>
+            {activeLocation && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveLocation(null);
+                  setRadiusFilterKm('all');
+                }}
+                className="text-[11px] font-semibold text-[#6B7280] hover:text-[#111827] cursor-pointer"
+              >
+                Clear location
               </button>
             )}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredStores.length === 0 ? (
+            {sortedAndFilteredStores.length === 0 ? (
               <div className="md:col-span-2 lg:col-span-3 rounded-2xl border border-dashed border-[#E5E7EB] bg-[#F9FAFB] p-10 flex flex-col items-center justify-center text-center">
                 <Store className="w-8 h-8 text-slate-300 mb-3" aria-hidden="true" />
                 <p className="text-sm font-bold text-[#111827]">
                   {activeShops.length === 0
                     ? 'No active stores yet'
-                    : `No active ${categoryFilter} stores found`}
+                    : radiusFilterKm !== 'all'
+                      ? `No stores found within ${radiusFilterKm} km`
+                      : `No active ${categoryFilter} stores found`}
                 </p>
                 <p className="text-xs text-[#6B7280] mt-1 max-w-sm">
-                  Pick another category or check back shortly — new local stores launch daily on
-                  SnapOrder.
+                  {radiusFilterKm !== 'all'
+                    ? 'Expand your radius or view all active stores across SnapOrder.'
+                    : 'Pick another category or check back shortly — new local stores launch daily on SnapOrder.'}
                 </p>
+                {(radiusFilterKm !== 'all' || categoryFilter !== 'all') && activeShops.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRadiusFilterKm('all');
+                      setCategoryFilter('all');
+                    }}
+                    className="mt-4 rounded-full bg-[#FF6B00] px-5 py-2 text-xs font-bold text-white hover:bg-[#E65A00] cursor-pointer"
+                  >
+                    Show All Stores
+                  </button>
+                )}
               </div>
             ) : (
-              filteredStores.map((shop) => {
+              sortedAndFilteredStores.map(({ shop, distanceKm, deliversHere }) => {
                 const counts = metricsByShop.get(shop.id) || { products: 0, orders: 0 };
                 const isRestaurant = shop.businessType === 'restaurant';
                 const hasTableOrdering = resolveEnableTableOrdering(shop);
@@ -752,18 +939,38 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     key={shop.id}
                     className="saas-card rounded-2xl p-6 flex flex-col hover:border-[#FED7AA] transition-colors"
                   >
-                    <div
-                      className="w-10 h-10 rounded-xl flex items-center justify-center"
-                      style={{
-                        backgroundColor: `${shop.themeColor}18`,
-                        color: shop.themeColor,
-                      }}
-                    >
-                      {isRestaurant ? (
-                        <UtensilsCrossed className="w-5 h-5" aria-hidden="true" />
-                      ) : (
-                        <Store className="w-5 h-5" aria-hidden="true" />
-                      )}
+                    <div className="flex items-start justify-between gap-2">
+                      <div
+                        className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                        style={{
+                          backgroundColor: `${shop.themeColor}18`,
+                          color: shop.themeColor,
+                        }}
+                      >
+                        {isRestaurant ? (
+                          <UtensilsCrossed className="w-5 h-5" aria-hidden="true" />
+                        ) : (
+                          <Store className="w-5 h-5" aria-hidden="true" />
+                        )}
+                      </div>
+                      {distanceKm !== null ? (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap ${
+                            deliversHere
+                              ? 'bg-[#ECFDF5] border-emerald-200 text-[#065F46]'
+                              : 'bg-amber-50 border-amber-200 text-amber-800'
+                          }`}
+                        >
+                          <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          {formatDistanceLabel(distanceKm)}
+                          {deliversHere ? ' · Delivers to you' : ''}
+                        </span>
+                      ) : shop.area || shop.city ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600 truncate max-w-[160px]">
+                          <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          {[shop.area, shop.city].filter(Boolean).join(', ')}
+                        </span>
+                      ) : null}
                     </div>
                     <div className="mt-4 text-xs font-medium text-[#6B7280] truncate">
                       {isRestaurant ? 'Restaurant' : 'Retail'} · /{shop.slug} ·{' '}
@@ -807,6 +1014,108 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             )}
           </div>
         </section>
+
+        {/* Customer Location Modal */}
+        {locationModalOpen && (
+          <div
+            className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Set your delivery location"
+          >
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md p-6 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-lg font-bold text-[#111827]">Set Your Location</h3>
+                  <p className="text-xs text-[#4B5563] mt-0.5">
+                    Discover nearby stores sorted by distance and find instant out-of-stock alternatives.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLocationModalOpen(false)}
+                  aria-label="Close location modal"
+                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleDetectCustomerGps}
+                disabled={detectingGps}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#FF6B00] px-4 py-3 text-sm font-bold text-white hover:bg-[#E65A00] transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <LocateFixed className="w-4 h-4" aria-hidden="true" />
+                {detectingGps ? 'Detecting GPS location...' : 'Use Current GPS Location'}
+              </button>
+
+              <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                <div className="h-px flex-1 bg-slate-200" />
+                <span>OR ENTER MANUALLY</span>
+                <div className="h-px flex-1 bg-slate-200" />
+              </div>
+
+              <form onSubmit={handleSaveManualLocation} className="space-y-3">
+                {locError && (
+                  <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                    {locError}
+                  </div>
+                )}
+                <div>
+                  <label htmlFor="cust-area" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Area / Locality
+                  </label>
+                  <input
+                    id="cust-area"
+                    type="text"
+                    value={manualArea}
+                    onChange={(e) => setManualArea(e.target.value)}
+                    placeholder="e.g. Indiranagar, MG Road"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cust-pin" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Pincode (6 digits)
+                  </label>
+                  <input
+                    id="cust-pin"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={manualPincode}
+                    onChange={(e) => setManualPincode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="560038"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
+                  />
+                </div>
+                <div className="flex gap-2 pt-1">
+                  {activeLocation && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveLocation(null);
+                        setRadiusFilterKm('all');
+                        setLocationModalOpen(false);
+                      }}
+                      className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                  <button
+                    type="submit"
+                    className="flex-1 rounded-xl bg-[#111827] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#0C831F] transition-colors cursor-pointer"
+                  >
+                    Save Location
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
 
         {/* Features Section */}
         <section id="features" className="scroll-mt-16 bg-[#F9FAFB] border-y border-[#E5E7EB] py-14 sm:py-16">

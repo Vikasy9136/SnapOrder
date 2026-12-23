@@ -28,12 +28,28 @@ import {
 import { computeAdminOverview, type AdminOverviewMetrics } from '../utils/adminMetrics';
 import { sanitizeTableNumber } from '../utils/tableOrdering';
 
-function isMissingTableOrderingColumnError(error: { code?: string; message?: string } | null): boolean {
+function isMissingOptionalShopColumnError(error: { code?: string; message?: string } | null): boolean {
   if (!error) return false;
   const msg = (error.message || '').toLowerCase();
   return (
     (error.code === '42703' || error.code === 'PGRST204' || msg.includes('column')) &&
-    (msg.includes('enable_table_ordering') || msg.includes('table_labels'))
+    (msg.includes('enable_table_ordering') ||
+      msg.includes('table_labels') ||
+      msg.includes('latitude') ||
+      msg.includes('longitude') ||
+      msg.includes('area') ||
+      msg.includes('city') ||
+      msg.includes('pincode') ||
+      msg.includes('delivery_radius_km'))
+  );
+}
+
+function isMissingGroupOrderColumnError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  const msg = (error.message || '').toLowerCase();
+  return (
+    (error.code === '42703' || error.code === 'PGRST204' || msg.includes('column')) &&
+    msg.includes('group_order_id')
   );
 }
 
@@ -140,6 +156,24 @@ export function mapShopRow(
     phoneWhatsApp: String(row.phone_whatsapp || ''),
     upiId: String(row.upi_id || ''),
     address: String(row.address || ''),
+    area: row.area ? String(row.area) : undefined,
+    city: row.city ? String(row.city) : undefined,
+    pincode: row.pincode ? String(row.pincode) : undefined,
+    latitude:
+      row.latitude !== null && row.latitude !== undefined && Number.isFinite(Number(row.latitude))
+        ? Number(row.latitude)
+        : undefined,
+    longitude:
+      row.longitude !== null && row.longitude !== undefined && Number.isFinite(Number(row.longitude))
+        ? Number(row.longitude)
+        : undefined,
+    deliveryRadiusKm:
+      row.delivery_radius_km !== null &&
+      row.delivery_radius_km !== undefined &&
+      Number.isFinite(Number(row.delivery_radius_km)) &&
+      Number(row.delivery_radius_km) > 0
+        ? Number(row.delivery_radius_km)
+        : 5,
     isOpen: Boolean(row.is_open),
     status: row.status === 'paused' ? 'paused' : 'active',
     plan:
@@ -224,6 +258,7 @@ export function mapOrderRow(row: Row): Order {
   return {
     id: String(row.id || ''),
     orderCode: String(row.order_code || ''),
+    groupOrderId: row.group_order_id ? String(row.group_order_id) : undefined,
     shopId: String(row.shop_id || ''),
     customerName: String(row.customer_name || ''),
     customerPhone: String(row.customer_phone || ''),
@@ -508,6 +543,8 @@ export interface PlaceOrderApiInput {
   shopId: string;
   shopSlug: string;
   existingOrderCount: number;
+  customOrderCode?: string;
+  groupOrderId?: string;
   customerName: string;
   customerPhone: string;
   customerAddress: string;
@@ -571,7 +608,8 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
     requestedRedeemPoints: input.requestedRedeemPoints,
   });
 
-  const orderCode = generateOrderCode(shop.slug, input.existingOrderCount);
+  const orderCode =
+    input.customOrderCode?.trim() || generateOrderCode(shop.slug, input.existingOrderCount);
   const paymentStatus: OrderPaymentStatus =
     input.paymentMethod === 'upi' ? 'pending_verification' : 'cod_pending';
   const cleanUtr =
@@ -579,37 +617,54 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
       ? input.utrNumber.trim()
       : null;
 
-  const { data: inserted, error: insertError } = await supabase
+  const baseOrderPayload: Record<string, unknown> = {
+    order_code: orderCode,
+    shop_id: shop.id,
+    customer_name: input.customerName.trim(),
+    customer_phone: normPhone,
+    customer_address: input.customerAddress.trim(),
+    table_number: input.tableNumber || null,
+    fulfillment_type: input.fulfillmentType,
+    payment_method: input.paymentMethod,
+    payment_status: paymentStatus,
+    utr_number: cleanUtr,
+    status: 'new',
+    items: safeTotals.items,
+    subtotal: safeTotals.subtotal,
+    delivery_fee: safeTotals.deliveryFee,
+    loyalty_points_redeemed: safeTotals.loyaltyPointsRedeemed,
+    loyalty_discount: safeTotals.loyaltyDiscount,
+    loyalty_points_earned: safeTotals.loyaltyPointsEarned,
+    total_amount: safeTotals.totalAmount,
+    notes: input.notes?.trim() || '',
+  };
+  const extendedOrderPayload: Record<string, unknown> = input.groupOrderId
+    ? { ...baseOrderPayload, group_order_id: input.groupOrderId }
+    : baseOrderPayload;
+
+  let { data: inserted, error: insertError } = await supabase
     .from('orders')
-    .insert({
-      order_code: orderCode,
-      shop_id: shop.id,
-      customer_name: input.customerName.trim(),
-      customer_phone: normPhone,
-      customer_address: input.customerAddress.trim(),
-      table_number: input.tableNumber || null,
-      fulfillment_type: input.fulfillmentType,
-      payment_method: input.paymentMethod,
-      payment_status: paymentStatus,
-      utr_number: cleanUtr,
-      status: 'new',
-      items: safeTotals.items,
-      subtotal: safeTotals.subtotal,
-      delivery_fee: safeTotals.deliveryFee,
-      loyalty_points_redeemed: safeTotals.loyaltyPointsRedeemed,
-      loyalty_discount: safeTotals.loyaltyDiscount,
-      loyalty_points_earned: safeTotals.loyaltyPointsEarned,
-      total_amount: safeTotals.totalAmount,
-      notes: input.notes?.trim() || '',
-    })
+    .insert(extendedOrderPayload)
     .select('*')
     .single();
+
+  if (insertError && isMissingGroupOrderColumnError(insertError)) {
+    ({ data: inserted, error: insertError } = await supabase
+      .from('orders')
+      .insert(baseOrderPayload)
+      .select('*')
+      .single());
+  }
 
   if (insertError || !inserted) {
     throw new Error(insertError?.message || 'Failed to place order. Please try again.');
   }
 
-  return mapOrderRow(inserted as Row);
+  const mapped = mapOrderRow(inserted as Row);
+  return {
+    ...mapped,
+    groupOrderId: mapped.groupOrderId || input.groupOrderId,
+  };
 }
 
 /* ------------------ 3. Shop Owner Dashboard API ------------------ */
@@ -760,6 +815,62 @@ export async function updateOrderPaymentStatusInSupabase(
   return mapOrderRow(data as Row);
 }
 
+export async function submitOrderUtrInSupabase(
+  orderId: string,
+  utrNumber: string
+): Promise<Order | null> {
+  if (!isSupabaseConfigured || !supabase || !isUuid(orderId)) return null;
+  const clean = utrNumber.trim();
+  if (!/^\d{12}$/.test(clean)) {
+    throw new Error('UTR must be exactly 12 digits.');
+  }
+  const { data, error } = await supabase
+    .from('orders')
+    .update({
+      utr_number: clean,
+      payment_status: 'pending_verification',
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', orderId)
+    .select('*')
+    .single();
+  if (error || !data) {
+    throw new Error(error?.message || 'Could not update UTR proof in database.');
+  }
+  return mapOrderRow(data as Row);
+}
+
+export async function fetchCustomerOrdersInSupabase(params: {
+  phone?: string;
+  groupOrderId?: string;
+}): Promise<Order[]> {
+  if (!isSupabaseConfigured || !supabase) return [];
+  const normPhone = params.phone ? normalizePhone(params.phone) : '';
+  const grp = params.groupOrderId?.trim();
+  if (!grp && normPhone.length < 10) return [];
+
+  if (grp) {
+    const res = await supabase
+      .from('orders')
+      .select('*')
+      .eq('group_order_id', grp)
+      .order('created_at', { ascending: false });
+    if (!res.error) return (res.data || []).map((r) => mapOrderRow(r as Row));
+    if (!isMissingGroupOrderColumnError(res.error)) return [];
+  }
+
+  if (normPhone.length >= 10) {
+    const res = await supabase
+      .from('orders')
+      .select('*')
+      .eq('customer_phone', normPhone)
+      .order('created_at', { ascending: false })
+      .limit(40);
+    if (!res.error) return (res.data || []).map((r) => mapOrderRow(r as Row));
+  }
+  return [];
+}
+
 export async function updateDeliverySettingsInSupabase(
   shopId: string,
   settings: DeliverySettings
@@ -844,6 +955,23 @@ export async function updateShopProfileInSupabase(shop: Shop): Promise<Shop> {
   };
   const extendedPayload: Record<string, unknown> = {
     ...basePayload,
+    area: shop.area?.trim() || '',
+    city: shop.city?.trim() || '',
+    pincode: shop.pincode?.trim() || '',
+    latitude:
+      typeof shop.latitude === 'number' && Number.isFinite(shop.latitude)
+        ? shop.latitude
+        : null,
+    longitude:
+      typeof shop.longitude === 'number' && Number.isFinite(shop.longitude)
+        ? shop.longitude
+        : null,
+    delivery_radius_km:
+      typeof shop.deliveryRadiusKm === 'number' &&
+      Number.isFinite(shop.deliveryRadiusKm) &&
+      shop.deliveryRadiusKm > 0
+        ? shop.deliveryRadiusKm
+        : 5,
     enable_table_ordering:
       typeof shop.enableTableOrdering === 'boolean'
         ? shop.enableTableOrdering
@@ -857,7 +985,7 @@ export async function updateShopProfileInSupabase(shop: Shop): Promise<Shop> {
     .eq('id', shop.id)
     .select('*')
     .single();
-  if (error && isMissingTableOrderingColumnError(error)) {
+  if (error && isMissingOptionalShopColumnError(error)) {
     ({ data, error } = await supabase
       .from('shops')
       .update(basePayload)
@@ -956,6 +1084,23 @@ export async function createShopInSupabase(shop: Shop): Promise<Shop> {
 
   const extendedPayload: Record<string, unknown> = {
     ...basePayload,
+    area: shop.area?.trim() || '',
+    city: shop.city?.trim() || '',
+    pincode: shop.pincode?.trim() || '',
+    latitude:
+      typeof shop.latitude === 'number' && Number.isFinite(shop.latitude)
+        ? shop.latitude
+        : null,
+    longitude:
+      typeof shop.longitude === 'number' && Number.isFinite(shop.longitude)
+        ? shop.longitude
+        : null,
+    delivery_radius_km:
+      typeof shop.deliveryRadiusKm === 'number' &&
+      Number.isFinite(shop.deliveryRadiusKm) &&
+      shop.deliveryRadiusKm > 0
+        ? shop.deliveryRadiusKm
+        : 5,
     enable_table_ordering:
       typeof shop.enableTableOrdering === 'boolean'
         ? shop.enableTableOrdering
@@ -968,7 +1113,7 @@ export async function createShopInSupabase(shop: Shop): Promise<Shop> {
     .insert(extendedPayload)
     .select('*')
     .single();
-  if (error && isMissingTableOrderingColumnError(error)) {
+  if (error && isMissingOptionalShopColumnError(error)) {
     ({ data, error } = await supabase
       .from('shops')
       .insert(basePayload)

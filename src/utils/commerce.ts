@@ -83,6 +83,7 @@ const BASE_RESERVED_SLUGS = [
   'contact',
   'unsubscribe',
   'delete-data',
+  'orders',
   'get-started',
   'pricing',
   'about',

@@ -18,6 +18,7 @@ import {
 } from '../../services/authService';
 import type { AuthUser, Shop } from '../../types';
 import { deleteAdminUser, upsertAdminUser, upsertShopOwnerUser } from '../../utils/auth';
+import { AdminDeletionRequestsSection } from './AdminDeletionRequestsSection';
 
 interface AdminAccountsTabProps {
   users: AuthUser[];
@@ -601,6 +602,9 @@ export const AdminAccountsTab: React.FC<AdminAccountsTabProps> = ({
           <span className="font-semibold text-slate-700">Refresh</span> above to assign their role or store.
         </p>
       )}
+
+      {/* DPDP Data Deletion Requests Queue */}
+      <AdminDeletionRequestsSection />
 
       {/* Modal */}
       {modal && (

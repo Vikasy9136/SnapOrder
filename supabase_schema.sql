@@ -554,3 +554,69 @@ create policy "Super admins manage site settings"
   using (public.is_super_admin())
   with check (public.is_super_admin());
 
+-- ----------------------------------------------------------------------------
+-- 13. COMPLIANCE: EMAIL PREFERENCES & DATA DELETION REQUESTS (DPDP Act)
+-- ----------------------------------------------------------------------------
+create table if not exists public.email_preferences (
+  email text primary key,
+  marketing_opt_out boolean not null default false,
+  updates_opt_out boolean not null default false,
+  all_opt_out boolean not null default false,
+  unsubscribe_token text,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.email_preferences enable row level security;
+
+drop policy if exists "Public can upsert own email preferences" on public.email_preferences;
+create policy "Public can upsert own email preferences"
+  on public.email_preferences for insert
+  with check (char_length(trim(email)) >= 5 and position('@' in email) > 1);
+
+drop policy if exists "Public can update own email preferences" on public.email_preferences;
+create policy "Public can update own email preferences"
+  on public.email_preferences for update
+  using (true)
+  with check (char_length(trim(email)) >= 5 and position('@' in email) > 1);
+
+drop policy if exists "Super admins read email preferences" on public.email_preferences;
+create policy "Super admins read email preferences"
+  on public.email_preferences for select
+  using (public.is_super_admin());
+
+create table if not exists public.data_deletion_requests (
+  id uuid primary key default gen_random_uuid(),
+  request_code text unique not null,
+  full_name text not null,
+  contact_identifier text not null,
+  account_type text not null check (account_type in ('customer', 'shop_owner')),
+  reason text,
+  confirmed boolean not null default false,
+  status text not null default 'pending' check (status in ('pending', 'processing', 'completed')),
+  admin_notes text,
+  requested_at timestamptz not null default now(),
+  completed_at timestamptz
+);
+
+create index if not exists idx_deletion_requests_status_requested
+  on public.data_deletion_requests (status, requested_at desc);
+
+alter table public.data_deletion_requests enable row level security;
+
+drop policy if exists "Public can submit data deletion requests" on public.data_deletion_requests;
+create policy "Public can submit data deletion requests"
+  on public.data_deletion_requests for insert
+  with check (
+    confirmed = true
+    and char_length(trim(full_name)) >= 2
+    and char_length(trim(contact_identifier)) >= 5
+    and status = 'pending'
+  );
+
+drop policy if exists "Super admins manage data deletion requests" on public.data_deletion_requests;
+create policy "Super admins manage data deletion requests"
+  on public.data_deletion_requests for all
+  using (public.is_super_admin())
+  with check (public.is_super_admin());
+
+

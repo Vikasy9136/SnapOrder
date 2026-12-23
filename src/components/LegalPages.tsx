@@ -60,6 +60,11 @@ export const LegalAndDeveloperPage: React.FC<InfoPageProps> = ({
   onNavigate,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [inquiryName, setInquiryName] = useState('');
+  const [inquiryEmail, setInquiryEmail] = useState('');
+  const [inquiryMessage, setInquiryMessage] = useState('');
+  const [inquiryConsent, setInquiryConsent] = useState(false);
+  const [inquirySubmitted, setInquirySubmitted] = useState(false);
   const { contact } = resolveSiteSettings(siteSettings);
   const whatsappUrl = buildSupportWhatsAppUrl(contact.whatsappNumber);
   const hasCustomGrievance =
@@ -299,6 +304,22 @@ export const LegalAndDeveloperPage: React.FC<InfoPageProps> = ({
                 data, ask for correction of inaccurate details, withdraw consent, or request
                 deletion of your account or order records by contacting our Grievance Officer below.
               </p>
+              <div className="pt-2 flex flex-wrap gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleGo({ view: 'delete-data' })}
+                  className="rounded-full bg-[#FF6B00] px-4 py-2 text-xs font-bold text-white hover:bg-[#E65A00] cursor-pointer"
+                >
+                  Request Data Deletion →
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleGo({ view: 'unsubscribe' })}
+                  className="rounded-full border border-[#E5E7EB] bg-white px-4 py-2 text-xs font-semibold text-[#111827] hover:bg-[#F9FAFB] cursor-pointer"
+                >
+                  Manage Email Preferences
+                </button>
+              </div>
             </section>
 
             <section id="priv-6" className="scroll-mt-24 rounded-xl border border-[#FED7AA] bg-[#FFF7ED]/70 p-5 space-y-2 text-sm">
@@ -630,6 +651,125 @@ export const LegalAndDeveloperPage: React.FC<InfoPageProps> = ({
                 </div>
               </dl>
             </section>
+
+            <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">Send a Support Inquiry</h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  Submit a message directly to our support team (opens a pre-filled email draft or
+                  records confirmation).
+                </p>
+              </div>
+              {inquirySubmitted ? (
+                <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] p-4 text-xs text-[#065F46] space-y-2">
+                  <p className="font-bold">Thank you — your inquiry draft is ready.</p>
+                  <p>
+                    You can also reach us anytime at{' '}
+                    <a
+                      href={`mailto:${contact.supportEmail}?subject=${encodeURIComponent(`SnapOrder Support: ${inquiryName}`)}&body=${encodeURIComponent(inquiryMessage)}`}
+                      className="font-mono font-semibold underline"
+                    >
+                      {contact.supportEmail}
+                    </a>
+                    .
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInquirySubmitted(false);
+                      setInquiryMessage('');
+                      setInquiryConsent(false);
+                    }}
+                    className="font-semibold text-[#0C831F] hover:underline cursor-pointer"
+                  >
+                    Send another message
+                  </button>
+                </div>
+              ) : (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!inquiryConsent) return;
+                    setInquirySubmitted(true);
+                  }}
+                  className="space-y-3.5"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label htmlFor="inq-name" className="block text-xs font-semibold text-slate-700 mb-1">
+                        Your Name *
+                      </label>
+                      <input
+                        id="inq-name"
+                        type="text"
+                        required
+                        value={inquiryName}
+                        onChange={(e) => setInquiryName(e.target.value)}
+                        placeholder="e.g. Rajesh Sharma"
+                        className="w-full rounded-xl border border-[#E5E7EB] px-3.5 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="inq-email" className="block text-xs font-semibold text-slate-700 mb-1">
+                        Email Address *
+                      </label>
+                      <input
+                        id="inq-email"
+                        type="email"
+                        required
+                        value={inquiryEmail}
+                        onChange={(e) => setInquiryEmail(e.target.value)}
+                        placeholder="you@example.com"
+                        className="w-full rounded-xl border border-[#E5E7EB] px-3.5 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label htmlFor="inq-msg" className="block text-xs font-semibold text-slate-700 mb-1">
+                      How can we help? *
+                    </label>
+                    <textarea
+                      id="inq-msg"
+                      rows={3}
+                      required
+                      value={inquiryMessage}
+                      onChange={(e) => setInquiryMessage(e.target.value)}
+                      placeholder="Describe your store setup, billing, or privacy question..."
+                      className="w-full rounded-xl border border-[#E5E7EB] px-3.5 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
+                    />
+                  </div>
+                  <label className="flex items-start gap-2.5 rounded-xl border border-[#FED7AA] bg-[#FFF5EB] p-3 cursor-pointer">
+                    <input
+                      id="inq-consent"
+                      type="checkbox"
+                      required
+                      checked={inquiryConsent}
+                      onChange={(e) => setInquiryConsent(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 accent-[#FF6B00] rounded shrink-0"
+                    />
+                    <span className="text-[11px] leading-relaxed text-[#4B5563]">
+                      I consent to SnapOrder using my name and email address to respond to this
+                      support inquiry in accordance with the{' '}
+                      <button
+                        type="button"
+                        onClick={() => handleGo({ view: 'privacy' })}
+                        className="font-semibold text-[#FF6B00] hover:underline cursor-pointer"
+                      >
+                        Privacy Policy
+                      </button>
+                      . <span className="text-red-600">*</span>
+                    </span>
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={!inquiryConsent}
+                    className="rounded-full btn-brand-orange px-6 py-2.5 text-xs font-bold disabled:opacity-50 cursor-pointer"
+                  >
+                    Submit Support Inquiry
+                  </button>
+                </form>
+              )}
+            </section>
           </article>
         )}
 
@@ -773,6 +913,20 @@ export const LegalAndDeveloperPage: React.FC<InfoPageProps> = ({
               className="hover:text-slate-900 cursor-pointer"
             >
               Contact Us
+            </button>
+            <button
+              type="button"
+              onClick={() => handleGo({ view: 'delete-data' })}
+              className="hover:text-slate-900 cursor-pointer"
+            >
+              Delete Data
+            </button>
+            <button
+              type="button"
+              onClick={() => handleGo({ view: 'unsubscribe' })}
+              className="hover:text-slate-900 cursor-pointer"
+            >
+              Unsubscribe
             </button>
             <button
               type="button"

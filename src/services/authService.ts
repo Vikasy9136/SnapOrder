@@ -2,6 +2,7 @@ import type { User as SupabaseUser } from '@supabase/supabase-js';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import type { AuthUser, Shop, UserRole } from '../types';
 import { isValidEmail, normalizeEmail } from '../utils/auth';
+import { resolvePasswordResetRedirectUrl } from '../utils/authRedirect';
 
 /**
  * Pure role & AuthUser resolver from a verified Supabase Auth user.
@@ -153,8 +154,12 @@ export async function sendSupabasePasswordReset(
   if (!isValidEmail(normEmail)) {
     return { error: 'Enter a valid account email address.' };
   }
-  const redirectTo =
-    typeof window !== 'undefined' ? `${window.location.origin}${redirectPath}` : undefined;
+  const metaEnv = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
+  const redirectTo = resolvePasswordResetRedirectUrl({
+    redirectPath,
+    configuredSiteUrl: metaEnv?.VITE_SITE_URL,
+    windowOrigin: typeof window !== 'undefined' ? window.location.origin : undefined,
+  });
   const { error } = await supabase.auth.resetPasswordForEmail(normEmail, { redirectTo });
   if (error) return { error: error.message };
   return {};

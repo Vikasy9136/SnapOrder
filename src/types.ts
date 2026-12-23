@@ -292,6 +292,32 @@ export interface SnapOrderDatabase {
   siteSettings?: SiteSettings;
 }
 
+export interface EmailPreference {
+  email: string;
+  marketingOptOut: boolean;
+  updatesOptOut: boolean;
+  allOptOut: boolean;
+  unsubscribeToken?: string;
+  updatedAt: string;
+}
+
+export type DeletionAccountType = 'customer' | 'shop_owner';
+export type DeletionRequestStatus = 'pending' | 'processing' | 'completed';
+
+export interface DataDeletionRequest {
+  id: string;
+  requestCode: string;
+  fullName: string;
+  contactIdentifier: string;
+  accountType: DeletionAccountType;
+  reason?: string;
+  confirmed: boolean;
+  status: DeletionRequestStatus;
+  adminNotes?: string;
+  requestedAt: string;
+  completedAt?: string;
+}
+
 export type PortalRoute =
   | { view: 'landing' }
   | { view: 'auth'; mode?: AuthMode; redirectTo?: 'admin' | 'dashboard' }
@@ -304,6 +330,8 @@ export type PortalRoute =
   | { view: 'terms' }
   | { view: 'refund-policy' }
   | { view: 'contact' }
+  | { view: 'unsubscribe' }
+  | { view: 'delete-data' }
   | { view: 'not_found'; path?: string };
 
 export type AdminTab =

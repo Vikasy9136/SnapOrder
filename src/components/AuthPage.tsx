@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -28,6 +28,7 @@ import { SnapOrderLogo } from './SnapOrderLogo';
 
 interface AuthPageProps {
   initialMode?: AuthMode;
+  initialError?: string;
   redirectTo?: 'admin' | 'dashboard';
   users: AuthUser[];
   shops: Shop[];
@@ -39,6 +40,7 @@ interface AuthPageProps {
 
 export const AuthPage: React.FC<AuthPageProps> = ({
   initialMode = 'login',
+  initialError = '',
   redirectTo,
   users,
   shops,
@@ -56,9 +58,22 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [resetCode, setResetCode] = useState('');
   const [issuedCode, setIssuedCode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(initialError);
   const [successMsg, setSuccessMsg] = useState('');
+  const [privacyAccepted, setPrivacyAccepted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    const nextMode: AuthMode =
+      initialMode === 'forgot' || initialMode === 'reset' ? initialMode : 'login';
+    setMode(nextMode);
+  }, [initialMode]);
+
+  useEffect(() => {
+    if (initialError) {
+      setError(initialError);
+    }
+  }, [initialError]);
 
   const showLocalDirectory = import.meta.env.DEV && !isSupabaseConfigured;
 
@@ -363,9 +378,39 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                       </div>
                     </div>
 
+                    <label className="flex items-start gap-2.5 rounded-xl border border-[#FED7AA] bg-[#FFF5EB] p-3 cursor-pointer">
+                      <input
+                        id="auth-privacy-consent"
+                        type="checkbox"
+                        required
+                        checked={privacyAccepted}
+                        onChange={(e) => setPrivacyAccepted(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 accent-[#FF6B00] rounded shrink-0"
+                      />
+                      <span className="text-[11px] leading-relaxed text-[#4B5563]">
+                        I acknowledge SnapOrder&apos;s{' '}
+                        <button
+                          type="button"
+                          onClick={() => onNavigate({ view: 'privacy' })}
+                          className="font-semibold text-[#FF6B00] hover:underline cursor-pointer"
+                        >
+                          Privacy Policy
+                        </button>{' '}
+                        &amp;{' '}
+                        <button
+                          type="button"
+                          onClick={() => onNavigate({ view: 'terms' })}
+                          className="font-semibold text-[#FF6B00] hover:underline cursor-pointer"
+                        >
+                          Terms
+                        </button>{' '}
+                        for processing my account email and login session.
+                      </span>
+                    </label>
+
                     <button
                       type="submit"
-                      disabled={submitting}
+                      disabled={submitting || !privacyAccepted}
                       className="w-full rounded-full btn-brand-orange py-2.5 text-sm font-bold disabled:opacity-60 transition-colors cursor-pointer"
                     >
                       {submitting ? 'Signing In...' : 'Sign In'}

@@ -6,6 +6,7 @@ import type {
   DeliverySettings,
   OfferTemplate,
   OfferTemplateType,
+  Order,
   QRDesignConfig,
   QRFrameStyle,
   QRIconName,
@@ -22,6 +23,7 @@ import {
   isValidPhone,
 } from '../../utils/commerce';
 import { QR_ICON_OPTIONS, QR_STYLE_PRESETS, QRCodeCard, QRIconGlyph } from '../QRCodeCanvas';
+import { WhatsAppPromoSender } from './WhatsAppPromoSender';
 
 /* ------------------ Delivery Rule Engine ------------------ */
 export const DeliveryRulesTab: React.FC<{
@@ -777,8 +779,9 @@ const TEMPLATE_PRESETS: Record<OfferTemplateType, { title: string; body: string 
 export const OffersTab: React.FC<{
   shop: Shop;
   offers: OfferTemplate[];
+  orders?: Order[];
   onSaveOffer: (offer: OfferTemplate) => void;
-}> = ({ shop, offers, onSaveOffer }) => {
+}> = ({ shop, offers, orders = [], onSaveOffer }) => {
   const [selectedType, setSelectedType] = useState<OfferTemplateType>('festival');
   const [discountPercent, setDiscountPercent] = useState(15);
   const [promoCode, setPromoCode] = useState('SAVE15');
@@ -940,6 +943,9 @@ export const OffersTab: React.FC<{
           </a>
         </div>
       </div>
+
+      {/* Dynamic WhatsApp Promo Sender for Existing Customers */}
+      <WhatsAppPromoSender shop={shop} orders={orders} />
     </div>
   );
 };

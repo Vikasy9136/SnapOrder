@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -28,8 +28,6 @@ import type {
 } from '../types';
 import { getDefaultQRDesign } from '../utils/campaigns';
 import {
-  buildOrderMerchantWhatsAppMessage,
-  buildWhatsAppLink,
   calculateDelivery,
   calculateLoyalty,
   formatINR,
@@ -38,6 +36,7 @@ import {
 } from '../utils/commerce';
 import { getLoyaltyAccount } from '../utils/storage';
 import { getPaymentStatusMeta, validateUtrNumber } from '../utils/subscriptions';
+import { buildNewOrderAlertMessage, buildWaMeUrl } from '../utils/whatsapp';
 import {
   getThemeButtonRadiusClass,
   getThemeRadiusClass,
@@ -110,12 +109,43 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
   const [redeemEnabled, setRedeemEnabled] = useState(false);
   const [requestedPoints, setRequestedPoints] = useState(0);
   const [checkoutError, setCheckoutError] = useState('');
+  const [privacyConsent, setPrivacyConsent] = useState(false);
+  const [marketingOptIn, setMarketingOptIn] = useState(false);
   const [placingOrder, setPlacingOrder] = useState(false);
 
   const theme = useMemo(() => resolveShopTheme(shop), [shop]);
   const cardRadiusClass = getThemeRadiusClass(theme.borderRadius);
   const buttonRadiusClass = getThemeButtonRadiusClass(theme.borderRadius);
   const heroHeadline = theme.bannerHeadline || shop.tagline;
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const prevTitle = document.title;
+    const storeTitle = `${shop.name} — Order Online on SnapOrder`;
+    const storeDesc =
+      shop.tagline || `Order directly from ${shop.name} with zero commission and direct UPI checkout.`;
+    const ogImg = shop.themeConfig?.bannerUrl || shop.heroImageUrl || '/og-image.png';
+
+    document.title = storeTitle;
+    const setMeta = (selector: string, content: string) => {
+      const el = document.querySelector(selector);
+      if (el) el.setAttribute('content', content);
+    };
+    const prevOgTitle = document.querySelector('meta[property="og:title"]')?.getAttribute('content') || '';
+    const prevOgDesc = document.querySelector('meta[property="og:description"]')?.getAttribute('content') || '';
+    const prevOgImg = document.querySelector('meta[property="og:image"]')?.getAttribute('content') || '';
+
+    setMeta('meta[property="og:title"]', storeTitle);
+    setMeta('meta[property="og:description"]', storeDesc);
+    setMeta('meta[property="og:image"]', ogImg);
+
+    return () => {
+      document.title = prevTitle;
+      if (prevOgTitle) setMeta('meta[property="og:title"]', prevOgTitle);
+      if (prevOgDesc) setMeta('meta[property="og:description"]', prevOgDesc);
+      if (prevOgImg) setMeta('meta[property="og:image"]', prevOgImg);
+    };
+  }, [shop.name, shop.tagline, shop.themeConfig?.bannerUrl, shop.heroImageUrl]);
 
   const categories = useMemo(() => {
     const set = new Set(products.map((p) => p.category));
@@ -231,6 +261,12 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
     if (!deliveryCalc.meetsMinOrder) {
       setCheckoutError(
         `Add ${formatINR(deliveryCalc.amountNeededForMinOrder)} more to meet the minimum order for Home Delivery.`
+      );
+      return;
+    }
+    if (!privacyConsent) {
+      setCheckoutError(
+        `Please agree to share your order details with ${shop.name} and accept the Privacy Policy & Terms.`
       );
       return;
     }
@@ -1297,6 +1333,68 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                       </div>
                     )}
                   </dl>
+
+                  {/* DPDP Explicit Consent Checkboxes */}
+                  <div className="space-y-2.5 pt-3 border-t border-slate-100">
+                    <label className="flex items-start gap-2.5 rounded-xl border border-[#FED7AA] bg-[#FFF5EB] p-3 cursor-pointer">
+                      <input
+                        id="chk-privacy-consent"
+                        type="checkbox"
+                        required
+                        checked={privacyConsent}
+                        onChange={(e) => {
+                          setPrivacyConsent(e.target.checked);
+                          if (checkoutError) setCheckoutError('');
+                        }}
+                        className="mt-0.5 h-4 w-4 accent-[#FF6B00] rounded shrink-0"
+                      />
+                      <span className="text-[11px] leading-relaxed text-[#4B5563]">
+                        I agree to share my name, phone, and address with{' '}
+                        <strong className="text-[#111827]">{shop.name}</strong> to fulfill this
+                        order and accept the{' '}
+                        <a
+                          href="/privacy"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold text-[#FF6B00] hover:underline"
+                        >
+                          Privacy Policy
+                        </a>{' '}
+                        &amp;{' '}
+                        <a
+                          href="/terms"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold text-[#FF6B00] hover:underline"
+                        >
+                          Terms
+                        </a>
+                        . <span className="text-red-600">*</span>
+                      </span>
+                    </label>
+
+                    <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 cursor-pointer">
+                      <input
+                        id="chk-marketing-optin"
+                        type="checkbox"
+                        checked={marketingOptIn}
+                        onChange={(e) => setMarketingOptIn(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 accent-[#0C831F] rounded shrink-0"
+                      />
+                      <span className="text-[11px] leading-relaxed text-[#4B5563]">
+                        Send me order updates, bills &amp; offers via email/WhatsApp (you can{' '}
+                        <a
+                          href="/unsubscribe"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold text-[#0C831F] hover:underline"
+                        >
+                          unsubscribe anytime
+                        </a>
+                        ).
+                      </span>
+                    </label>
+                  </div>
                 </form>
               )}
 
@@ -1363,16 +1461,20 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                   </div>
 
                   <a
-                    href={buildWhatsAppLink(
+                    href={buildWaMeUrl(
                       shop.phoneWhatsApp,
-                      buildOrderMerchantWhatsAppMessage(confirmedOrder, shop)
+                      buildNewOrderAlertMessage(
+                        confirmedOrder,
+                        shop,
+                        `${getStorefrontUrl(shop.slug)}/dashboard?tab=orders`
+                      )
                     )}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#16A34A] px-4 py-3 text-sm font-semibold text-white hover:bg-[#15803D]"
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#0C831F] px-4 py-3 text-sm font-bold text-white hover:bg-[#0a6b19] transition-colors"
                   >
                     <MessageCircle className="w-4 h-4" aria-hidden="true" />
-                    Confirm on WhatsApp
+                    Send Order Alert on WhatsApp
                   </a>
 
                   <button

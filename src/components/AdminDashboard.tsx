@@ -1453,6 +1453,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 )}
               </div>
 
+              <label className="flex items-start gap-2.5 rounded-xl border border-[#FED7AA] bg-[#FFF5EB] p-3 cursor-pointer">
+                <input
+                  id="admin-owner-consent"
+                  type="checkbox"
+                  required
+                  defaultChecked={Boolean(form.id)}
+                  className="mt-0.5 h-4 w-4 accent-[#FF6B00] rounded shrink-0"
+                />
+                <span className="text-[11px] leading-relaxed text-[#4B5563]">
+                  I confirm the store owner has consented to SnapOrder storing their name, email,
+                  and WhatsApp number for store onboarding, order alerts, and account security per
+                  the{' '}
+                  <a
+                    href="/privacy"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-semibold text-[#FF6B00] hover:underline"
+                  >
+                    Privacy Policy
+                  </a>
+                  .
+                </span>
+              </label>
+
               <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-2.5">
                 <button
                   type="button"

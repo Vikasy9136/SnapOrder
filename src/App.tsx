@@ -3,6 +3,7 @@ import { AdminDashboard } from './components/AdminDashboard';
 import { AdminLoginGate } from './components/admin/AdminLoginGate';
 import { AuthPage } from './components/AuthPage';
 import { CustomerStorefront } from './components/CustomerStorefront';
+import { DeleteDataPage } from './components/DeleteDataPage';
 import { LandingPage } from './components/LandingPage';
 import { LegalAndDeveloperPage } from './components/LegalPages';
 import { DashboardSkeleton, StorefrontSkeleton } from './components/LoadingSkeleton';
@@ -11,6 +12,7 @@ import { OfflineIndicator } from './components/PWAControls';
 import { ShopOwnerLogin } from './components/ShopOwnerLogin';
 import { SnapOrderLogo } from './components/SnapOrderLogo';
 import { ToastProvider, useToast } from './components/Toast';
+import { UnsubscribePage } from './components/UnsubscribePage';
 import { SEED_DATABASE } from './data/seedData';
 import { isSupabaseConfigured } from './lib/supabase';
 import {
@@ -75,6 +77,7 @@ import {
   saveSessionUser,
   saveUsers,
 } from './utils/auth';
+import { parseAuthCallbackState } from './utils/authRedirect';
 import { ADMIN_PATH, generateOrderCode, normalizePhone } from './utils/commerce';
 import { loadDatabase, resetDatabase, saveDatabase } from './utils/storage';
 
@@ -104,6 +107,8 @@ function parseCurrentRoute(): PortalRoute {
   if (path === '/terms') return { view: 'terms' };
   if (path === '/refund-policy') return { view: 'refund-policy' };
   if (path === '/contact') return { view: 'contact' };
+  if (path === '/unsubscribe') return { view: 'unsubscribe' };
+  if (path === '/delete-data') return { view: 'delete-data' };
   // Explicitly hide & block default /admin paths with a normal 404 view
   if (path === '/admin' || path === '/admin/login' || path.startsWith('/admin/')) {
     return { view: 'not_found', path };
@@ -180,6 +185,10 @@ function routeToPath(route: PortalRoute): string {
       return '/refund-policy';
     case 'contact':
       return '/contact';
+    case 'unsubscribe':
+      return '/unsubscribe';
+    case 'delete-data':
+      return '/delete-data';
     case 'admin': {
       const q = route.tab && route.tab !== 'overview' ? `?tab=${encodeURIComponent(route.tab)}` : '';
       return `/${ADMIN_PATH}${q}`;
@@ -211,9 +220,46 @@ function AppContent() {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() =>
     isSupabaseConfigured ? null : loadSessionUser()
   );
-  const [route, setRoute] = useState<PortalRoute>(() => parseCurrentRoute());
+  const [initialAuthCallback] = useState(() =>
+    typeof window !== 'undefined'
+      ? parseAuthCallbackState(window.location.search, window.location.hash)
+      : { isRecovery: false }
+  );
+  const [authCallbackError, setAuthCallbackError] = useState<string>(
+    initialAuthCallback.errorMessage || ''
+  );
+  const [route, setRoute] = useState<PortalRoute>(() => {
+    const parsed = parseCurrentRoute();
+    const redirectParam =
+      typeof window !== 'undefined'
+        ? (new URLSearchParams(window.location.search).get('redirect') as
+            | 'admin'
+            | 'dashboard'
+            | null) || undefined
+        : undefined;
+    if (initialAuthCallback.errorMessage) {
+      return { view: 'auth', mode: 'forgot', redirectTo: redirectParam };
+    }
+    if (initialAuthCallback.isRecovery) {
+      return { view: 'auth', mode: 'reset', redirectTo: redirectParam };
+    }
+    return parsed;
+  });
   const [isHydrating, setIsHydrating] = useState<boolean>(isSupabaseConfigured);
   const { showToast } = useToast();
+
+  // Clean expired/invalid recovery error hashes from the URL bar once captured
+  useEffect(() => {
+    if (!initialAuthCallback.errorMessage || typeof window === 'undefined') return;
+    const redirectParam = new URLSearchParams(window.location.search).get('redirect');
+    const cleanRoute: PortalRoute = {
+      view: 'auth',
+      mode: 'forgot',
+      redirectTo:
+        redirectParam === 'admin' || redirectParam === 'dashboard' ? redirectParam : undefined,
+    };
+    window.history.replaceState({}, '', routeToPath(cleanRoute));
+  }, [initialAuthCallback.errorMessage]);
 
   // Keep localStorage synced cleanly as fallback cache
   useEffect(() => {
@@ -288,8 +334,14 @@ function AppContent() {
         return;
       }
       if (event === 'PASSWORD_RECOVERY') {
-        const nextRoute: PortalRoute = { view: 'auth', mode: 'reset' };
-        window.history.pushState({}, '', routeToPath(nextRoute));
+        const currentParams =
+          typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+        const rawRedirect = currentParams?.get('redirect');
+        const redirectTo =
+          rawRedirect === 'admin' || rawRedirect === 'dashboard' ? rawRedirect : undefined;
+        setAuthCallbackError('');
+        const nextRoute: PortalRoute = { view: 'auth', mode: 'reset', redirectTo };
+        window.history.replaceState({}, '', routeToPath(nextRoute));
         setRoute(nextRoute);
       }
       void hydrateSupabaseAuthUser(sbUser, db.shops).then((hydrated) => {
@@ -1234,13 +1286,20 @@ function AppContent() {
         <AuthPage
           key={route.mode || 'login'}
           initialMode={route.mode}
+          initialError={route.mode === 'forgot' ? authCallbackError : ''}
           redirectTo={route.redirectTo}
           users={users}
           shops={db.shops}
           currentUser={currentUser}
-          onAuthSuccess={handleAuthSuccess}
+          onAuthSuccess={(user, nextUsers, redirectTarget) => {
+            setAuthCallbackError('');
+            handleAuthSuccess(user, nextUsers, redirectTarget);
+          }}
           onSignOut={handleSignOut}
-          onNavigate={navigate}
+          onNavigate={(nextRoute) => {
+            setAuthCallbackError('');
+            navigate(nextRoute);
+          }}
         />
       )}
 
@@ -1255,6 +1314,10 @@ function AppContent() {
           onNavigate={navigate}
         />
       )}
+
+      {route.view === 'unsubscribe' && <UnsubscribePage onNavigate={navigate} />}
+
+      {route.view === 'delete-data' && <DeleteDataPage onNavigate={navigate} />}
 
       {route.view === 'admin' && (
         currentUser?.role === 'admin' ? (

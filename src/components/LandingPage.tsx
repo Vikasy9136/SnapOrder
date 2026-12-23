@@ -1072,6 +1072,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => go({ view: 'delete-data' })}
+              className="hover:text-[#111827] font-medium cursor-pointer"
+            >
+              Delete Data
+            </button>
+            <button
+              type="button"
+              onClick={() => go({ view: 'unsubscribe' })}
+              className="hover:text-[#111827] font-medium cursor-pointer"
+            >
+              Unsubscribe
+            </button>
+            <button
+              type="button"
               onClick={() => go({ view: 'developer' })}
               className="hover:text-[#111827] font-medium cursor-pointer"
             >

@@ -917,6 +917,7 @@ export async function createShopInSupabase(shop: Shop): Promise<Shop> {
     qr_design: shop.qrDesign || {},
   };
   if (isUuid(shop.id)) payload.id = shop.id;
+  if (shop.ownerId && isUuid(shop.ownerId)) payload.owner_id = shop.ownerId;
 
   const { data, error } = await supabase
     .from('shops')

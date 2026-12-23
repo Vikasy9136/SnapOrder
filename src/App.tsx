@@ -1,9 +1,14 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AdminDashboard } from './components/AdminDashboard';
 import { AdminLoginGate } from './components/admin/AdminLoginGate';
 import { AuthPage } from './components/AuthPage';
 import { CustomerStorefront } from './components/CustomerStorefront';
 import { DeleteDataPage } from './components/DeleteDataPage';
+import {
+  GetStartedPage,
+  type CompleteOnboardingPayload,
+  type CompleteOnboardingResult,
+} from './components/GetStartedPage';
 import { LandingPage } from './components/LandingPage';
 import { LegalAndDeveloperPage } from './components/LegalPages';
 import { DashboardSkeleton, StorefrontSkeleton } from './components/LoadingSkeleton';
@@ -14,7 +19,7 @@ import { SnapOrderLogo } from './components/SnapOrderLogo';
 import { ToastProvider, useToast } from './components/Toast';
 import { UnsubscribePage } from './components/UnsubscribePage';
 import { SEED_DATABASE } from './data/seedData';
-import { isSupabaseConfigured } from './lib/supabase';
+import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
   computeSafeOrderTotals,
   createCampaignInSupabase,
@@ -70,15 +75,18 @@ import type {
   SubscriptionPayment,
   SubscriptionPlanRecord,
 } from './types';
+import { sendOnboardingWelcomeEmail } from './services/emailService';
 import {
   loadSessionUser,
   loadUsers,
   resetUsers,
   saveSessionUser,
   saveUsers,
+  upsertShopOwnerUser,
 } from './utils/auth';
 import { parseAuthCallbackState } from './utils/authRedirect';
 import { ADMIN_PATH, generateOrderCode, normalizePhone } from './utils/commerce';
+import { resolveSiteSettings } from './utils/siteSettings';
 import { loadDatabase, resetDatabase, saveDatabase } from './utils/storage';
 
 function parseCurrentRoute(): PortalRoute {
@@ -94,6 +102,15 @@ function parseCurrentRoute(): PortalRoute {
   const tableNumber = params.get('table') || undefined;
 
   if (path === '/') return { view: 'landing' };
+
+  if (path === '/get-started') {
+    const planId = params.get('plan') || undefined;
+    const rawBilling = params.get('billing');
+    const billing: 'monthly' | 'yearly' | undefined =
+      rawBilling === 'yearly' ? 'yearly' : rawBilling === 'monthly' ? 'monthly' : undefined;
+    const themeId = params.get('theme') || undefined;
+    return { view: 'get_started', planId, billing, themeId };
+  }
 
   if (path === '/auth') {
     const rawMode = params.get('mode');
@@ -145,14 +162,33 @@ function parseCurrentRoute(): PortalRoute {
   // /:shopSlug/login
   const ownerLoginMatch = path.match(/^\/([a-z0-9-]+)\/login$/i);
   if (ownerLoginMatch) {
-    return { view: 'owner_login', shopSlug: ownerLoginMatch[1].toLowerCase() };
+    const upgradePlanId = params.get('upgrade') || undefined;
+    const rawBilling = params.get('billing');
+    const billing: 'monthly' | 'yearly' | undefined =
+      rawBilling === 'yearly' ? 'yearly' : rawBilling === 'monthly' ? 'monthly' : undefined;
+    return {
+      view: 'owner_login',
+      shopSlug: ownerLoginMatch[1].toLowerCase(),
+      upgradePlanId,
+      billing,
+    };
   }
 
   // /:shopSlug/dashboard
   const ownerDashMatch = path.match(/^\/([a-z0-9-]+)\/dashboard$/i);
   if (ownerDashMatch) {
     const tab = (params.get('tab') as DashboardTab) || 'orders';
-    return { view: 'dashboard', shopSlug: ownerDashMatch[1].toLowerCase(), tab };
+    const upgradePlanId = params.get('upgrade') || undefined;
+    const rawBilling = params.get('billing');
+    const billing: 'monthly' | 'yearly' | undefined =
+      rawBilling === 'yearly' ? 'yearly' : rawBilling === 'monthly' ? 'monthly' : undefined;
+    return {
+      view: 'dashboard',
+      shopSlug: ownerDashMatch[1].toLowerCase(),
+      tab,
+      upgradePlanId,
+      billing,
+    };
   }
 
   // /:shopSlug (customer storefront)
@@ -168,6 +204,14 @@ function routeToPath(route: PortalRoute): string {
   switch (route.view) {
     case 'landing':
       return '/';
+    case 'get_started': {
+      const sp = new URLSearchParams();
+      if (route.planId) sp.set('plan', route.planId);
+      if (route.billing) sp.set('billing', route.billing);
+      if (route.themeId) sp.set('theme', route.themeId);
+      const q = sp.toString();
+      return q ? `/get-started?${q}` : '/get-started';
+    }
     case 'auth': {
       const sp = new URLSearchParams();
       if (route.mode) sp.set('mode', route.mode);
@@ -193,12 +237,21 @@ function routeToPath(route: PortalRoute): string {
       const q = route.tab && route.tab !== 'overview' ? `?tab=${encodeURIComponent(route.tab)}` : '';
       return `/${ADMIN_PATH}${q}`;
     }
-    case 'owner_login':
-      return `/${route.shopSlug}/login`;
+    case 'owner_login': {
+      const sp = new URLSearchParams();
+      if (route.upgradePlanId) sp.set('upgrade', route.upgradePlanId);
+      if (route.billing) sp.set('billing', route.billing);
+      const q = sp.toString();
+      return q ? `/${route.shopSlug}/login?${q}` : `/${route.shopSlug}/login`;
+    }
     case 'dashboard': {
       const slug = route.shopSlug || 'sharma-kirana';
-      const q = route.tab && route.tab !== 'orders' ? `?tab=${encodeURIComponent(route.tab)}` : '';
-      return `/${slug}/dashboard${q}`;
+      const sp = new URLSearchParams();
+      if (route.tab && route.tab !== 'orders') sp.set('tab', route.tab);
+      if (route.upgradePlanId) sp.set('upgrade', route.upgradePlanId);
+      if (route.billing) sp.set('billing', route.billing);
+      const q = sp.toString();
+      return q ? `/${slug}/dashboard?${q}` : `/${slug}/dashboard`;
     }
     case 'storefront': {
       const q = route.tableNumber ? `?table=${encodeURIComponent(route.tableNumber)}` : '';
@@ -325,12 +378,21 @@ function AppContent() {
     };
   }, [showToast]);
 
+  const shopsRef = useRef<Shop[]>(db.shops);
+  useEffect(() => {
+    shopsRef.current = db.shops;
+  }, [db.shops]);
+
   // Keep currentUser synced with live Supabase Auth events (sign in, sign out, recovery)
   useEffect(() => {
     if (!isSupabaseConfigured) return;
     const unsubscribe = subscribeToSupabaseAuth((event, sbUser) => {
-      if (event === 'SIGNED_OUT' || !sbUser) {
+      if (event === 'SIGNED_OUT') {
         setCurrentUser(null);
+        return;
+      }
+      if (!sbUser) {
+        // Ignore INITIAL_SESSION with null so instant local onboarding preview sessions stay active
         return;
       }
       if (event === 'PASSWORD_RECOVERY') {
@@ -344,12 +406,12 @@ function AppContent() {
         window.history.replaceState({}, '', routeToPath(nextRoute));
         setRoute(nextRoute);
       }
-      void hydrateSupabaseAuthUser(sbUser, db.shops).then((hydrated) => {
+      void hydrateSupabaseAuthUser(sbUser, shopsRef.current).then((hydrated) => {
         setCurrentUser(hydrated);
       });
     });
     return unsubscribe;
-  }, [db.shops]);
+  }, []);
 
   // Route-scoped live Supabase refreshes
   const activeRouteShopSlug =
@@ -391,12 +453,16 @@ function AppContent() {
 
     if (route.view === 'dashboard') {
       const targetShop = db.shops.find((s) => s.slug === activeRouteShopSlug);
+      const isRemoteShopUuid = Boolean(
+        targetShop?.id &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(targetShop.id)
+      );
       const canAccess =
         currentUser?.role === 'admin' ||
         (currentUser?.role === 'owner' &&
           (currentUser.shopSlug === activeRouteShopSlug ||
             Boolean(targetShop?.ownerId && targetShop.ownerId === currentUser.id)));
-      if (targetShop && canAccess) {
+      if (targetShop && canAccess && isRemoteShopUuid) {
         (async () => {
           try {
             const [ownerData, remotePlans, remotePayments] = await Promise.all([
@@ -557,11 +623,17 @@ function AppContent() {
         (currentUser.shopSlug === activeShop.slug ||
           Boolean(activeShop.ownerId && activeShop.ownerId === currentUser.id)));
     if (!canAccess) {
-      const loginPath = `/${activeShop.slug}/login`;
-      if (window.location.pathname !== loginPath) {
+      const nextLoginRoute: PortalRoute = {
+        view: 'owner_login',
+        shopSlug: activeShop.slug,
+        upgradePlanId: route.upgradePlanId,
+        billing: route.billing,
+      };
+      const loginPath = routeToPath(nextLoginRoute);
+      if (`${window.location.pathname}${window.location.search}` !== loginPath) {
         window.history.replaceState({}, '', loginPath);
       }
-      setRoute({ view: 'owner_login', shopSlug: activeShop.slug });
+      setRoute(nextLoginRoute);
     }
   }, [isHydrating, route, db.shops, currentUser]);
 
@@ -620,6 +692,97 @@ function AppContent() {
       return {};
     },
     [refreshAdminAccounts, showToast]
+  );
+
+  const handleCompleteOnboarding = useCallback(
+    async (payload: CompleteOnboardingPayload): Promise<CompleteOnboardingResult> => {
+      const supportEmail = resolveSiteSettings(db.siteSettings).contact.supportEmail;
+      let savedShop: Shop = payload.shop;
+      let authNotice: string | undefined;
+      let nextSessionUser: AuthUser | null = null;
+
+      if (isSupabaseConfigured && supabase) {
+        try {
+          const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
+            email: payload.ownerEmail,
+            password: payload.ownerPassword,
+            options: {
+              data: { name: payload.ownerName },
+            },
+          });
+
+          if (signUpErr) {
+            authNotice = `${signUpErr.message} Your store has been created in instant local preview mode so you can explore the dashboard right away.`;
+          } else if (signUpData.user && signUpData.session) {
+            const withOwner: Shop = { ...payload.shop, ownerId: signUpData.user.id };
+            try {
+              savedShop = await createShopInSupabase(withOwner);
+            } catch (dbErr) {
+              savedShop = withOwner;
+              authNotice =
+                dbErr instanceof Error
+                  ? `Account created, store saved locally for now (${dbErr.message}).`
+                  : 'Account created, store saved locally for preview.';
+            }
+            nextSessionUser = await hydrateSupabaseAuthUser(signUpData.user, [savedShop]);
+            nextSessionUser = { ...nextSessionUser, shopSlug: savedShop.slug };
+          } else {
+            // Email confirmation required before Supabase returns a session
+            authNotice =
+              'Confirmation email sent! Please verify your email to enable full cloud sync. Your store is ready to preview locally right now.';
+          }
+        } catch (err) {
+          authNotice =
+            err instanceof Error
+              ? `Cloud signup unavailable right now (${err.message}). Your store is ready in local preview mode.`
+              : 'Your store is ready in local preview mode.';
+        }
+      }
+
+      if (!nextSessionUser) {
+        const localOwner = upsertShopOwnerUser(users, {
+          name: payload.ownerName,
+          email: payload.ownerEmail,
+          password: payload.ownerPassword,
+          shopSlug: savedShop.slug,
+        });
+        if (localOwner.error || !localOwner.user || !localOwner.users) {
+          return { ok: false, error: localOwner.error || 'Could not create owner login.' };
+        }
+        setUsers(localOwner.users);
+        nextSessionUser = localOwner.user;
+      }
+
+      setDb((prev) => ({
+        ...prev,
+        shops: prev.shops.some((s) => s.slug === savedShop.slug)
+          ? prev.shops.map((s) => (s.slug === savedShop.slug ? savedShop : s))
+          : [savedShop, ...prev.shops],
+      }));
+      setCurrentUser(nextSessionUser);
+
+      const emailResult = await sendOnboardingWelcomeEmail({
+        ownerEmail: payload.ownerEmail,
+        ownerName: payload.ownerName,
+        shopName: savedShop.name,
+        shopSlug: savedShop.slug,
+        supportEmail,
+      });
+
+      showToast({
+        title: `${savedShop.name} created!`,
+        description: `14-day free trial active at /${savedShop.slug}`,
+        variant: 'success',
+      });
+
+      return {
+        ok: true,
+        shop: savedShop,
+        authNotice,
+        emailResult,
+      };
+    },
+    [db.siteSettings, users, showToast]
   );
 
   const handleAddShop = (shop: Shop, ownerEmailToAssign?: string) => {
@@ -904,6 +1067,12 @@ function AppContent() {
     plan: SubscriptionPlanRecord,
     payment: SubscriptionPayment
   ) => {
+    const resolvedBillingCycle: 'monthly' | 'yearly' | undefined =
+      plan.billingCycle === 'yearly'
+        ? 'yearly'
+        : plan.billingCycle === 'monthly'
+          ? 'monthly'
+          : undefined;
     setDb((prev) => ({
       ...prev,
       shops: prev.shops.map((s) =>
@@ -912,6 +1081,7 @@ function AppContent() {
               ...s,
               plan: plan.billingCycle,
               planId: plan.id,
+              billingCycle: resolvedBillingCycle,
               planExpiresAt: payment.periodEnd,
               status: 'active',
             }
@@ -921,11 +1091,16 @@ function AppContent() {
     }));
 
     const target = db.shops.find((s) => s.id === shopId);
-    if (isSupabaseConfigured && target) {
+    const isRemoteShopUuid = Boolean(
+      target?.id &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target.id)
+    );
+    if (isSupabaseConfigured && target && isRemoteShopUuid) {
       const updatedShop: Shop = {
         ...target,
         plan: plan.billingCycle,
         planId: plan.id,
+        billingCycle: resolvedBillingCycle,
         planExpiresAt: payment.periodEnd,
         status: 'active',
       };
@@ -1282,6 +1457,19 @@ function AppContent() {
         />
       )}
 
+      {route.view === 'get_started' && (
+        <GetStartedPage
+          shops={db.shops}
+          subscriptionPlans={db.subscriptionPlans}
+          siteSettings={db.siteSettings}
+          initialPlanId={route.planId}
+          initialBilling={route.billing}
+          initialThemeId={route.themeId}
+          onCompleteOnboarding={handleCompleteOnboarding}
+          onNavigate={navigate}
+        />
+      )}
+
       {route.view === 'auth' && (
         <AuthPage
           key={route.mode || 'login'}
@@ -1393,7 +1581,17 @@ function AppContent() {
             onAuthSuccess={(user, nextUsers) => {
               if (nextUsers) setUsers(nextUsers);
               setCurrentUser(user);
-              navigate({ view: 'dashboard', shopSlug: targetShop.slug, tab: 'orders' });
+              if (route.upgradePlanId) {
+                navigate({
+                  view: 'dashboard',
+                  shopSlug: targetShop.slug,
+                  tab: 'subscription',
+                  upgradePlanId: route.upgradePlanId,
+                  billing: route.billing,
+                });
+              } else {
+                navigate({ view: 'dashboard', shopSlug: targetShop.slug, tab: 'orders' });
+              }
             }}
             onSignOut={handleSignOut}
             onNavigate={navigate}
@@ -1438,6 +1636,8 @@ function AppContent() {
             shops={db.shops}
             activeShop={activeShop}
             initialTab={route.tab}
+            upgradePlanId={route.upgradePlanId}
+            billing={route.billing}
             products={db.products.filter((p) => p.shopId === activeShop.id)}
             orders={db.orders.filter((o) => o.shopId === activeShop.id)}
             offers={db.offers.filter((o) => o.shopId === activeShop.id)}

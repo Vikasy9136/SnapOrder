@@ -51,6 +51,8 @@ interface OwnerDashboardProps {
   shops: Shop[];
   activeShop: Shop;
   initialTab?: DashboardTab;
+  upgradePlanId?: string;
+  billing?: 'monthly' | 'yearly';
   products: Product[];
   orders: Order[];
   offers: OfferTemplate[];
@@ -92,6 +94,8 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
   shops,
   activeShop,
   initialTab = 'orders',
+  upgradePlanId,
+  billing,
   products,
   orders,
   offers,
@@ -482,6 +486,8 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
               shop={activeShop}
               plans={subscriptionPlans}
               payments={subscriptionPayments}
+              highlightedPlanId={upgradePlanId}
+              initialBillingCycle={billing}
               onCompleteSubscription={onCompleteSubscription}
             />
           )}

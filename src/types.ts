@@ -144,6 +144,7 @@ export interface Shop {
   status: ShopStatus;
   plan: SubscriptionPlan;
   planId?: string;
+  billingCycle?: 'monthly' | 'yearly';
   planExpiresAt?: string;
   tableCount: number;
   deliverySettings: DeliverySettings;
@@ -320,10 +321,11 @@ export interface DataDeletionRequest {
 
 export type PortalRoute =
   | { view: 'landing' }
+  | { view: 'get_started'; planId?: string; billing?: 'monthly' | 'yearly'; themeId?: string }
   | { view: 'auth'; mode?: AuthMode; redirectTo?: 'admin' | 'dashboard' }
   | { view: 'admin'; tab?: AdminTab }
-  | { view: 'owner_login'; shopSlug: string }
-  | { view: 'dashboard'; shopSlug?: string; tab?: DashboardTab }
+  | { view: 'owner_login'; shopSlug: string; upgradePlanId?: string; billing?: 'monthly' | 'yearly' }
+  | { view: 'dashboard'; shopSlug?: string; tab?: DashboardTab; upgradePlanId?: string; billing?: 'monthly' | 'yearly' }
   | { view: 'storefront'; shopSlug: string; tableNumber?: string }
   | { view: 'developer' }
   | { view: 'privacy' }

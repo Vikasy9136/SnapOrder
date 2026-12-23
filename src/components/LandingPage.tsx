@@ -38,12 +38,17 @@ import type {
 import { getActiveCampaigns } from '../utils/campaigns';
 import { formatINR } from '../utils/commerce';
 import { parseDemoVideoEmbed, resolveSiteSettings } from '../utils/siteSettings';
-import { formatBillingCycle } from '../utils/subscriptions';
+import {
+  computePricingDisplay,
+  resolveDefaultTrialPlan,
+  type PricingBillingCycle,
+} from '../utils/subscriptions';
 import { CampaignSlider } from './CampaignSlider';
 import { DemoVideoPlayer } from './DemoVideoPlayer';
 import { PWAInstallButton } from './PWAControls';
 import { QRCodeImage } from './QRCodeCanvas';
 import { SnapOrderLogo } from './SnapOrderLogo';
+import { StoreLoginFinderModal } from './StoreLoginFinderModal';
 
 interface LandingPageProps {
   shops: Shop[];
@@ -95,6 +100,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilterKey>('all');
   const [themeCategory, setThemeCategory] = useState<ThemeCategory>('retail');
   const [demoModalOpen, setDemoModalOpen] = useState(false);
+  const [billingCycle, setBillingCycle] = useState<PricingBillingCycle>('monthly');
+  const [loginFinderOpen, setLoginFinderOpen] = useState(false);
+  const [selectedUpgradePlan, setSelectedUpgradePlan] = useState<{
+    id: string;
+    name: string;
+    billing: PricingBillingCycle;
+  } | null>(null);
 
   const resolvedSite = useMemo(() => resolveSiteSettings(siteSettings), [siteSettings]);
   const parsedDemoVideo = useMemo(
@@ -163,6 +175,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   const firstShop = activeShops[0] || shops[0];
   const showcaseThemes = useMemo(() => getThemesByCategory(themeCategory), [themeCategory]);
+  const freeTrialPlan = useMemo(
+    () => resolveDefaultTrialPlan(subscriptionPlans),
+    [subscriptionPlans]
+  );
 
   const go = (route: PortalRoute) => {
     setMobileMenuOpen(false);
@@ -185,11 +201,40 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     }
   };
 
-  const handleLaunchStore = () => {
-    if (currentUser?.role === 'owner' && currentUser.shopSlug) {
+  const handleLaunchStore = (opts?: { planId?: string; themeId?: string }) => {
+    if (currentUser?.role === 'owner' && currentUser.shopSlug && !opts?.planId && !opts?.themeId) {
       go({ view: 'dashboard', shopSlug: currentUser.shopSlug, tab: 'orders' });
     } else {
-      scrollToSection('pricing');
+      go({
+        view: 'get_started',
+        planId: opts?.planId || freeTrialPlan?.id,
+        billing: billingCycle,
+        themeId: opts?.themeId,
+      });
+    }
+  };
+
+  const handlePaidPlanClick = (plan: SubscriptionPlanRecord) => {
+    if (currentUser?.role === 'owner' && currentUser.shopSlug) {
+      go({
+        view: 'dashboard',
+        shopSlug: currentUser.shopSlug,
+        tab: 'subscription',
+        upgradePlanId: plan.id,
+        billing: billingCycle,
+      });
+      return;
+    }
+    setSelectedUpgradePlan({ id: plan.id, name: plan.name, billing: billingCycle });
+    setLoginFinderOpen(true);
+  };
+
+  const handleExistingOwnerUpgrade = () => {
+    if (currentUser?.role === 'owner' && currentUser.shopSlug) {
+      go({ view: 'dashboard', shopSlug: currentUser.shopSlug, tab: 'subscription' });
+    } else {
+      setSelectedUpgradePlan(null);
+      setLoginFinderOpen(true);
     }
   };
 
@@ -268,32 +313,32 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <PWAInstallButton />
             </div>
             {currentUser ? (
-              <button
-                type="button"
-                onClick={handleLaunchStore}
-                className="hidden sm:inline-flex items-center gap-1.5 rounded-full btn-brand-orange px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-semibold shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <span>{currentUser.name.split(' ')[0]} · Console</span>
-                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-            ) : (
-              <>
                 <button
                   type="button"
-                  onClick={() => go({ view: 'auth', mode: 'login' })}
-                  className="hidden sm:inline-flex text-sm font-semibold text-[#4B5563] hover:text-[#111827] px-2.5 py-2 whitespace-nowrap cursor-pointer"
+                  onClick={() => handleLaunchStore()}
+                  className="hidden sm:inline-flex items-center gap-1.5 rounded-full btn-brand-orange px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-semibold shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  Sign In
-                </button>
-                <button
-                  type="button"
-                  onClick={handleLaunchStore}
-                  className="inline-flex items-center gap-1.5 rounded-full btn-brand-orange px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-semibold shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <span className="hidden sm:inline">Launch Your Store</span>
-                  <span className="sm:hidden">Launch</span>
+                  <span>{currentUser.name.split(' ')[0]} · Console</span>
                   <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => go({ view: 'auth', mode: 'login' })}
+                    className="hidden sm:inline-flex text-sm font-semibold text-[#4B5563] hover:text-[#111827] px-2.5 py-2 whitespace-nowrap cursor-pointer"
+                  >
+                    Sign In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleLaunchStore()}
+                    className="inline-flex items-center gap-1.5 rounded-full btn-brand-orange px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-semibold shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <span className="hidden sm:inline">Launch Your Store</span>
+                    <span className="sm:hidden">Launch</span>
+                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
               </>
             )}
             <button
@@ -392,7 +437,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-1">
                   <button
                     type="button"
-                    onClick={handleLaunchStore}
+                    onClick={() => handleLaunchStore()}
                     className="inline-flex items-center justify-center gap-2 rounded-full btn-brand-orange px-6 py-3.5 text-sm font-bold shadow-md shadow-orange-500/20 whitespace-nowrap cursor-pointer"
                   >
                     Create Your Store Free
@@ -657,7 +702,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <CampaignSlider campaigns={activeCampaigns} onNavigate={onNavigate} />
 
         {/* 5. Live Store Directory */}
-        <section id="live-stores" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-14">
+        <section id="live-stores" className="scroll-mt-16 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-14">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-7">
             <div>
               <p className="text-xs font-bold uppercase tracking-wider text-[#FF6B00] mb-1">
@@ -762,7 +807,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </section>
 
         {/* Features Section */}
-        <section id="features" className="bg-[#F9FAFB] border-y border-[#E5E7EB] py-14 sm:py-16">
+        <section id="features" className="scroll-mt-16 bg-[#F9FAFB] border-y border-[#E5E7EB] py-14 sm:py-16">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
             <div className="max-w-2xl">
               <p className="text-xs font-bold uppercase tracking-wider text-[#FF6B00] mb-1">
@@ -813,7 +858,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </section>
 
         {/* Category-Wise Theme Showcase */}
-        <section id="themes" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-16">
+        <section id="themes" className="scroll-mt-16 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-16">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
             <div>
               <p className="text-xs font-bold uppercase tracking-wider text-[#FF6B00] mb-1">
@@ -874,25 +919,35 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     </span>
                   </div>
                 </div>
-                <div className="p-5 flex items-center justify-between gap-3">
-                  <div>
-                    <h3 className="text-sm font-bold text-[#111827]">{tpl.name}</h3>
-                    <p className="text-xs text-[#6B7280] capitalize mt-0.5">
-                      {THEME_CATEGORY_LABELS[tpl.category]} · {tpl.borderRadius} radius
-                    </p>
+                <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-bold text-[#111827]">{tpl.name}</h3>
+                      <p className="text-xs text-[#6B7280] capitalize mt-0.5">
+                        {THEME_CATEGORY_LABELS[tpl.category]} · {tpl.borderRadius} radius
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className="w-4 h-4 rounded-full border border-black/10"
+                        style={{ backgroundColor: tpl.primaryColor }}
+                        title={tpl.primaryColor}
+                      />
+                      <span
+                        className="w-4 h-4 rounded-full border border-black/10"
+                        style={{ backgroundColor: tpl.accentColor }}
+                        title={tpl.accentColor}
+                      />
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span
-                      className="w-4 h-4 rounded-full border border-black/10"
-                      style={{ backgroundColor: tpl.primaryColor }}
-                      title={tpl.primaryColor}
-                    />
-                    <span
-                      className="w-4 h-4 rounded-full border border-black/10"
-                      style={{ backgroundColor: tpl.accentColor }}
-                      title={tpl.accentColor}
-                    />
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleLaunchStore({ themeId: tpl.id })}
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-4 py-2 text-xs font-bold text-[#111827] hover:border-[#FF6B00] hover:bg-[#FFF5EB] hover:text-[#FF6B00] transition-colors cursor-pointer"
+                  >
+                    Use This Theme
+                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
                 </div>
               </article>
             ))}
@@ -900,7 +955,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </section>
 
         {/* How It Works (3 Steps) */}
-        <section id="how-it-works" className="bg-[#FFF5EB]/60 border-y border-[#FED7AA]/60 py-14 sm:py-16">
+        <section id="how-it-works" className="scroll-mt-16 bg-[#FFF5EB]/60 border-y border-[#FED7AA]/60 py-14 sm:py-16">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
             <div className="text-center max-w-xl mx-auto">
               <p className="text-xs font-bold uppercase tracking-wider text-[#FF6B00] mb-1">
@@ -942,29 +997,71 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </section>
 
         {/* Dynamic Subscription Pricing Plans */}
-        <section id="pricing" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-16">
-          <div className="text-center max-w-2xl mx-auto mb-10">
-            <p className="text-xs font-bold uppercase tracking-wider text-[#FF6B00] mb-1">
-              Transparent SaaS Pricing
-            </p>
-            <h2 className="font-bold tracking-tight text-[#111827]">
-              Keep 100% of your sales. Zero commission.
-            </h2>
-            <p className="mt-2 text-sm text-[#4B5563]">
-              Simple, transparent flat plans with Razorpay checkout and zero order commissions.
-            </p>
+        <section id="pricing" className="scroll-mt-16 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-16">
+          <div className="text-center max-w-2xl mx-auto mb-9 space-y-4">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wider text-[#FF6B00] mb-1">
+                Transparent SaaS Pricing
+              </p>
+              <h2 className="font-bold tracking-tight text-[#111827]">
+                Keep 100% of your sales. Zero commission.
+              </h2>
+              <p className="mt-2 text-sm text-[#4B5563]">
+                Start with a 14-day free trial. Synced live with our plans catalog &amp; Razorpay
+                checkout.
+              </p>
+            </div>
+
+            {/* Monthly / Yearly Billing Toggle */}
+            <div className="inline-flex items-center gap-3 pt-1">
+              <div
+                className="inline-flex items-center rounded-full bg-[#F3F4F6] border border-[#E5E7EB] p-1"
+                role="group"
+                aria-label="Choose billing period"
+              >
+                <button
+                  type="button"
+                  onClick={() => setBillingCycle('monthly')}
+                  aria-pressed={billingCycle === 'monthly'}
+                  className={`rounded-full px-5 py-2 text-xs font-bold transition-all cursor-pointer ${
+                    billingCycle === 'monthly'
+                      ? 'bg-white text-[#111827] shadow-sm'
+                      : 'text-[#4B5563] hover:text-[#111827]'
+                  }`}
+                >
+                  Monthly
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBillingCycle('yearly')}
+                  aria-pressed={billingCycle === 'yearly'}
+                  className={`rounded-full px-5 py-2 text-xs font-bold transition-all inline-flex items-center gap-2 cursor-pointer ${
+                    billingCycle === 'yearly'
+                      ? 'bg-[#111827] text-white shadow-sm'
+                      : 'text-[#4B5563] hover:text-[#111827]'
+                  }`}
+                >
+                  <span>Yearly</span>
+                  <span className="rounded-full bg-[#0C831F] text-white text-[10px] font-extrabold px-2 py-0.5 animate-pulse">
+                    Save 20%
+                  </span>
+                </button>
+              </div>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
             {activePlans.map((plan, idx) => {
-              const featured = plan.billingCycle === 'monthly' || (activePlans.length === 3 && idx === 1);
+              const featured =
+                plan.billingCycle === 'monthly' || (activePlans.length === 3 && idx === 1);
+              const pricing = computePricingDisplay(plan, billingCycle);
               return (
                 <article
                   key={plan.id}
-                  className={`rounded-2xl p-6 flex flex-col justify-between gap-6 border ${
+                  className={`rounded-2xl p-6 flex flex-col justify-between gap-6 border transition-shadow ${
                     featured
                       ? 'bg-white border-[#FF6B00] ring-2 ring-[#FF6B00]/15 shadow-lg shadow-orange-500/10'
-                      : 'saas-card'
+                      : 'saas-card hover:border-[#FED7AA]'
                   }`}
                 >
                   <div className="space-y-4">
@@ -975,19 +1072,50 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       </div>
                       {featured && (
                         <span className="rounded-full bg-[#FFF7ED] border border-[#FED7AA] text-[#FF6B00] text-[10px] font-bold px-2.5 py-1 whitespace-nowrap">
-                          Popular
+                          Most Popular
                         </span>
                       )}
                     </div>
-                    <div>
-                      <span className="text-3xl font-extrabold font-mono tabular-nums text-[#111827]">
-                        {formatINR(plan.priceInr)}
-                      </span>
-                      <span className="text-xs text-[#6B7280] ml-1.5">
-                        {formatBillingCycle(plan.billingCycle)}
-                      </span>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-baseline gap-2 flex-wrap">
+                        <span className="text-3xl font-extrabold font-mono tabular-nums text-[#111827]">
+                          {formatINR(pricing.displayPriceInr)}
+                        </span>
+                        <span className="text-xs font-semibold text-[#6B7280]">
+                          {pricing.periodLabel}
+                        </span>
+                        {pricing.originalPriceInr && (
+                          <span className="text-xs font-mono text-[#9CA3AF] line-through tabular-nums">
+                            {formatINR(pricing.originalPriceInr)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {pricing.isTrial ? (
+                          <span className="inline-flex items-center rounded-full bg-[#FFF7ED] border border-[#FED7AA] px-2.5 py-0.5 text-[10px] font-bold text-[#9A3412]">
+                            {pricing.durationDays}-Day Free Trial
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center rounded-full bg-[#F3F4F6] border border-[#E5E7EB] px-2.5 py-0.5 text-[10px] font-bold text-[#374151]">
+                            Upgrade in Dashboard
+                          </span>
+                        )}
+                        {pricing.savingsLabel && (
+                          <span className="inline-flex items-center rounded-full bg-[#ECFDF5] border border-[#A7F3D0] px-2.5 py-0.5 text-[10px] font-bold text-[#065F46]">
+                            {pricing.savingsLabel}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-[#6B7280]">{pricing.billingNote}</p>
                     </div>
-                    <ul className="space-y-2.5 pt-3 border-t border-[#F3F4F6] text-xs text-[#4B5563]">
+
+                    <div className="text-[11px] font-semibold text-[#374151] bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                      <span>Up to {plan.maxProducts.toLocaleString('en-IN')} products</span>
+                      <span className="text-[#0C831F]">Unlimited orders</span>
+                    </div>
+
+                    <ul className="space-y-2.5 pt-2 border-t border-[#F3F4F6] text-xs text-[#4B5563]">
                       {plan.features.length > 0 ? (
                         plan.features.map((f, i) => (
                           <li key={`${plan.id}-feat-${i}`} className="flex items-start gap-2">
@@ -1018,18 +1146,44 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={handleLaunchStore}
-                    className={`w-full rounded-full py-3 text-sm font-bold cursor-pointer transition-colors ${
-                      featured
-                        ? 'btn-brand-orange'
+                    onClick={() =>
+                      pricing.isTrial
+                        ? handleLaunchStore({ planId: plan.id })
+                        : handlePaidPlanClick(plan)
+                    }
+                    className={`w-full rounded-full py-3 text-sm font-bold cursor-pointer transition-colors inline-flex items-center justify-center gap-1.5 ${
+                      pricing.isTrial || featured
+                        ? pricing.isTrial
+                          ? 'btn-brand-orange'
+                          : 'bg-[#111827] text-white hover:bg-slate-800'
                         : 'bg-[#111827] text-white hover:bg-slate-800'
                     }`}
                   >
-                    {plan.priceInr === 0 ? 'Start Free Trial' : `Choose ${plan.name}`}
+                    <span>
+                      {pricing.isTrial
+                        ? 'Start Free Trial'
+                        : currentUser?.role === 'owner'
+                          ? `Upgrade to ${plan.name}`
+                          : `Choose ${plan.name}`}
+                    </span>
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
                   </button>
                 </article>
               );
             })}
+          </div>
+
+          <div className="mt-8 text-center">
+            <p className="text-sm text-[#4B5563]">
+              Already have a store?{' '}
+              <button
+                type="button"
+                onClick={handleExistingOwnerUpgrade}
+                className="font-bold text-[#FF6B00] hover:text-[#E65A00] underline underline-offset-4 cursor-pointer"
+              >
+                Log in to upgrade
+              </button>
+            </p>
           </div>
         </section>
       </main>
@@ -1188,6 +1342,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {loginFinderOpen && (
+        <StoreLoginFinderModal
+          shops={shops}
+          selectedPlan={selectedUpgradePlan || undefined}
+          onStartFreeTrial={() => handleLaunchStore({ planId: freeTrialPlan?.id })}
+          onClose={() => {
+            setLoginFinderOpen(false);
+            setSelectedUpgradePlan(null);
+          }}
+          onNavigate={onNavigate}
+        />
       )}
     </div>
   );

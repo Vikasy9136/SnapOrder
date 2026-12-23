@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CalendarClock,
@@ -19,10 +19,14 @@ import type {
 import { formatINR } from '../../utils/commerce';
 import {
   addDaysIso,
+  buildEffectiveBillingPlan,
+  computePricingDisplay,
+  computeTrialStatus,
   findShopPlan,
   formatBillingCycle,
-  getRemainingPlanDays,
+  isPlanCurrentlyActive,
   isPlanExpired,
+  type PricingBillingCycle,
 } from '../../utils/subscriptions';
 import { useToast } from '../Toast';
 
@@ -30,6 +34,8 @@ interface SubscriptionTabProps {
   shop: Shop;
   plans: SubscriptionPlanRecord[];
   payments: SubscriptionPayment[];
+  highlightedPlanId?: string;
+  initialBillingCycle?: PricingBillingCycle;
   onCompleteSubscription: (
     shopId: string,
     plan: SubscriptionPlanRecord,
@@ -76,11 +82,23 @@ export const SubscriptionTab: React.FC<SubscriptionTabProps> = ({
   shop,
   plans,
   payments,
+  highlightedPlanId,
+  initialBillingCycle,
   onCompleteSubscription,
 }) => {
   const { showToast } = useToast();
   const [processingPlanId, setProcessingPlanId] = useState<string | null>(null);
   const [sandboxPlan, setSandboxPlan] = useState<SubscriptionPlanRecord | null>(null);
+  const [billingCycle, setBillingCycle] = useState<PricingBillingCycle>(
+    initialBillingCycle ||
+      (shop.billingCycle === 'yearly' || shop.plan === 'yearly' ? 'yearly' : 'monthly')
+  );
+
+  useEffect(() => {
+    if (initialBillingCycle) {
+      setBillingCycle(initialBillingCycle);
+    }
+  }, [initialBillingCycle]);
 
   const razorpayKeyId = import.meta.env.VITE_RAZORPAY_KEY_ID?.trim() || '';
   const activePlans = useMemo(
@@ -89,9 +107,9 @@ export const SubscriptionTab: React.FC<SubscriptionTabProps> = ({
   );
 
   const currentPlan = useMemo(() => findShopPlan(shop, plans), [shop, plans]);
-  const remainingDays = getRemainingPlanDays(shop.planExpiresAt);
-  const expired = isPlanExpired(shop.planExpiresAt);
-  const expiringSoon = !expired && remainingDays !== null && remainingDays <= 7;
+  const trialStatus = useMemo(() => computeTrialStatus(shop, 14), [shop]);
+  const expired = trialStatus.expired;
+  const expiringSoon = !expired && trialStatus.daysLeft > 0 && trialStatus.daysLeft <= 7;
 
   const shopInvoices = useMemo(
     () =>
@@ -102,12 +120,15 @@ export const SubscriptionTab: React.FC<SubscriptionTabProps> = ({
   );
 
   const buildPeriod = (plan: SubscriptionPlanRecord) => {
+    const isUpgradingFromTrial =
+      shop.plan === 'trial' && plan.billingCycle !== 'trial' && plan.priceInr > 0;
+    const now = new Date();
     const baseDate =
-      shop.planExpiresAt && !isPlanExpired(shop.planExpiresAt)
+      !isUpgradingFromTrial && shop.planExpiresAt && !isPlanExpired(shop.planExpiresAt)
         ? new Date(shop.planExpiresAt)
-        : new Date();
+        : now;
     return {
-      start: new Date().toISOString(),
+      start: now.toISOString(),
       end: addDaysIso(plan.durationDays, baseDate),
     };
   };
@@ -296,15 +317,42 @@ export const SubscriptionTab: React.FC<SubscriptionTabProps> = ({
       <section className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
           <div className="space-y-1.5">
-            <div className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-              Current Plan
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
+                Current Plan
+              </span>
+              {shop.plan !== 'trial' && !expired && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] px-2.5 py-0.5 text-[11px] font-bold text-[#065F46]">
+                  <ShieldCheck className="w-3 h-3 text-[#0C831F]" aria-hidden="true" />
+                  Verified &amp; Active
+                </span>
+              )}
+              {shop.plan === 'trial' && !expired && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#FFF7ED] border border-[#FED7AA] px-2.5 py-0.5 text-[11px] font-bold text-[#9A3412]">
+                  Free Trial
+                </span>
+              )}
             </div>
             <div className="flex items-baseline gap-2.5 flex-wrap">
               <h3 className="text-2xl font-bold text-slate-900 font-display">
                 {currentPlan?.name || (shop.plan === 'trial' ? 'Free Trial' : shop.plan === 'yearly' ? 'Annual Storefront' : 'Monthly Growth')}
               </h3>
               <span className="font-mono text-sm font-semibold text-slate-600 tabular-nums">
-                {currentPlan ? `${formatINR(currentPlan.priceInr)} ${formatBillingCycle(currentPlan.billingCycle)}` : ''}
+                {currentPlan
+                  ? (() => {
+                      const activeCycle: PricingBillingCycle =
+                        shop.billingCycle === 'yearly' || shop.plan === 'yearly'
+                          ? 'yearly'
+                          : 'monthly';
+                      if (shop.plan === 'trial') {
+                        return `${formatINR(currentPlan.priceInr)} ${formatBillingCycle(currentPlan.billingCycle)}`;
+                      }
+                      const cp = computePricingDisplay(currentPlan, activeCycle);
+                      return `${formatINR(cp.displayPriceInr)} ${
+                        activeCycle === 'yearly' ? 'per year' : 'per month'
+                      }`;
+                    })()
+                  : ''}
               </span>
             </div>
             <p className="text-xs text-slate-600">
@@ -315,12 +363,12 @@ export const SubscriptionTab: React.FC<SubscriptionTabProps> = ({
           </div>
 
           <div
-            className={`rounded-xl border px-4 py-3 flex items-center gap-3 shrink-0 ${
+            className={`rounded-xl border px-4 py-3 flex items-center gap-3 shrink-0 min-w-[215px] ${
               expired
                 ? 'bg-red-50 border-red-200 text-red-900'
                 : expiringSoon
                   ? 'bg-amber-50 border-amber-200 text-amber-900'
-                  : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
             }`}
           >
             {expired || expiringSoon ? (
@@ -328,31 +376,73 @@ export const SubscriptionTab: React.FC<SubscriptionTabProps> = ({
             ) : (
               <CalendarClock className="w-5 h-5 shrink-0" aria-hidden="true" />
             )}
-            <div>
-              <div className="text-xs font-semibold">
-                {expired
-                  ? 'Plan Expired'
-                  : remainingDays !== null
-                    ? `${remainingDays} ${remainingDays === 1 ? 'day' : 'days'} remaining`
-                    : 'Active subscription'}
-              </div>
+            <div className="flex-1 min-w-0">
+              <div className="text-xs font-bold">{trialStatus.label}</div>
               <div className="text-[11px] font-mono tabular-nums opacity-85 mt-0.5">
                 {shop.planExpiresAt
-                  ? `Expires ${new Date(shop.planExpiresAt).toLocaleDateString('en-IN', {
+                  ? `${expired ? 'Ended' : 'Expires'} ${new Date(
+                      shop.planExpiresAt
+                    ).toLocaleDateString('en-IN', {
                       day: '2-digit',
                       month: 'short',
                       year: 'numeric',
                     })}`
                   : 'No expiry date scheduled'}
               </div>
+              {trialStatus.isTrial && (
+                <div className="mt-2 h-1.5 w-full rounded-full bg-black/10 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all ${
+                      expired ? 'bg-red-600' : expiringSoon ? 'bg-amber-500' : 'bg-[#0C831F]'
+                    }`}
+                    style={{ width: `${trialStatus.progressPercent}%` }}
+                  />
+                </div>
+              )}
             </div>
           </div>
         </div>
       </section>
 
       {/* Available Dynamic Plans */}
-      <section className="space-y-3">
-        <h3 className="text-sm font-bold text-slate-900">Available Plans</h3>
+      <section className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <h3 className="text-sm font-bold text-slate-900">Available Plans</h3>
+          <div
+            className="inline-flex items-center rounded-full bg-slate-100 border border-slate-200 p-1 self-start sm:self-auto"
+            role="group"
+            aria-label="Billing cycle"
+          >
+            <button
+              type="button"
+              onClick={() => setBillingCycle('monthly')}
+              aria-pressed={billingCycle === 'monthly'}
+              className={`rounded-full px-4 py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                billingCycle === 'monthly'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Monthly
+            </button>
+            <button
+              type="button"
+              onClick={() => setBillingCycle('yearly')}
+              aria-pressed={billingCycle === 'yearly'}
+              className={`rounded-full px-4 py-1.5 text-xs font-bold transition-all inline-flex items-center gap-1.5 cursor-pointer ${
+                billingCycle === 'yearly'
+                  ? 'bg-slate-900 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <span>Yearly</span>
+              <span className="rounded-full bg-[#0C831F] text-white text-[10px] font-extrabold px-1.5 py-0.5">
+                -20%
+              </span>
+            </button>
+          </div>
+        </div>
+
         {activePlans.length === 0 ? (
           <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500">
             No active subscription plans are currently published by the administrator.
@@ -360,14 +450,21 @@ export const SubscriptionTab: React.FC<SubscriptionTabProps> = ({
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
             {activePlans.map((plan) => {
-              const isCurrent =
-                shop.planId === plan.id || (!shop.planId && shop.plan === plan.billingCycle);
+              const isCurrent = isPlanCurrentlyActive(shop, plan);
+              const isHighlighted = !isCurrent && highlightedPlanId === plan.id;
               const isBusy = processingPlanId === plan.id;
+              const pricing = computePricingDisplay(plan, billingCycle);
+              const effectivePlan = buildEffectiveBillingPlan(plan, billingCycle);
+              const isTrialDisabled = pricing.isTrial && shop.plan !== 'trial';
               return (
                 <article
                   key={plan.id}
                   className={`bg-white border rounded-xl p-5 flex flex-col justify-between gap-5 ${
-                    isCurrent ? 'border-slate-900 ring-1 ring-slate-900/10' : 'border-slate-200'
+                    isCurrent
+                      ? 'border-[#0C831F] ring-1 ring-[#0C831F]/20'
+                      : isHighlighted
+                        ? 'border-[#FF6B00] ring-2 ring-[#FF6B00]/25 bg-[#FFFBF7]'
+                        : 'border-slate-200'
                   }`}
                 >
                   <div className="space-y-3">
@@ -377,19 +474,30 @@ export const SubscriptionTab: React.FC<SubscriptionTabProps> = ({
                         <p className="text-xs text-slate-500 mt-0.5">{plan.description}</p>
                       </div>
                       {isCurrent && (
-                        <span className="text-[11px] font-semibold text-[#0C831F] shrink-0">
-                          Current
+                        <span className="text-[11px] font-bold text-[#0C831F] bg-[#ECFDF5] border border-[#A7F3D0] rounded-full px-2.5 py-0.5 shrink-0 whitespace-nowrap">
+                          {pricing.isTrial ? 'Current Trial' : 'Verified & Active'}
+                        </span>
+                      )}
+                      {isHighlighted && (
+                        <span className="text-[11px] font-bold text-[#9A3412] bg-[#FFF7ED] border border-[#FED7AA] rounded-full px-2.5 py-0.5 shrink-0 whitespace-nowrap">
+                          Selected
                         </span>
                       )}
                     </div>
 
-                    <div className="pt-1">
-                      <span className="text-2xl font-bold font-mono tabular-nums text-slate-900">
-                        {formatINR(plan.priceInr)}
-                      </span>
-                      <span className="text-xs text-slate-500 ml-1.5">
-                        {formatBillingCycle(plan.billingCycle)} · {plan.durationDays}d
-                      </span>
+                    <div className="pt-1 space-y-1">
+                      <div className="flex items-baseline gap-1.5 flex-wrap">
+                        <span className="text-2xl font-bold font-mono tabular-nums text-slate-900">
+                          {formatINR(pricing.displayPriceInr)}
+                        </span>
+                        <span className="text-xs text-slate-500">{pricing.periodLabel}</span>
+                        {pricing.originalPriceInr && (
+                          <span className="text-[11px] font-mono text-slate-400 line-through tabular-nums">
+                            {formatINR(pricing.originalPriceInr)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-500">{pricing.billingNote}</div>
                     </div>
 
                     <ul className="space-y-2 pt-2 border-t border-slate-100 text-xs text-slate-700">
@@ -421,12 +529,14 @@ export const SubscriptionTab: React.FC<SubscriptionTabProps> = ({
 
                   <button
                     type="button"
-                    disabled={isBusy}
-                    onClick={() => void handlePayWithRazorpay(plan)}
-                    className={`w-full inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap ${
-                      isCurrent
-                        ? 'bg-slate-900 text-white hover:bg-slate-800'
-                        : 'bg-[#FF6B00] text-white hover:bg-[#E65A00]'
+                    disabled={isBusy || isTrialDisabled || (pricing.isTrial && isCurrent)}
+                    onClick={() => void handlePayWithRazorpay(effectivePlan)}
+                    className={`w-full inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      isTrialDisabled || (pricing.isTrial && isCurrent)
+                        ? 'bg-slate-100 text-slate-500 border border-slate-200 cursor-not-allowed'
+                        : isCurrent
+                          ? 'bg-slate-900 text-white hover:bg-slate-800 cursor-pointer disabled:opacity-60'
+                          : 'bg-[#FF6B00] text-white hover:bg-[#E65A00] cursor-pointer disabled:opacity-60'
                     }`}
                   >
                     {isBusy ? (
@@ -436,14 +546,18 @@ export const SubscriptionTab: React.FC<SubscriptionTabProps> = ({
                       </>
                     ) : (
                       <>
-                        <CreditCard className="w-3.5 h-3.5" aria-hidden="true" />
-                        {plan.priceInr === 0
+                        {pricing.isTrial ? (
+                          <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                        ) : (
+                          <CreditCard className="w-3.5 h-3.5" aria-hidden="true" />
+                        )}
+                        {pricing.isTrial
                           ? isCurrent
-                            ? 'Active Free Plan'
-                            : 'Switch to Free Trial'
-                          : isCurrent
-                            ? 'Renew via Razorpay'
-                            : 'Pay via Razorpay'}
+                            ? 'Active Free Trial'
+                            : 'Free Trial Used'
+                          : isCurrent && !trialStatus.isTrial
+                            ? 'Renew Plan'
+                            : `Upgrade · ${formatINR(pricing.chargeAmountInr)}`}
                       </>
                     )}
                   </button>

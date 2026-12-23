@@ -6,6 +6,7 @@ import {
   CreditCard,
   ExternalLink,
   Gift,
+  LifeBuoy,
   LogOut,
   Megaphone,
   Menu,
@@ -29,6 +30,7 @@ import type {
   Shop,
   SubscriptionPayment,
   SubscriptionPlanRecord,
+  SupportTicket,
 } from '../types';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { subscribeToShopOrders } from '../services/api';
@@ -46,6 +48,7 @@ import {
 import { OrdersBoardTab } from './dashboard/OrdersBoardTab';
 import { ProductsTab } from './dashboard/ProductsTab';
 import { SubscriptionTab } from './dashboard/SubscriptionTab';
+import { SupportFeedbackTab } from './dashboard/SupportFeedbackTab';
 import { ForcePasswordChangeGate } from './ForcePasswordChangeGate';
 import { SnapOrderLogo } from './SnapOrderLogo';
 
@@ -83,6 +86,14 @@ interface OwnerDashboardProps {
     currentPassword: string;
     newPassword: string;
   }) => Promise<{ error?: string }>;
+  supportTickets?: SupportTicket[];
+  supportWhatsAppNumber?: string;
+  onCreateSupportTicket?: (ticket: SupportTicket) => Promise<{
+    ok: boolean;
+    ticket?: SupportTicket;
+    error?: string;
+    mode?: 'supabase' | 'local';
+  }>;
 }
 
 const NAV_ITEMS: { id: DashboardTab; label: string; Icon: React.ElementType }[] = [
@@ -95,6 +106,7 @@ const NAV_ITEMS: { id: DashboardTab; label: string; Icon: React.ElementType }[] 
   { id: 'offers', label: 'Offers', Icon: Megaphone },
   { id: 'subscription', label: 'Subscription', Icon: CreditCard },
   { id: 'settings', label: 'Settings', Icon: Settings },
+  { id: 'support', label: 'Support & Feedback', Icon: LifeBuoy },
 ];
 
 export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
@@ -123,6 +135,9 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
   onOrderUpdated,
   onSaveOffer,
   onCompleteForcedPasswordChange,
+  supportTickets = [],
+  supportWhatsAppNumber,
+  onCreateSupportTicket,
 }) => {
   const [activeTab, setActiveTab] = useState<DashboardTab>(initialTab);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -526,8 +541,33 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
           {activeTab === 'settings' && (
             <StoreSettingsTab shop={activeShop} onUpdateShop={onUpdateShop} />
           )}
+          {activeTab === 'support' && (
+            <SupportFeedbackTab
+              shop={activeShop}
+              currentUser={currentUser}
+              tickets={supportTickets}
+              supportWhatsAppNumber={supportWhatsAppNumber}
+              onCreateTicket={
+                onCreateSupportTicket ||
+                (async () => ({ ok: false, error: 'Support service unavailable.' }))
+              }
+            />
+          )}
         </main>
       </div>
+
+      {activeTab !== 'support' && (
+        <button
+          type="button"
+          onClick={() => selectTab('support')}
+          aria-label="Open Support & Feedback"
+          title="Support & Feedback"
+          className="no-print fixed bottom-5 right-5 z-20 inline-flex items-center gap-2 rounded-full bg-[#FF6B00] hover:bg-[#E65A00] text-white px-4 py-3 shadow-lg shadow-orange-500/25 text-xs font-bold transition-transform hover:scale-105 cursor-pointer"
+        >
+          <LifeBuoy className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span className="hidden sm:inline">Help &amp; Support</span>
+        </button>
+      )}
     </div>
   );
 };

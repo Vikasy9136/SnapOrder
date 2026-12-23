@@ -679,4 +679,107 @@ create policy "Super admins manage data deletion requests"
   using (public.is_super_admin())
   with check (public.is_super_admin());
 
+-- ----------------------------------------------------------------------------
+-- 14. SUPPORT DESK TICKETS & STORE EMAIL AUDIT LOGS
+-- ----------------------------------------------------------------------------
+create table if not exists public.support_tickets (
+  id uuid primary key default gen_random_uuid(),
+  ticket_code text not null unique,
+  store_id uuid references public.shops(id) on delete cascade,
+  store_name text not null,
+  store_slug text not null,
+  owner_email text not null default '',
+  owner_phone text not null default '',
+  type text not null check (
+    type in (
+      'Email Change Request',
+      'Technical Issue / Bug',
+      'Payment / UPI Issue',
+      'Feature Suggestion',
+      'General Feedback',
+      'Other'
+    )
+  ),
+  priority text not null default 'Normal' check (priority in ('Low', 'Normal', 'Urgent')),
+  subject text not null,
+  message text not null,
+  requested_new_email text,
+  attachment_url text,
+  status text not null default 'Open' check (status in ('Open', 'In Progress', 'Resolved')),
+  admin_reply text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_support_tickets_store_created
+  on public.support_tickets (store_id, created_at desc);
+create index if not exists idx_support_tickets_status_created
+  on public.support_tickets (status, created_at desc);
+
+grant select, insert, update, delete on table public.support_tickets to authenticated;
+
+alter table public.support_tickets enable row level security;
+
+drop policy if exists "Owners can read own store support tickets" on public.support_tickets;
+create policy "Owners can read own store support tickets"
+  on public.support_tickets for select
+  using (
+    public.is_super_admin()
+    or exists (
+      select 1 from public.shops s
+      where s.id = support_tickets.store_id
+        and s.owner_id = auth.uid()
+    )
+  );
+
+drop policy if exists "Owners can submit own store support tickets" on public.support_tickets;
+create policy "Owners can submit own store support tickets"
+  on public.support_tickets for insert
+  with check (
+    public.is_super_admin()
+    or (
+      status = 'Open'
+      and admin_reply = ''
+      and exists (
+        select 1 from public.shops s
+        where s.id = support_tickets.store_id
+          and s.owner_id = auth.uid()
+      )
+    )
+  );
+
+drop policy if exists "Super admins manage all support tickets" on public.support_tickets;
+create policy "Super admins manage all support tickets"
+  on public.support_tickets for all
+  using (public.is_super_admin())
+  with check (public.is_super_admin());
+
+create table if not exists public.store_email_audit_logs (
+  id uuid primary key default gen_random_uuid(),
+  store_id uuid references public.shops(id) on delete set null,
+  old_email text not null,
+  new_email text not null,
+  reason text not null default '',
+  updated_by text not null default 'admin',
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_store_email_audit_store_updated
+  on public.store_email_audit_logs (store_id, updated_at desc);
+
+grant select, insert on table public.store_email_audit_logs to authenticated;
+
+alter table public.store_email_audit_logs enable row level security;
+
+drop policy if exists "Super admins read email audit logs" on public.store_email_audit_logs;
+create policy "Super admins read email audit logs"
+  on public.store_email_audit_logs for select
+  using (public.is_super_admin());
+
+drop policy if exists "Super admins insert email audit logs" on public.store_email_audit_logs;
+create policy "Super admins insert email audit logs"
+  on public.store_email_audit_logs for insert
+  with check (public.is_super_admin());
+
+
 

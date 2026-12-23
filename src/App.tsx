@@ -80,11 +80,27 @@ import type {
   Shop,
   SiteSettings,
   SnapOrderDatabase,
+  StoreEmailAuditLog,
   SubscriptionPayment,
   SubscriptionPlanRecord,
+  SupportTicket,
+  SupportTicketStatus,
 } from './types';
-import { sendOnboardingWelcomeEmail } from './services/emailService';
 import {
+  sendOnboardingWelcomeEmail,
+  sendStoreEmailUpdatedNotifications,
+} from './services/emailService';
+import {
+  createSupportTicketInSupabase,
+  fetchStoreEmailAuditLogsFromSupabase,
+  fetchSupportTicketsFromSupabase,
+  invokeAdminUpdateStoreEmail,
+  loadLocalEmailAuditLogs,
+  loadLocalSupportTickets,
+  updateSupportTicketInSupabase,
+} from './services/supportService';
+import {
+  hashPassword,
   loadSessionUser,
   loadUsers,
   resetUsers,
@@ -170,6 +186,7 @@ function parseCurrentRoute(): PortalRoute {
       'themes',
       'billing',
       'campaigns',
+      'support',
       'settings',
       'accounts',
     ];
@@ -352,6 +369,12 @@ function AppContent() {
     loadCustomerLocation()
   );
   const [sharedCart, setSharedCart] = useState<CartItem[]>(() => loadSharedCart());
+  const [supportTickets, setSupportTickets] = useState<SupportTicket[]>(() =>
+    isSupabaseConfigured ? [] : loadLocalSupportTickets()
+  );
+  const [emailAuditLogs, setEmailAuditLogs] = useState<StoreEmailAuditLog[]>(() =>
+    isSupabaseConfigured ? [] : loadLocalEmailAuditLogs()
+  );
   const { showToast } = useToast();
 
   useEffect(() => {
@@ -623,12 +646,15 @@ function AppContent() {
     setAccountsError('');
     (async () => {
       try {
-        const [snapshot, accountsRes, remotePlans, remotePayments] = await Promise.all([
-          fetchAdminSnapshot(),
-          fetchSupabasePortalUsers(),
-          fetchSubscriptionPlansFromSupabase(),
-          fetchSubscriptionPaymentsFromSupabase(),
-        ]);
+        const [snapshot, accountsRes, remotePlans, remotePayments, remoteTickets, remoteAudits] =
+          await Promise.all([
+            fetchAdminSnapshot(),
+            fetchSupabasePortalUsers(),
+            fetchSubscriptionPlansFromSupabase(),
+            fetchSubscriptionPaymentsFromSupabase(),
+            fetchSupportTicketsFromSupabase().catch(() => [] as SupportTicket[]),
+            fetchStoreEmailAuditLogsFromSupabase().catch(() => [] as StoreEmailAuditLog[]),
+          ]);
         if (!active) return;
         setDb((prev) => ({
           ...prev,
@@ -644,6 +670,8 @@ function AppContent() {
           subscriptionPayments:
             remotePayments.length > 0 ? remotePayments : prev.subscriptionPayments,
         }));
+        setSupportTickets(remoteTickets);
+        setEmailAuditLogs(remoteAudits);
         setAccountsRpcMissing(Boolean(accountsRes.rpcMissing));
         if (accountsRes.error) {
           setAccountsError(accountsRes.error);
@@ -1033,6 +1061,170 @@ function AppContent() {
         });
     }
   };
+
+  // Load owner's support tickets when viewing Owner Dashboard
+  useEffect(() => {
+    if (!isSupabaseConfigured || isHydrating || route.view !== 'dashboard') return;
+    const targetShop = db.shops.find((s) => s.slug === route.shopSlug);
+    if (!targetShop) return;
+    let active = true;
+    void fetchSupportTicketsFromSupabase(targetShop.id)
+      .then((list) => {
+        if (active) setSupportTickets(list);
+      })
+      .catch(() => {
+        // non-blocking
+      });
+    return () => {
+      active = false;
+    };
+  }, [isHydrating, route.view, route.view === 'dashboard' ? route.shopSlug : '', db.shops]);
+
+  const handleCreateSupportTicket = useCallback(
+    async (ticket: SupportTicket) => {
+      try {
+        const res = await createSupportTicketInSupabase(ticket);
+        setSupportTickets((prev) => [res.ticket, ...prev]);
+        showToast({
+          title: `Ticket #${res.ticket.ticketCode} submitted`,
+          description: 'Track replies anytime in Support & Feedback.',
+          variant: 'success',
+        });
+        return { ok: true, ticket: res.ticket, mode: res.mode };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Could not submit ticket.';
+        showToast({ title: 'Ticket failed', description: msg, variant: 'error' });
+        return { ok: false, error: msg };
+      }
+    },
+    [showToast]
+  );
+
+  const handleUpdateSupportTicket = useCallback(
+    async (ticketId: string, patch: { status: SupportTicketStatus; adminReply: string }) => {
+      try {
+        const res = await updateSupportTicketInSupabase(ticketId, patch);
+        setSupportTickets((prev) =>
+          prev.map((t) =>
+            t.id === ticketId
+              ? res.ticket || {
+                  ...t,
+                  status: patch.status,
+                  adminReply: patch.adminReply,
+                  updatedAt: new Date().toISOString(),
+                }
+              : t
+          )
+        );
+        showToast({ title: 'Ticket updated', variant: 'success' });
+      } catch (err) {
+        showToast({
+          title: 'Failed to update ticket',
+          description: err instanceof Error ? err.message : 'Please try again.',
+          variant: 'error',
+        });
+      }
+    },
+    [showToast]
+  );
+
+  const handleOverrideStoreEmail = useCallback(
+    async (params: {
+      shop: Shop;
+      oldEmail: string;
+      newEmail: string;
+      reason: string;
+      resetPassword: boolean;
+      tempPassword?: string;
+    }) => {
+      const overrideResult = await invokeAdminUpdateStoreEmail({
+        storeId: params.shop.id,
+        storeName: params.shop.name,
+        storeSlug: params.shop.slug,
+        oldEmail: params.oldEmail,
+        newEmail: params.newEmail,
+        reason: params.reason,
+        resetPassword: params.resetPassword,
+        tempPassword: params.tempPassword,
+        updatedBy: currentUser?.email || 'admin',
+      });
+
+      if (!overrideResult.ok) {
+        showToast({
+          title: 'Email update failed',
+          description: overrideResult.error || 'Please try again.',
+          variant: 'error',
+        });
+        return { overrideResult };
+      }
+
+      setDb((prev) => ({
+        ...prev,
+        shops: prev.shops.map((s) =>
+          s.id === params.shop.id
+            ? {
+                ...s,
+                ownerEmail: params.newEmail,
+                ...(params.resetPassword ? { mustChangePassword: true } : {}),
+              }
+            : s
+        ),
+      }));
+
+      setUsers((prev) =>
+        prev.map((u) => {
+          const matchesOwner =
+            u.id === params.shop.ownerId ||
+            (u.role === 'owner' && u.shopSlug === params.shop.slug) ||
+            (params.oldEmail && u.email.toLowerCase() === params.oldEmail.toLowerCase());
+          if (!matchesOwner) return u;
+          return {
+            ...u,
+            email: params.newEmail,
+            ...(params.resetPassword && params.tempPassword && !isSupabaseConfigured
+              ? {
+                  passwordHash: hashPassword(params.tempPassword),
+                  mustChangePassword: true,
+                }
+              : params.resetPassword
+                ? { mustChangePassword: true }
+                : {}),
+          };
+        })
+      );
+
+      if (overrideResult.auditLog) {
+        setEmailAuditLogs((prev) => [overrideResult.auditLog!, ...prev]);
+      }
+
+      const supportEmail =
+        resolveSiteSettings(db.siteSettings).contact.supportEmail || 'snaporder.support@gmail.com';
+      const emailNotifications = await sendStoreEmailUpdatedNotifications({
+        shopName: params.shop.name,
+        shopSlug: params.shop.slug,
+        oldEmail: params.oldEmail,
+        newEmail: params.newEmail,
+        tempPassword: params.resetPassword ? params.tempPassword : undefined,
+        reason: params.reason,
+        supportEmail,
+      });
+
+      showToast({
+        title: `Email updated for ${params.shop.name}`,
+        description: overrideResult.authUpdated
+          ? 'Auth login, store record, and audit log synced.'
+          : 'Store record updated & logged.',
+        variant: 'success',
+      });
+
+      return {
+        overrideResult,
+        newEmailResult: emailNotifications.newEmailResult,
+        oldEmailResult: emailNotifications.oldEmailResult,
+      };
+    },
+    [currentUser?.email, db.siteSettings, showToast]
+  );
 
   const handleDeleteShop = (shopId: string) => {
     const target = db.shops.find((s) => s.id === shopId);
@@ -1858,6 +2050,10 @@ function AppContent() {
             onSaveSiteSettings={handleSaveSiteSettings}
             onResetDemoData={handleResetDemo}
             onNavigate={navigate}
+            supportTickets={supportTickets}
+            emailAuditLogs={emailAuditLogs}
+            onUpdateSupportTicket={handleUpdateSupportTicket}
+            onOverrideStoreEmail={handleOverrideStoreEmail}
           />
         ) : (
           <AdminLoginGate
@@ -1979,6 +2175,11 @@ function AppContent() {
             onOrderUpdated={handleOrderUpdated}
             onSaveOffer={handleSaveOffer}
             onCompleteForcedPasswordChange={handleCompleteForcedPasswordChange}
+            supportTickets={supportTickets.filter(
+              (t) => t.storeId === activeShop.id || t.storeSlug === activeShop.slug
+            )}
+            supportWhatsAppNumber={resolveSiteSettings(db.siteSettings).contact.whatsappNumber}
+            onCreateSupportTicket={handleCreateSupportTicket}
           />
         );
       })()}

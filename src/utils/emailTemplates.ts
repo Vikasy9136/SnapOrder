@@ -621,3 +621,117 @@ export function buildSubscriptionReceiptEmail(
     text: `${title} for ${data.shopName}\nPlan: ${data.planName}\nAmount: ${formatInrPlain(data.amountInr)}\nPeriod: ${data.periodStart} to ${data.periodEnd}${data.paymentId ? `\nPayment ID: ${data.paymentId}` : ''}`,
   };
 }
+
+/* 7. Store Email Updated Confirmation (Sent to NEW Email) */
+export function buildStoreEmailUpdatedConfirmationEmail(
+  data: {
+    shopName: string;
+    shopSlug: string;
+    newEmail: string;
+    ownerLoginUrl: string;
+    tempPassword?: string;
+    reason?: string;
+    supportEmail?: string;
+  },
+  options?: EmailBrandOptions
+): RenderedEmail {
+  const safeLoginUrl = safeEmailUrl(data.ownerLoginUrl);
+  const supportEmail = data.supportEmail || options?.supportEmail || 'snaporder.support@gmail.com';
+  const tempBlock = data.tempPassword
+    ? `<div style="margin-top:10px;padding-top:10px;border-top:1px dashed #6EE7B7;">
+        <strong style="color:#111827;">New Temporary Password:</strong><br />
+        <span style="display:inline-block;margin-top:4px;padding:6px 10px;border-radius:8px;background:#FFFFFF;border:1px solid #A7F3D0;font-family:'JetBrains Mono',monospace;font-size:14px;font-weight:800;color:#111827;">${escapeHtml(data.tempPassword)}</span>
+        <p style="margin:6px 0 0;font-size:12px;color:#065F46;">For your security, you will be asked to set a new password immediately after your next login.</p>
+      </div>`
+    : '';
+
+  const bodyHtml = `
+    <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#4B5563;">
+      Your SnapOrder login email for <strong style="color:#111827;">${escapeHtml(data.shopName)}</strong> (<span style="font-family:'JetBrains Mono',monospace;">/${escapeHtml(data.shopSlug)}</span>) has been updated by the SnapOrder Admin team.
+    </p>
+    <div style="background:#ECFDF5;border:1px solid #A7F3D0;border-radius:14px;padding:16px;margin-bottom:16px;font-size:13px;">
+      <div style="margin-bottom:8px;"><strong style="color:#111827;">New Login Email:</strong><br /><span style="font-family:'JetBrains Mono',monospace;color:#065F46;font-weight:700;">${escapeHtml(data.newEmail)}</span></div>
+      <div><strong style="color:#111827;">Owner Login URL:</strong><br /><a href="${escapeHtml(safeLoginUrl)}" style="color:#0C831F;font-weight:700;text-decoration:none;word-break:break-all;">${escapeHtml(data.ownerLoginUrl)}</a></div>
+      ${tempBlock}
+    </div>
+    ${data.reason ? `<p style="margin:0;font-size:12px;color:#6B7280;"><strong>Note:</strong> ${escapeHtml(data.reason)}</p>` : ''}
+  `;
+
+  return {
+    subject: `Login email updated — ${data.shopName} (SnapOrder)`,
+    html: renderEmailShell({
+      preheader: `Your SnapOrder login email for ${data.shopName} is now ${data.newEmail}.`,
+      badgeText: 'Email Updated',
+      badgeTone: 'green',
+      title: 'Your SnapOrder login email is updated',
+      bodyHtml,
+      ctaLabel: 'Open Owner Login →',
+      ctaUrl: data.ownerLoginUrl,
+      options: { ...options, supportEmail, isEssential: true },
+    }),
+    text: [
+      `Your SnapOrder login email for ${data.shopName} (/${data.shopSlug}) has been updated.`,
+      `New Email: ${data.newEmail}`,
+      `Login URL: ${data.ownerLoginUrl}`,
+      data.tempPassword ? `Temporary Password: ${data.tempPassword}` : '',
+      data.tempPassword
+        ? 'You will be asked to set a new password immediately after your next login.'
+        : '',
+      data.reason ? `Reason: ${data.reason}` : '',
+      `Support: ${supportEmail}`,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  };
+}
+
+/* 8. Store Email Changed Security Alert (Sent to OLD Email) */
+export function buildStoreEmailChangedSecurityAlertEmail(
+  data: {
+    shopName: string;
+    shopSlug: string;
+    oldEmail: string;
+    newEmail: string;
+    reason?: string;
+    supportEmail?: string;
+  },
+  options?: EmailBrandOptions
+): RenderedEmail {
+  const supportEmail = data.supportEmail || options?.supportEmail || 'snaporder.support@gmail.com';
+  const bodyHtml = `
+    <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#4B5563;">
+      This is a security alert to inform you that the registered owner login email for <strong style="color:#111827;">${escapeHtml(data.shopName)}</strong> (<span style="font-family:'JetBrains Mono',monospace;">/${escapeHtml(data.shopSlug)}</span>) has been changed by SnapOrder Admin.
+    </p>
+    <div style="background:#FFF5EB;border:1px solid #FED7AA;border-radius:14px;padding:16px;margin-bottom:16px;font-size:13px;">
+      <div style="margin-bottom:6px;"><strong>Previous Email:</strong> <span style="font-family:'JetBrains Mono',monospace;">${escapeHtml(data.oldEmail)}</span></div>
+      <div><strong>Updated To:</strong> <span style="font-family:'JetBrains Mono',monospace;font-weight:700;color:#C2410C;">${escapeHtml(data.newEmail)}</span></div>
+      ${data.reason ? `<div style="margin-top:8px;padding-top:8px;border-top:1px dashed #FDBA74;font-size:12px;color:#7C2D12;"><strong>Admin Note:</strong> ${escapeHtml(data.reason)}</div>` : ''}
+    </div>
+    <p style="margin:0;font-size:13px;line-height:1.6;color:#4B5563;">
+      If you requested this change, no further action is needed. <strong style="color:#111827;">If you did NOT request this change</strong>, please contact our support team immediately at <a href="mailto:${escapeHtml(supportEmail)}" style="color:#FF6B00;font-weight:700;text-decoration:none;">${escapeHtml(supportEmail)}</a>.
+    </p>
+  `;
+
+  return {
+    subject: `Security Alert: Login email changed for ${data.shopName}`,
+    html: renderEmailShell({
+      preheader: `Security notice: ${data.shopName}'s SnapOrder email was updated to ${data.newEmail}.`,
+      badgeText: 'Security Alert',
+      badgeTone: 'orange',
+      title: 'Store owner email was changed',
+      bodyHtml,
+      ctaLabel: 'Contact Support',
+      ctaUrl: `mailto:${supportEmail}`,
+      options: { ...options, supportEmail, isEssential: true },
+    }),
+    text: [
+      `Security Alert: The SnapOrder owner email for ${data.shopName} (/${data.shopSlug}) was updated by Admin.`,
+      `Previous Email: ${data.oldEmail}`,
+      `New Email: ${data.newEmail}`,
+      data.reason ? `Reason: ${data.reason}` : '',
+      `If you did NOT request this change, contact ${supportEmail} immediately.`,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  };
+}

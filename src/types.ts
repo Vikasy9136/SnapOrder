@@ -355,12 +355,56 @@ export type PortalRoute =
   | { view: 'delete-data' }
   | { view: 'not_found'; path?: string };
 
+export type SupportTicketType =
+  | 'Email Change Request'
+  | 'Technical Issue / Bug'
+  | 'Payment / UPI Issue'
+  | 'Feature Suggestion'
+  | 'General Feedback'
+  | 'Other';
+
+export type SupportTicketPriority = 'Low' | 'Normal' | 'Urgent';
+export type SupportTicketStatus = 'Open' | 'In Progress' | 'Resolved';
+
+export interface SupportTicket {
+  id: string;
+  ticketCode: string;
+  storeId: string;
+  storeName: string;
+  storeSlug: string;
+  ownerEmail: string;
+  ownerPhone: string;
+  type: SupportTicketType;
+  priority: SupportTicketPriority;
+  subject: string;
+  message: string;
+  requestedNewEmail?: string;
+  attachmentUrl?: string;
+  status: SupportTicketStatus;
+  adminReply: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StoreEmailAuditLog {
+  id: string;
+  storeId: string;
+  storeName?: string;
+  storeSlug?: string;
+  oldEmail: string;
+  newEmail: string;
+  reason: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
 export type AdminTab =
   | 'overview'
   | 'stores'
   | 'themes'
   | 'billing'
   | 'campaigns'
+  | 'support'
   | 'accounts'
   | 'settings';
 
@@ -373,4 +417,5 @@ export type DashboardTab =
   | 'qr'
   | 'offers'
   | 'subscription'
+  | 'support'
   | 'settings';

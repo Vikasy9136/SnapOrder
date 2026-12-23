@@ -11,6 +11,7 @@ import {
   KeyRound,
   LayoutDashboard,
   LayoutGrid,
+  LifeBuoy,
   List,
   LogOut,
   Mail,
@@ -45,12 +46,16 @@ import type {
   PortalRoute,
   Shop,
   SiteSettings,
+  StoreEmailAuditLog,
   SubscriptionPayment,
   SubscriptionPlan,
   SubscriptionPlanRecord,
+  SupportTicket,
+  SupportTicketStatus,
 } from '../types';
 import { isSupabaseConfigured } from '../lib/supabase';
 import type { OnboardingEmailResult } from '../services/emailService';
+import type { AdminEmailOverrideResult } from '../services/supportService';
 import {
   buildGmailComposeUrl,
   buildWelcomeCredentialsText,
@@ -76,9 +81,11 @@ import { AdminAccountsTab } from './admin/AdminAccountsTab';
 import { AdminBillingTab } from './admin/AdminBillingTab';
 import { AdminOverviewTab } from './admin/AdminOverviewTab';
 import { AdminSiteSettingsTab } from './admin/AdminSiteSettingsTab';
+import { AdminSupportDeskTab } from './admin/AdminSupportDeskTab';
 import { AdminThemesTab } from './admin/AdminThemesTab';
 import { CampaignsManager } from './admin/CampaignsManager';
 import { MiniStorePreview } from './admin/MiniStorePreview';
+import { UpdateStoreEmailModal } from './admin/UpdateStoreEmailModal';
 import { SnapOrderLogo } from './SnapOrderLogo';
 
 interface AdminDashboardProps {
@@ -126,6 +133,24 @@ interface AdminDashboardProps {
   onSaveSiteSettings?: (settings: SiteSettings) => Promise<void> | void;
   onResetDemoData: () => void;
   onNavigate: (route: PortalRoute) => void;
+  supportTickets?: SupportTicket[];
+  emailAuditLogs?: StoreEmailAuditLog[];
+  onUpdateSupportTicket?: (
+    ticketId: string,
+    patch: { status: SupportTicketStatus; adminReply: string }
+  ) => Promise<void>;
+  onOverrideStoreEmail?: (params: {
+    shop: Shop;
+    oldEmail: string;
+    newEmail: string;
+    reason: string;
+    resetPassword: boolean;
+    tempPassword?: string;
+  }) => Promise<{
+    overrideResult: AdminEmailOverrideResult;
+    newEmailResult?: OnboardingEmailResult;
+    oldEmailResult?: OnboardingEmailResult | null;
+  }>;
 }
 
 interface ShopFormState {
@@ -189,6 +214,7 @@ const NAV_ITEMS: { id: AdminTab; label: string; Icon: React.ElementType }[] = [
   { id: 'themes', label: 'Themes', Icon: Palette },
   { id: 'billing', label: 'Plans & Billing', Icon: CreditCard },
   { id: 'campaigns', label: 'Campaigns', Icon: Megaphone },
+  { id: 'support', label: 'Support Desk', Icon: LifeBuoy },
   { id: 'settings', label: 'Site & Contact', Icon: Settings },
   { id: 'accounts', label: 'Admin & Accounts', Icon: ShieldCheck },
 ];
@@ -221,6 +247,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onSaveSiteSettings,
   onResetDemoData,
   onNavigate,
+  supportTickets = [],
+  emailAuditLogs = [],
+  onUpdateSupportTicket,
+  onOverrideStoreEmail,
 }) => {
   const [adminTab, setAdminTab] = useState<AdminTab>(initialTab);
   const [searchQuery, setSearchQuery] = useState('');
@@ -242,6 +272,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   } | null>(null);
   const [emailPreviewOpen, setEmailPreviewOpen] = useState(false);
   const [copiedKey, setCopiedKey] = useState<'creds' | 'password' | 'email' | null>(null);
+  const [emailModalTarget, setEmailModalTarget] = useState<{
+    shop: Shop;
+    currentEmail: string;
+    initialNewEmail?: string;
+    initialReason?: string;
+  } | null>(null);
 
   useEffect(() => {
     setAdminTab(initialTab);
@@ -675,6 +711,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (id === 'themes') return THEME_TEMPLATES.length;
     if (id === 'billing') return subscriptionPlans.filter((p) => p.isActive).length;
     if (id === 'campaigns') return activeCampaignCount;
+    if (id === 'support') return supportTickets.filter((t) => t.status === 'Open').length;
     if (id === 'accounts') {
       if (isSupabaseConfigured) {
         return users.some((u) => u.id === currentUser.id) ? users.length : Math.max(1, users.length);
@@ -980,6 +1017,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             />
           )}
 
+          {adminTab === 'support' && (
+            <AdminSupportDeskTab
+              shops={shops}
+              tickets={supportTickets}
+              auditLogs={emailAuditLogs}
+              onUpdateTicket={
+                onUpdateSupportTicket || (async () => {})
+              }
+              onApproveEmailChange={(ticket) => {
+                const matched = shops.find(
+                  (s) => s.id === ticket.storeId || s.slug === ticket.storeSlug
+                );
+                if (!matched) return;
+                const currentOwnerEmail =
+                  ownerBySlug.get(matched.slug)?.email || matched.ownerEmail || ticket.ownerEmail;
+                setEmailModalTarget({
+                  shop: matched,
+                  currentEmail: currentOwnerEmail,
+                  initialNewEmail: ticket.requestedNewEmail || '',
+                  initialReason: `Approved from Support Ticket #${ticket.ticketCode}`,
+                });
+              }}
+            />
+          )}
+
           {adminTab === 'settings' && (
             <AdminSiteSettingsTab
               siteSettings={siteSettings}
@@ -1168,8 +1230,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     onClick={() => openEditModal(shop)}
                                     className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-50 cursor-pointer"
                                     aria-label={`Edit ${shop.name}`}
+                                    title={`Edit ${shop.name}`}
                                   >
                                     <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEmailModalTarget({
+                                        shop,
+                                        currentEmail: owner?.email || shop.ownerEmail || '',
+                                      })
+                                    }
+                                    className="inline-flex items-center justify-center rounded-md border border-[#FED7AA] bg-[#FFF5EB] p-1.5 text-[#FF6B00] hover:bg-[#FFEDD5] cursor-pointer"
+                                    aria-label={`Edit email for ${shop.name}`}
+                                    title="Edit Email / Update Credentials"
+                                  >
+                                    <Mail className="w-3.5 h-3.5" />
                                   </button>
                                   <button
                                     type="button"
@@ -2151,6 +2228,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {emailModalTarget && (
+        <UpdateStoreEmailModal
+          shop={emailModalTarget.shop}
+          currentEmail={emailModalTarget.currentEmail}
+          existingShops={shops}
+          existingUsers={users}
+          initialNewEmail={emailModalTarget.initialNewEmail}
+          initialReason={emailModalTarget.initialReason}
+          onConfirm={
+            onOverrideStoreEmail ||
+            (async () => ({
+              overrideResult: {
+                ok: false,
+                mode: 'local_fallback',
+                authUpdated: false,
+                error: 'Email override handler is unavailable.',
+              },
+            }))
+          }
+          onClose={() => setEmailModalTarget(null)}
+        />
       )}
     </div>
   );

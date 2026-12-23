@@ -1,5 +1,10 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
-import { buildShopOnboardingEmail, type RenderedEmail } from '../utils/emailTemplates';
+import {
+  buildShopOnboardingEmail,
+  buildStoreEmailChangedSecurityAlertEmail,
+  buildStoreEmailUpdatedConfirmationEmail,
+  type RenderedEmail,
+} from '../utils/emailTemplates';
 
 export interface OnboardingEmailResult {
   sent: boolean;
@@ -102,4 +107,122 @@ export async function sendOnboardingWelcomeEmail(params: {
       note: 'Welcome email preview ready.',
     };
   }
+}
+
+async function invokeSendEmail(params: {
+  template: 'store_email_updated' | 'store_email_security_alert';
+  to: string;
+  rendered: RenderedEmail;
+}): Promise<OnboardingEmailResult> {
+  if (!isSupabaseConfigured || !supabase) {
+    return {
+      sent: false,
+      mode: 'preview',
+      rendered: params.rendered,
+      note: 'Preview ready (connect Supabase + Resend to send live).',
+    };
+  }
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (!sessionData?.session) {
+      return {
+        sent: false,
+        mode: 'preview',
+        rendered: params.rendered,
+        note: 'Email preview ready.',
+      };
+    }
+    const { data, error } = await supabase.functions.invoke('send-email', {
+      body: {
+        template: params.template,
+        to: params.to.trim().toLowerCase(),
+        subject: params.rendered.subject,
+        html: params.rendered.html,
+        text: params.rendered.text,
+        isEssential: true,
+      },
+    });
+    if (error || !data?.sent) {
+      return {
+        sent: false,
+        mode: 'preview',
+        rendered: params.rendered,
+        note: 'Queued in safe preview mode.',
+      };
+    }
+    return {
+      sent: true,
+      mode: 'edge_function',
+      rendered: params.rendered,
+      note: `Sent to ${params.to}.`,
+    };
+  } catch {
+    return {
+      sent: false,
+      mode: 'preview',
+      rendered: params.rendered,
+      note: 'Email preview ready.',
+    };
+  }
+}
+
+export async function sendStoreEmailUpdatedNotifications(params: {
+  shopName: string;
+  shopSlug: string;
+  oldEmail: string;
+  newEmail: string;
+  tempPassword?: string;
+  reason?: string;
+  supportEmail?: string;
+  origin?: string;
+}): Promise<{
+  newEmailResult: OnboardingEmailResult;
+  oldEmailResult: OnboardingEmailResult | null;
+}> {
+  const baseOrigin = (
+    params.origin ||
+    (typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.app')
+  ).replace(/\/+$/, '');
+  const supportEmail = params.supportEmail || 'snaporder.support@gmail.com';
+
+  const newRendered = buildStoreEmailUpdatedConfirmationEmail(
+    {
+      shopName: params.shopName,
+      shopSlug: params.shopSlug,
+      newEmail: params.newEmail,
+      ownerLoginUrl: `${baseOrigin}/${params.shopSlug}/login`,
+      tempPassword: params.tempPassword,
+      reason: params.reason,
+      supportEmail,
+    },
+    { siteUrl: baseOrigin }
+  );
+
+  const newEmailResult = await invokeSendEmail({
+    template: 'store_email_updated',
+    to: params.newEmail,
+    rendered: newRendered,
+  });
+
+  let oldEmailResult: OnboardingEmailResult | null = null;
+  if (params.oldEmail && params.oldEmail.includes('@')) {
+    const oldRendered = buildStoreEmailChangedSecurityAlertEmail(
+      {
+        shopName: params.shopName,
+        shopSlug: params.shopSlug,
+        oldEmail: params.oldEmail,
+        newEmail: params.newEmail,
+        reason: params.reason,
+        supportEmail,
+      },
+      { siteUrl: baseOrigin }
+    );
+    oldEmailResult = await invokeSendEmail({
+      template: 'store_email_security_alert',
+      to: params.oldEmail,
+      rendered: oldRendered,
+    });
+  }
+
+  return { newEmailResult, oldEmailResult };
 }

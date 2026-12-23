@@ -11,7 +11,9 @@ type EmailTemplateName =
   | 'order_delivered'
   | 'order_invoice'
   | 'shop_onboarding'
-  | 'subscription_receipt';
+  | 'subscription_receipt'
+  | 'store_email_updated'
+  | 'store_email_security_alert';
 
 const NON_ESSENTIAL_TEMPLATES = new Set<EmailTemplateName>(['order_delivered']);
 

@@ -1,19 +1,28 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  Check,
+  CheckCircle2,
+  Copy,
   CreditCard,
   ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
   LayoutDashboard,
   LayoutGrid,
   List,
   LogOut,
+  Mail,
   Megaphone,
   Menu,
+  MessageCircle,
   Palette,
   Pause,
   Pencil,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   Settings,
@@ -41,6 +50,18 @@ import type {
   SubscriptionPlanRecord,
 } from '../types';
 import { isSupabaseConfigured } from '../lib/supabase';
+import type { OnboardingEmailResult } from '../services/emailService';
+import {
+  buildGmailComposeUrl,
+  buildWelcomeCredentialsText,
+  buildWelcomeWhatsAppUrl,
+  formatFullShopAddress,
+  generateTempPassword,
+  normalizeIndianMobile,
+  normalizePincode,
+  validateAdminNewStoreForm,
+  type WelcomeKitDetails,
+} from '../utils/adminOnboarding';
 import { upsertShopOwnerUser } from '../utils/auth';
 import {
   formatINR,
@@ -75,7 +96,24 @@ interface AdminDashboardProps {
   onRefreshAccounts?: () => Promise<void>;
   onAssignShopOwner?: (shopId: string, ownerEmail: string) => Promise<{ error?: string }>;
   onSignOut: () => void;
-  onAddShop: (shop: Shop, ownerEmailToAssign?: string) => void;
+  onAddShop: (
+    shop: Shop,
+    ownerEmailToAssign?: string,
+    onboardingMeta?: {
+      ownerName: string;
+      ownerEmail: string;
+      tempPassword: string;
+      categoryLabel: string;
+      registeredAddress: string;
+      mobileNumber: string;
+    }
+  ) => Promise<{
+    ok: boolean;
+    shop?: Shop;
+    emailResult?: OnboardingEmailResult;
+    authNotice?: string;
+    error?: string;
+  }> | void;
   onUpdateShop: (shop: Shop) => void;
   onDeleteShop: (shopId: string) => void;
   onSaveSubscriptionPlan: (plan: SubscriptionPlanRecord) => void;
@@ -101,6 +139,10 @@ interface ShopFormState {
   phoneWhatsApp: string;
   upiId: string;
   address: string;
+  streetAddress: string;
+  area: string;
+  city: string;
+  pincode: string;
   themeId: string;
   themeColor: string;
   accentColor: string;
@@ -111,6 +153,7 @@ interface ShopFormState {
   ownerName: string;
   ownerEmail: string;
   ownerPassword: string;
+  consentChecked: boolean;
 }
 
 const EMPTY_FORM: ShopFormState = {
@@ -123,6 +166,10 @@ const EMPTY_FORM: ShopFormState = {
   phoneWhatsApp: '',
   upiId: '',
   address: '',
+  streetAddress: '',
+  area: '',
+  city: '',
+  pincode: '',
   themeId: 'retail-fresh-market',
   themeColor: '#0C831F',
   accentColor: '#16A34A',
@@ -133,6 +180,7 @@ const EMPTY_FORM: ShopFormState = {
   ownerName: '',
   ownerEmail: '',
   ownerPassword: '',
+  consentChecked: false,
 };
 
 const NAV_ITEMS: { id: AdminTab; label: string; Icon: React.ElementType }[] = [
@@ -184,6 +232,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [confirmReset, setConfirmReset] = useState(false);
   const [form, setForm] = useState<ShopFormState>(EMPTY_FORM);
   const [formError, setFormError] = useState('');
+  const [formTouched, setFormTouched] = useState(false);
+  const [showTempPassword, setShowTempPassword] = useState(true);
+  const [creatingStore, setCreatingStore] = useState(false);
+  const [welcomeKit, setWelcomeKit] = useState<{
+    details: WelcomeKitDetails;
+    emailResult?: OnboardingEmailResult;
+    authNotice?: string;
+  } | null>(null);
+  const [emailPreviewOpen, setEmailPreviewOpen] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<'creds' | 'password' | 'email' | null>(null);
 
   useEffect(() => {
     setAdminTab(initialTab);
@@ -250,8 +308,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       ...EMPTY_FORM,
       plan: defaultPlan?.billingCycle || 'trial',
       planId: defaultPlan?.id || '',
+      ownerPassword: generateTempPassword(),
+      consentChecked: false,
     });
     setFormError('');
+    setFormTouched(false);
+    setShowTempPassword(true);
+    setWelcomeKit(null);
+    setEmailPreviewOpen(false);
+    setCopiedKey(null);
     setModalOpen(true);
   };
 
@@ -269,6 +334,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       phoneWhatsApp: shop.phoneWhatsApp,
       upiId: shop.upiId,
       address: shop.address,
+      streetAddress: shop.address,
+      area: shop.area || '',
+      city: shop.city || '',
+      pincode: shop.pincode || '',
       themeId: resolvedTheme.id,
       themeColor: resolvedTheme.primaryColor,
       accentColor: resolvedTheme.accentColor,
@@ -277,17 +346,88 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       cardStyle: resolvedTheme.cardStyle,
       tableCount: shop.tableCount,
       ownerName: owner?.name || '',
-      ownerEmail: owner?.email || '',
+      ownerEmail: owner?.email || shop.ownerEmail || '',
       ownerPassword: '',
+      consentChecked: true,
     });
     setFormError('');
+    setFormTouched(false);
+    setWelcomeKit(null);
+    setEmailPreviewOpen(false);
     setModalOpen(true);
+  };
+
+  const createValidation = useMemo(
+    () =>
+      form.id
+        ? { valid: true, fieldErrors: {} as ReturnType<typeof validateAdminNewStoreForm>['fieldErrors'] }
+        : validateAdminNewStoreForm(
+            {
+              name: form.name,
+              slug: form.slug,
+              businessType: form.businessType,
+              phoneWhatsApp: form.phoneWhatsApp,
+              upiId: form.upiId,
+              streetAddress: form.streetAddress,
+              area: form.area,
+              city: form.city,
+              pincode: form.pincode,
+              ownerName: form.ownerName,
+              ownerEmail: form.ownerEmail,
+              tempPassword: form.ownerPassword,
+              consentChecked: form.consentChecked,
+            },
+            shops,
+            users
+          ),
+    [form, shops, users]
+  );
+
+  const showFieldError = (key: keyof typeof createValidation.fieldErrors): string | undefined => {
+    if (form.id) return undefined;
+    const msg = createValidation.fieldErrors[key];
+    if (!msg) return undefined;
+    if (formTouched) return msg;
+    const rawMap: Record<string, string> = {
+      name: form.name,
+      slug: form.slug,
+      phoneWhatsApp: form.phoneWhatsApp,
+      upiId: form.upiId,
+      streetAddress: form.streetAddress,
+      area: form.area,
+      city: form.city,
+      pincode: form.pincode,
+      ownerName: form.ownerName,
+      ownerEmail: form.ownerEmail,
+      tempPassword: form.ownerPassword,
+    };
+    return key === 'consentChecked' ? undefined : rawMap[key] ? msg : undefined;
+  };
+
+  const copyTextWithFeedback = async (value: string, key: 'creds' | 'password' | 'email') => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError('');
+    setFormTouched(true);
+
     const cleanName = form.name.trim();
     const cleanSlug = normalizeSlug(form.slug || cleanName);
+
+    if (!form.id && !createValidation.valid) {
+      const firstErr = Object.values(createValidation.fieldErrors).find(Boolean);
+      setFormError(firstErr || 'Please fix the highlighted fields before creating the store.');
+      return;
+    }
+
     if (!cleanName) {
       setFormError('Store name is required.');
       return;
@@ -302,7 +442,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setFormError(`The slug "${cleanSlug}" is already assigned to ${duplicate.name}.`);
       return;
     }
-    if (!isValidPhone(form.phoneWhatsApp)) {
+    const cleanPhone = normalizeIndianMobile(form.phoneWhatsApp);
+    if (!isValidPhone(cleanPhone)) {
       setFormError('Enter a valid 10-digit WhatsApp phone number.');
       return;
     }
@@ -313,38 +454,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
 
     const existingShop = form.id ? shops.find((s) => s.id === form.id) : undefined;
-    const ownerEmailTrimmed = form.ownerEmail.trim();
+    const ownerEmailTrimmed = form.ownerEmail.trim().toLowerCase();
     const ownerNameTrimmed = form.ownerName.trim();
     const ownerPasswordTrimmed = form.ownerPassword.trim();
 
-    // Only mutate local demo users when Supabase is NOT configured
-    let nextUsers: AuthUser[] | null = null;
-    if (!isSupabaseConfigured) {
-      if (ownerEmailTrimmed || ownerPasswordTrimmed) {
-        const ownerResult = upsertShopOwnerUser(users, {
-          name: ownerNameTrimmed || `${cleanName} Owner`,
-          email: ownerEmailTrimmed,
-          password: ownerPasswordTrimmed || undefined,
-          shopSlug: cleanSlug,
-          previousShopSlug: existingShop?.slug,
-        });
-        if (ownerResult.error || !ownerResult.users) {
-          setFormError(ownerResult.error || 'Could not save owner login credentials.');
-          return;
-        }
-        nextUsers = ownerResult.users;
-      } else if (existingShop && existingShop.slug !== cleanSlug) {
-        const existingOwner = ownerBySlug.get(existingShop.slug);
-        if (existingOwner) {
-          nextUsers = users.map((u) =>
-            u.id === existingOwner.id ? { ...u, shopSlug: cleanSlug } : u
-          );
-        }
-      }
-    }
-
     if (form.id) {
       if (!existingShop) return;
+      let nextUsers: AuthUser[] | null = null;
+      if (!isSupabaseConfigured) {
+        if (ownerEmailTrimmed || ownerPasswordTrimmed) {
+          const ownerResult = upsertShopOwnerUser(users, {
+            name: ownerNameTrimmed || `${cleanName} Owner`,
+            email: ownerEmailTrimmed,
+            password: ownerPasswordTrimmed || undefined,
+            shopSlug: cleanSlug,
+            previousShopSlug: existingShop.slug,
+          });
+          if (ownerResult.error || !ownerResult.users) {
+            setFormError(ownerResult.error || 'Could not save owner login credentials.');
+            return;
+          }
+          nextUsers = ownerResult.users;
+        } else if (existingShop.slug !== cleanSlug) {
+          const existingOwner = ownerBySlug.get(existingShop.slug);
+          if (existingOwner) {
+            nextUsers = users.map((u) =>
+              u.id === existingOwner.id ? { ...u, shopSlug: cleanSlug } : u
+            );
+          }
+        }
+      }
+
       const selectedPlanRec = subscriptionPlans.find((p) => p.id === form.planId);
       onUpdateShop({
         ...existingShop,
@@ -354,9 +494,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         businessType: form.businessType,
         plan: selectedPlanRec?.billingCycle || form.plan,
         planId: selectedPlanRec?.id || form.planId || undefined,
-        phoneWhatsApp: form.phoneWhatsApp.trim(),
+        ownerEmail: ownerEmailTrimmed || existingShop.ownerEmail,
+        ownerPhone: cleanPhone,
+        phoneWhatsApp: cleanPhone,
         upiId: form.upiId.trim(),
         address: form.address.trim(),
+        area: form.area.trim() || existingShop.area,
+        city: form.city.trim() || existingShop.city,
+        pincode: form.pincode.trim() || existingShop.pincode,
         themeColor: form.themeColor,
         themeId: form.themeId,
         heroImageUrl: form.bannerUrl.trim() || existingShop.heroImageUrl,
@@ -378,7 +523,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
       if (isSupabaseConfigured && onAssignShopOwner) {
         const prevOwnerEmail = ownerBySlug.get(existingShop.slug)?.email || '';
-        if (ownerEmailTrimmed.toLowerCase() !== prevOwnerEmail.toLowerCase()) {
+        if (ownerEmailTrimmed !== prevOwnerEmail.toLowerCase()) {
           const assignRes = await onAssignShopOwner(existingShop.id, ownerEmailTrimmed);
           if (assignRes.error) {
             setFormError(assignRes.error);
@@ -386,62 +531,129 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           }
         }
       }
-    } else {
-      const selectedPlanRec = subscriptionPlans.find((p) => p.id === form.planId);
-      const newShop: Shop = {
-        id: `shop-${Date.now()}`,
-        slug: cleanSlug,
-        name: cleanName,
-        tagline:
-          form.tagline.trim() ||
-          (form.businessType === 'restaurant'
-            ? 'Freshly prepared meals & direct table ordering'
-            : 'Neighborhood essentials delivered fast'),
-        businessType: form.businessType,
-        themeColor: form.themeColor,
-        themeId: form.themeId,
-        heroImageUrl: form.bannerUrl.trim() || undefined,
-        themeConfig: {
-          primaryColor: form.themeColor,
-          accentColor: form.accentColor,
-          bannerUrl: form.bannerUrl.trim() || undefined,
-          bannerHeadline: form.bannerHeadline.trim() || undefined,
-          cardStyle: form.cardStyle,
-        },
-        phoneWhatsApp: form.phoneWhatsApp.trim(),
-        upiId: form.upiId.trim() || `${cleanSlug}@upi`,
-        address: form.address.trim() || 'Main Market Road',
-        isOpen: true,
-        status: 'active',
-        plan: selectedPlanRec?.billingCycle || form.plan,
-        planId: selectedPlanRec?.id || undefined,
-        planExpiresAt: addDaysIso(selectedPlanRec?.durationDays || 14),
-        tableCount: form.businessType === 'restaurant' ? Math.max(1, form.tableCount || 6) : 0,
-        deliverySettings: {
-          minOrderAmount: form.businessType === 'restaurant' ? 200 : 150,
-          freeDeliveryAbove: 500,
-          deliveryFeeBelowThreshold: 30,
-          homeDeliveryEnabled: true,
-          selfPickupEnabled: true,
-          dineInEnabled: form.businessType === 'restaurant',
-          estimatedTimeMinutes: 25,
-        },
-        loyaltySettings: {
-          enabled: true,
-          pointsPer100: 5,
-          pointValueInr: 1,
-          minPointsToRedeem: 20,
-          maxRedeemPercent: 20,
-        },
-        createdAt: new Date().toISOString(),
-      };
-      onAddShop(newShop, isSupabaseConfigured ? ownerEmailTrimmed || undefined : undefined);
+      if (nextUsers) {
+        onUsersChange(nextUsers);
+      }
+      setModalOpen(false);
+      return;
     }
 
-    if (nextUsers) {
-      onUsersChange(nextUsers);
+    // Create mode: strict onboarding flow with mandatory fields + temp password + welcome kit
+    const fullAddress = formatFullShopAddress({
+      streetAddress: form.streetAddress,
+      area: form.area,
+      city: form.city,
+      pincode: normalizePincode(form.pincode),
+    });
+    const categoryLabel = form.businessType === 'restaurant' ? 'Restaurant / Cafe' : 'Retail Shop';
+    const selectedPlanRec = subscriptionPlans.find((p) => p.id === form.planId);
+    const newShop: Shop = {
+      id: `shop-${Date.now()}`,
+      slug: cleanSlug,
+      name: cleanName,
+      tagline:
+        form.tagline.trim() ||
+        (form.businessType === 'restaurant'
+          ? 'Freshly prepared meals & direct table ordering'
+          : 'Neighborhood essentials delivered fast'),
+      businessType: form.businessType,
+      themeColor: form.themeColor,
+      themeId: form.themeId,
+      heroImageUrl: form.bannerUrl.trim() || undefined,
+      themeConfig: {
+        primaryColor: form.themeColor,
+        accentColor: form.accentColor,
+        bannerUrl: form.bannerUrl.trim() || undefined,
+        bannerHeadline: form.bannerHeadline.trim() || undefined,
+        cardStyle: form.cardStyle,
+      },
+      ownerEmail: ownerEmailTrimmed,
+      ownerPhone: cleanPhone,
+      phoneWhatsApp: cleanPhone,
+      upiId: form.upiId.trim() || `${cleanSlug}@upi`,
+      address: fullAddress,
+      area: form.area.trim(),
+      city: form.city.trim(),
+      pincode: normalizePincode(form.pincode),
+      mustChangePassword: true,
+      isOpen: true,
+      status: 'active',
+      plan: selectedPlanRec?.billingCycle || form.plan,
+      planId: selectedPlanRec?.id || undefined,
+      planExpiresAt: addDaysIso(selectedPlanRec?.durationDays || 14),
+      enableTableOrdering: form.businessType === 'restaurant',
+      tableCount: form.businessType === 'restaurant' ? Math.max(1, form.tableCount || 6) : 0,
+      deliverySettings: {
+        minOrderAmount: form.businessType === 'restaurant' ? 200 : 150,
+        freeDeliveryAbove: 500,
+        deliveryFeeBelowThreshold: 30,
+        homeDeliveryEnabled: true,
+        selfPickupEnabled: true,
+        dineInEnabled: form.businessType === 'restaurant',
+        estimatedTimeMinutes: 25,
+      },
+      loyaltySettings: {
+        enabled: true,
+        pointsPer100: 5,
+        pointValueInr: 1,
+        minPointsToRedeem: 20,
+        maxRedeemPercent: 20,
+      },
+      createdAt: new Date().toISOString(),
+    };
+
+    if (!isSupabaseConfigured) {
+      const ownerResult = upsertShopOwnerUser(users, {
+        name: ownerNameTrimmed,
+        email: ownerEmailTrimmed,
+        password: ownerPasswordTrimmed,
+        shopSlug: cleanSlug,
+        mustChangePassword: true,
+      });
+      if (ownerResult.error || !ownerResult.users) {
+        setFormError(ownerResult.error || 'Could not create owner login credentials.');
+        return;
+      }
+      onUsersChange(ownerResult.users);
     }
-    setModalOpen(false);
+
+    setCreatingStore(true);
+    try {
+      const createRes = await onAddShop(newShop, ownerEmailTrimmed, {
+        ownerName: ownerNameTrimmed,
+        ownerEmail: ownerEmailTrimmed,
+        tempPassword: ownerPasswordTrimmed,
+        categoryLabel,
+        registeredAddress: fullAddress,
+        mobileNumber: cleanPhone,
+      });
+
+      if (createRes && !createRes.ok) {
+        setFormError(createRes.error || 'Could not create store.');
+        return;
+      }
+
+      const origin = typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.app';
+      const savedSlug = createRes?.shop?.slug || cleanSlug;
+      setWelcomeKit({
+        details: {
+          shopName: cleanName,
+          shopSlug: savedSlug,
+          categoryLabel,
+          ownerName: ownerNameTrimmed,
+          ownerEmail: ownerEmailTrimmed,
+          mobileNumber: cleanPhone,
+          registeredAddress: fullAddress,
+          tempPassword: ownerPasswordTrimmed,
+          storefrontUrl: `${origin}/${savedSlug}`,
+          ownerLoginUrl: `${origin}/${savedSlug}/login`,
+        },
+        emailResult: createRes?.emailResult,
+        authNotice: createRes?.authNotice,
+      });
+    } finally {
+      setCreatingStore(false);
+    }
   };
 
   const toggleStatus = (shop: Shop) => {
@@ -1033,11 +1245,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6">
             <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-100">
               <h2 id="shop-modal-title" className="text-lg font-bold text-slate-900">
-                {form.id ? 'Edit Store' : 'Add New Store / Restaurant'}
+                {welcomeKit
+                  ? 'Store Created — Welcome Kit'
+                  : form.id
+                    ? 'Edit Store'
+                    : 'Add New Store / Restaurant'}
               </h2>
               <button
                 type="button"
-                onClick={() => setModalOpen(false)}
+                onClick={() => {
+                  setModalOpen(false);
+                  setEmailPreviewOpen(false);
+                }}
                 aria-label="Close modal"
                 className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100 cursor-pointer"
               >
@@ -1045,7 +1264,230 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+            {welcomeKit ? (
+              <div className="mt-5 space-y-5" data-testid="admin-welcome-kit">
+                <div className="rounded-2xl bg-[#ECFDF5] border border-[#A7F3D0] p-4 flex items-start gap-3">
+                  <CheckCircle2 className="w-6 h-6 text-[#0C831F] shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-base font-bold text-[#065F46]">
+                      {welcomeKit.details.shopName} is live!
+                    </h3>
+                    <p className="text-xs text-[#065F46] mt-0.5 leading-relaxed">
+                      {welcomeKit.emailResult?.note ||
+                        'Branded Welcome Email & onboarding credentials are ready below.'}
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                          welcomeKit.emailResult?.sent
+                            ? 'bg-[#0C831F] text-white'
+                            : 'bg-amber-100 text-amber-800 border border-amber-200'
+                        }`}
+                      >
+                        <Mail className="w-3 h-3" aria-hidden="true" />
+                        {welcomeKit.emailResult?.sent
+                          ? 'Welcome Email Sent'
+                          : 'Email Preview Ready'}
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-white border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-[#065F46]">
+                        <KeyRound className="w-3 h-3" aria-hidden="true" />
+                        Password Change Forced on 1st Login
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {welcomeKit.authNotice && (
+                  <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900 leading-relaxed">
+                    {welcomeKit.authNotice}
+                  </div>
+                )}
+
+                {/* One-time Credentials Box */}
+                <div className="rounded-2xl border border-slate-200 bg-[#F9FAFB] p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                      One-Time Onboarding Credentials
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyTextWithFeedback(
+                          buildWelcomeCredentialsText(welcomeKit.details),
+                          'creds'
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      {copiedKey === 'creds' ? (
+                        <Check className="w-3.5 h-3.5 text-[#0C831F]" aria-hidden="true" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                      {copiedKey === 'creds' ? 'Copied!' : 'Copy Credentials'}
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <span className="text-slate-500 block">Live Store URL</span>
+                      <a
+                        href={welcomeKit.details.storefrontUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-mono font-semibold text-[#FF6B00] hover:underline break-all"
+                      >
+                        {welcomeKit.details.storefrontUrl}
+                      </a>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Owner Login URL</span>
+                      <a
+                        href={welcomeKit.details.ownerLoginUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-mono font-semibold text-slate-900 hover:underline break-all"
+                      >
+                        {welcomeKit.details.ownerLoginUrl}
+                      </a>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Owner Email</span>
+                      <span className="font-mono font-semibold text-slate-900 break-all">
+                        {welcomeKit.details.ownerEmail}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Temporary Password</span>
+                      <div className="flex items-center gap-1.5 mt-0.5">
+                        <span className="font-mono font-bold text-slate-900 bg-white border border-slate-200 px-2 py-0.5 rounded-md">
+                          {showTempPassword
+                            ? welcomeKit.details.tempPassword
+                            : '•••••••••••'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowTempPassword((v) => !v)}
+                          aria-label={showTempPassword ? 'Hide password' : 'Show password'}
+                          className="p-1 text-slate-500 hover:text-slate-800 cursor-pointer"
+                        >
+                          {showTempPassword ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copyTextWithFeedback(welcomeKit.details.tempPassword, 'password')
+                          }
+                          aria-label="Copy temporary password"
+                          className="p-1 text-slate-500 hover:text-[#0C831F] cursor-pointer"
+                        >
+                          {copiedKey === 'password' ? (
+                            <Check className="w-3.5 h-3.5 text-[#0C831F]" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Action Buttons: WhatsApp + Email Preview / Copy / Gmail */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <a
+                    href={buildWelcomeWhatsAppUrl(welcomeKit.details)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0C831F] hover:bg-[#096918] px-4 py-2.5 text-xs sm:text-sm font-bold text-white transition-colors"
+                  >
+                    <MessageCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Send Welcome Details on WhatsApp</span>
+                  </a>
+                  <a
+                    href={buildGmailComposeUrl({
+                      to: welcomeKit.details.ownerEmail,
+                      subject:
+                        welcomeKit.emailResult?.rendered.subject ||
+                        `Welcome to SnapOrder — ${welcomeKit.details.shopName} is live!`,
+                      body:
+                        welcomeKit.emailResult?.rendered.text ||
+                        buildWelcomeCredentialsText(welcomeKit.details),
+                    })}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#FF6B00] hover:bg-[#E65A00] px-4 py-2.5 text-xs sm:text-sm font-bold text-white transition-colors"
+                  >
+                    <Mail className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Open in Gmail</span>
+                  </a>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {welcomeKit.emailResult?.rendered && (
+                      <button
+                        type="button"
+                        onClick={() => setEmailPreviewOpen((v) => !v)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                        {emailPreviewOpen ? 'Hide Email Preview' : 'Preview Email'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyTextWithFeedback(
+                          welcomeKit.emailResult?.rendered.text ||
+                            buildWelcomeCredentialsText(welcomeKit.details),
+                          'email'
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      {copiedKey === 'email' ? (
+                        <Check className="w-3.5 h-3.5 text-[#0C831F]" aria-hidden="true" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                      {copiedKey === 'email' ? 'Email Body Copied' : 'Copy Email Body'}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalOpen(false);
+                      setEmailPreviewOpen(false);
+                    }}
+                    className="rounded-lg bg-slate-900 px-5 py-2 text-xs font-bold text-white hover:bg-slate-800 cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
+
+                {emailPreviewOpen && welcomeKit.emailResult?.rendered.html && (
+                  <div className="rounded-xl border border-slate-200 overflow-hidden bg-slate-50">
+                    <div className="px-3 py-2 bg-slate-100 border-b border-slate-200 text-[11px] font-semibold text-slate-700 flex items-center justify-between gap-2">
+                      <span className="truncate">
+                        Subject: {welcomeKit.emailResult.rendered.subject}
+                      </span>
+                      <span className="text-slate-500 shrink-0">Sandboxed Preview</span>
+                    </div>
+                    <iframe
+                      title="Welcome Email Preview"
+                      sandbox=""
+                      srcDoc={welcomeKit.emailResult.rendered.html}
+                      className="w-full h-[420px] bg-white border-0"
+                    />
+                  </div>
+                )}
+              </div>
+            ) : (
+              <form onSubmit={handleSubmit} className="mt-4 space-y-4">
               {formError && (
                 <div role="alert" className="rounded-lg bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-700">
                   {formError}
@@ -1071,8 +1513,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       }));
                     }}
                     placeholder="e.g. Gupta Sweets"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
+                    className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00] ${
+                      showFieldError('name') ? 'border-red-300 bg-red-50/40' : 'border-slate-200'
+                    }`}
                   />
+                  {showFieldError('name') && (
+                    <p className="mt-1 text-[11px] font-medium text-red-600">{showFieldError('name')}</p>
+                  )}
                 </div>
 
                 <div>
@@ -1086,11 +1533,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     value={form.slug}
                     onChange={(e) => setForm((prev) => ({ ...prev, slug: normalizeSlug(e.target.value) }))}
                     placeholder="gupta-sweets"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
+                    className={`w-full rounded-lg border px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00] ${
+                      showFieldError('slug') ? 'border-red-300 bg-red-50/40' : 'border-slate-200'
+                    }`}
                   />
-                  <span className="block mt-1 text-[11px] font-mono text-slate-400">
-                    /{form.slug || 'your-slug'}
-                  </span>
+                  {showFieldError('slug') ? (
+                    <p className="mt-1 text-[11px] font-medium text-red-600">{showFieldError('slug')}</p>
+                  ) : (
+                    <span className="block mt-1 text-[11px] font-mono text-slate-400">
+                      /{form.slug || 'your-slug'}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -1309,17 +1762,35 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label htmlFor="shop-phone" className="block text-xs font-semibold text-slate-700 mb-1">
-                    WhatsApp Number *
+                    Mobile / WhatsApp Number *
                   </label>
                   <input
                     id="shop-phone"
                     type="tel"
                     required
                     value={form.phoneWhatsApp}
-                    onChange={(e) => setForm((prev) => ({ ...prev, phoneWhatsApp: e.target.value }))}
-                    placeholder="9876543210"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        phoneWhatsApp: e.target.value,
+                      }))
+                    }
+                    onBlur={() =>
+                      setForm((prev) => ({
+                        ...prev,
+                        phoneWhatsApp: normalizeIndianMobile(prev.phoneWhatsApp),
+                      }))
+                    }
+                    placeholder="9876543210 (or +91...)"
+                    className={`w-full rounded-lg border px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00] ${
+                      showFieldError('phoneWhatsApp') ? 'border-red-300 bg-red-50/40' : 'border-slate-200'
+                    }`}
                   />
+                  {showFieldError('phoneWhatsApp') && (
+                    <p className="mt-1 text-[11px] font-medium text-red-600">
+                      {showFieldError('phoneWhatsApp')}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label htmlFor="shop-upi" className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1331,24 +1802,129 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     value={form.upiId}
                     onChange={(e) => setForm((prev) => ({ ...prev, upiId: e.target.value }))}
                     placeholder="store@okaxis"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
+                    className={`w-full rounded-lg border px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00] ${
+                      showFieldError('upiId') ? 'border-red-300 bg-red-50/40' : 'border-slate-200'
+                    }`}
                   />
+                  {showFieldError('upiId') && (
+                    <p className="mt-1 text-[11px] font-medium text-red-600">
+                      {showFieldError('upiId')}
+                    </p>
+                  )}
                 </div>
               </div>
 
-              <div>
-                <label htmlFor="shop-address" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Address
-                </label>
-                <input
-                  id="shop-address"
-                  type="text"
-                  value={form.address}
-                  onChange={(e) => setForm((prev) => ({ ...prev, address: e.target.value }))}
-                  placeholder="Shop 5, Sector 18 Market"
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
-                />
-              </div>
+              {form.id ? (
+                <div>
+                  <label htmlFor="shop-address" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Address
+                  </label>
+                  <input
+                    id="shop-address"
+                    type="text"
+                    value={form.address}
+                    onChange={(e) => setForm((prev) => ({ ...prev, address: e.target.value }))}
+                    placeholder="Shop 5, Sector 18 Market"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
+                  />
+                </div>
+              ) : (
+                <div className="pt-2 border-t border-slate-100 space-y-3">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Full Shop Address *
+                  </h3>
+                  <div>
+                    <label htmlFor="shop-street" className="block text-xs font-semibold text-slate-700 mb-1">
+                      Street / Shop No. *
+                    </label>
+                    <input
+                      id="shop-street"
+                      type="text"
+                      required
+                      value={form.streetAddress}
+                      onChange={(e) => setForm((prev) => ({ ...prev, streetAddress: e.target.value }))}
+                      placeholder="Shop 12, Sector 18 Market"
+                      className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00] ${
+                        showFieldError('streetAddress') ? 'border-red-300 bg-red-50/40' : 'border-slate-200'
+                      }`}
+                    />
+                    {showFieldError('streetAddress') && (
+                      <p className="mt-1 text-[11px] font-medium text-red-600">
+                        {showFieldError('streetAddress')}
+                      </p>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label htmlFor="shop-area" className="block text-xs font-semibold text-slate-700 mb-1">
+                        Area / Locality *
+                      </label>
+                      <input
+                        id="shop-area"
+                        type="text"
+                        required
+                        value={form.area}
+                        onChange={(e) => setForm((prev) => ({ ...prev, area: e.target.value }))}
+                        placeholder="Indiranagar"
+                        className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00] ${
+                          showFieldError('area') ? 'border-red-300 bg-red-50/40' : 'border-slate-200'
+                        }`}
+                      />
+                      {showFieldError('area') && (
+                        <p className="mt-1 text-[11px] font-medium text-red-600">
+                          {showFieldError('area')}
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <label htmlFor="shop-city" className="block text-xs font-semibold text-slate-700 mb-1">
+                        City *
+                      </label>
+                      <input
+                        id="shop-city"
+                        type="text"
+                        required
+                        value={form.city}
+                        onChange={(e) => setForm((prev) => ({ ...prev, city: e.target.value }))}
+                        placeholder="Bengaluru"
+                        className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00] ${
+                          showFieldError('city') ? 'border-red-300 bg-red-50/40' : 'border-slate-200'
+                        }`}
+                      />
+                      {showFieldError('city') && (
+                        <p className="mt-1 text-[11px] font-medium text-red-600">
+                          {showFieldError('city')}
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <label htmlFor="shop-pincode" className="block text-xs font-semibold text-slate-700 mb-1">
+                        Pincode *
+                      </label>
+                      <input
+                        id="shop-pincode"
+                        type="text"
+                        required
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={form.pincode}
+                        onChange={(e) =>
+                          setForm((prev) => ({ ...prev, pincode: normalizePincode(e.target.value) }))
+                        }
+                        placeholder="560038"
+                        className={`w-full rounded-lg border px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00] ${
+                          showFieldError('pincode') ? 'border-red-300 bg-red-50/40' : 'border-slate-200'
+                        }`}
+                      />
+                      {showFieldError('pincode') && (
+                        <p className="mt-1 text-[11px] font-medium text-red-600">
+                          {showFieldError('pincode')}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {form.businessType === 'restaurant' && (
                 <div>
@@ -1370,15 +1946,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="pt-4 border-t border-slate-100 space-y-3">
                 <div>
                   <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                    {isSupabaseConfigured ? 'Assign Store Owner (Supabase Auth)' : 'Owner Login Credentials'}
+                    {form.id
+                      ? isSupabaseConfigured
+                        ? 'Assign Store Owner (Supabase Auth)'
+                        : 'Owner Login Credentials'
+                      : 'Owner Account & Temporary Password *'}
                   </h3>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    {isSupabaseConfigured
-                      ? 'Enter the email of an existing Supabase Auth user to link them as this store owner (leave blank for unassigned).'
-                      : 'Public registration is disabled. Assign an email & password so the store owner can sign in.'}
+                    {form.id
+                      ? isSupabaseConfigured
+                        ? 'Enter the email of an existing Supabase Auth user to link them as this store owner.'
+                        : 'Update owner name, email, or reset password.'
+                      : 'A strong temporary password is generated automatically. The owner will be forced to change it on first login.'}
                   </p>
                 </div>
-                {isSupabaseConfigured ? (
+
+                {form.id && isSupabaseConfigured ? (
                   <div>
                     <label htmlFor="owner-email" className="block text-xs font-semibold text-slate-700 mb-1">
                       Owner Account Email
@@ -1405,50 +1988,116 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label htmlFor="owner-name" className="block text-xs font-semibold text-slate-700 mb-1">
-                          Owner Name
+                          Owner Full Name {!form.id && '*'}
                         </label>
                         <input
                           id="owner-name"
                           type="text"
+                          required={!form.id}
                           value={form.ownerName}
                           onChange={(e) => setForm((prev) => ({ ...prev, ownerName: e.target.value }))}
                           placeholder="e.g. Vikram Gupta"
-                          className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
+                          className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00] ${
+                            showFieldError('ownerName') ? 'border-red-300 bg-red-50/40' : 'border-slate-200'
+                          }`}
                         />
+                        {showFieldError('ownerName') && (
+                          <p className="mt-1 text-[11px] font-medium text-red-600">
+                            {showFieldError('ownerName')}
+                          </p>
+                        )}
                       </div>
                       <div>
                         <label htmlFor="owner-email" className="block text-xs font-semibold text-slate-700 mb-1">
-                          Owner Email
+                          Owner Email {!form.id && '*'}
                         </label>
                         <input
                           id="owner-email"
                           type="email"
+                          required={!form.id}
                           value={form.ownerEmail}
                           onChange={(e) => setForm((prev) => ({ ...prev, ownerEmail: e.target.value }))}
-                          placeholder="owner@yourstore.app"
-                          className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
+                          placeholder="owner@yourstore.in"
+                          className={`w-full rounded-lg border px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00] ${
+                            showFieldError('ownerEmail') ? 'border-red-300 bg-red-50/40' : 'border-slate-200'
+                          }`}
                         />
+                        {showFieldError('ownerEmail') && (
+                          <p className="mt-1 text-[11px] font-medium text-red-600">
+                            {showFieldError('ownerEmail')}
+                          </p>
+                        )}
                       </div>
                     </div>
-                    <div>
-                      <label htmlFor="owner-password" className="block text-xs font-semibold text-slate-700 mb-1">
-                        {form.id && ownerBySlug.has(shops.find((s) => s.id === form.id)?.slug || '')
-                          ? 'Reset Password (optional)'
-                          : 'Owner Password'}
-                      </label>
-                      <input
-                        id="owner-password"
-                        type="password"
-                        value={form.ownerPassword}
-                        onChange={(e) => setForm((prev) => ({ ...prev, ownerPassword: e.target.value }))}
-                        placeholder={
-                          form.id && ownerBySlug.has(shops.find((s) => s.id === form.id)?.slug || '')
-                            ? 'Leave blank to keep current password'
-                            : 'Minimum 6 characters'
-                        }
-                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
-                      />
-                    </div>
+
+                    {form.id ? (
+                      <div>
+                        <label htmlFor="owner-password" className="block text-xs font-semibold text-slate-700 mb-1">
+                          {ownerBySlug.has(shops.find((s) => s.id === form.id)?.slug || '')
+                            ? 'Reset Password (optional)'
+                            : 'Owner Password'}
+                        </label>
+                        <input
+                          id="owner-password"
+                          type="password"
+                          value={form.ownerPassword}
+                          onChange={(e) => setForm((prev) => ({ ...prev, ownerPassword: e.target.value }))}
+                          placeholder="Leave blank to keep current password"
+                          className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
+                        />
+                      </div>
+                    ) : (
+                      <div>
+                        <label htmlFor="owner-password" className="block text-xs font-semibold text-slate-700 mb-1">
+                          Temporary Password (Auto-Generated) *
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <div className="relative flex-1">
+                            <input
+                              id="owner-password"
+                              type={showTempPassword ? 'text' : 'password'}
+                              required
+                              value={form.ownerPassword}
+                              onChange={(e) =>
+                                setForm((prev) => ({ ...prev, ownerPassword: e.target.value }))
+                              }
+                              className={`w-full rounded-lg border pl-3 pr-10 py-2 text-sm font-mono font-semibold focus:outline-none focus:border-[#FF6B00] ${
+                                showFieldError('tempPassword')
+                                  ? 'border-red-300 bg-red-50/40'
+                                  : 'border-emerald-200 bg-[#ECFDF5]/60'
+                              }`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowTempPassword((v) => !v)}
+                              aria-label={showTempPassword ? 'Hide temporary password' : 'Show temporary password'}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-500 hover:text-slate-800 cursor-pointer"
+                            >
+                              {showTempPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setForm((prev) => ({ ...prev, ownerPassword: generateTempPassword() }))
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 shrink-0 cursor-pointer"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                            Regenerate
+                          </button>
+                        </div>
+                        {showFieldError('tempPassword') ? (
+                          <p className="mt-1 text-[11px] font-medium text-red-600">
+                            {showFieldError('tempPassword')}
+                          </p>
+                        ) : (
+                          <p className="mt-1 text-[11px] text-[#065F46]">
+                            <span className="font-semibold">must_change_password = true</span> — owner must replace this immediately after first sign-in.
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </>
                 )}
               </div>
@@ -1458,7 +2107,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   id="admin-owner-consent"
                   type="checkbox"
                   required
-                  defaultChecked={Boolean(form.id)}
+                  checked={form.consentChecked}
+                  onChange={(e) => setForm((prev) => ({ ...prev, consentChecked: e.target.checked }))}
                   className="mt-0.5 h-4 w-4 accent-[#FF6B00] rounded shrink-0"
                 />
                 <span className="text-[11px] leading-relaxed text-[#4B5563]">
@@ -1487,12 +2137,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="rounded-lg bg-[#FF6B00] px-5 py-2 text-sm font-semibold text-white hover:bg-[#E65A00] cursor-pointer"
+                  disabled={creatingStore || (!form.id && !createValidation.valid)}
+                  className="rounded-lg bg-[#FF6B00] px-5 py-2 text-sm font-semibold text-white hover:bg-[#E65A00] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
-                  {form.id ? 'Save Changes' : 'Create Store'}
+                  {form.id
+                    ? 'Save Changes'
+                    : creatingStore
+                      ? 'Creating Store...'
+                      : 'Create Store'}
                 </button>
               </div>
-            </form>
+              </form>
+            )}
           </div>
         </div>
       )}

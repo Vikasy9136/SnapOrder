@@ -25,6 +25,7 @@ import { UnsubscribePage } from './components/UnsubscribePage';
 import { SEED_DATABASE } from './data/seedData';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
+  clearShopMustChangePasswordInSupabase,
   computeSafeOrderTotals,
   createCampaignInSupabase,
   createProductInSupabase,
@@ -56,8 +57,10 @@ import {
   fetchSupabasePortalUsers,
   getCurrentSupabaseUser,
   hydrateSupabaseAuthUser,
+  provisionOwnerAccountAsAdmin,
   signOutFromSupabase,
   subscribeToSupabaseAuth,
+  updateSupabasePasswordWithGateClear,
 } from './services/authService';
 import type {
   AdminTab,
@@ -87,6 +90,7 @@ import {
   resetUsers,
   saveSessionUser,
   saveUsers,
+  updateUserPasswordAndClearGate,
   upsertShopOwnerUser,
 } from './utils/auth';
 import { parseAuthCallbackState } from './utils/authRedirect';
@@ -847,44 +851,156 @@ function AppContent() {
     [db.siteSettings, users, showToast]
   );
 
-  const handleAddShop = (shop: Shop, ownerEmailToAssign?: string) => {
-    setDb((prev) => ({ ...prev, shops: [shop, ...prev.shops] }));
-    if (isSupabaseConfigured) {
-      void createShopInSupabase(shop)
-        .then(async (saved) => {
-          let finalShop = saved;
-          if (ownerEmailToAssign?.trim()) {
-            const assignRes = await assignShopOwnerByEmail(saved.id, ownerEmailToAssign);
-            if (assignRes.error) {
-              showToast({
-                title: 'Store created, owner not linked',
-                description: assignRes.error,
-                variant: 'error',
-              });
-            } else {
-              finalShop = { ...saved, ownerId: assignRes.ownerId || undefined };
-              void refreshAdminAccounts();
-            }
-          }
-          setDb((prev) => ({
-            ...prev,
-            shops: prev.shops.map((s) => (s.id === shop.id ? finalShop : s)),
-          }));
-          showToast({ title: `${finalShop.name} created`, variant: 'success' });
-        })
-        .catch((err) => {
-          setDb((prev) => ({
-            ...prev,
-            shops: prev.shops.filter((s) => s.id !== shop.id),
-          }));
-          showToast({
-            title: 'Could not create store',
-            description: err instanceof Error ? err.message : 'Please try again.',
-            variant: 'error',
-          });
-        });
+  const handleAddShop = async (
+    shop: Shop,
+    ownerEmailToAssign?: string,
+    onboardingMeta?: {
+      ownerName: string;
+      ownerEmail: string;
+      tempPassword: string;
+      categoryLabel: string;
+      registeredAddress: string;
+      mobileNumber: string;
     }
+  ) => {
+    const supportEmail =
+      resolveSiteSettings(db.siteSettings).contact.supportEmail || 'snaporder.support@gmail.com';
+    let finalShop: Shop = shop;
+    let authNotice: string | undefined;
+
+    if (isSupabaseConfigured) {
+      try {
+        let saved = await createShopInSupabase(shop);
+        if (onboardingMeta?.ownerEmail && onboardingMeta.tempPassword) {
+          const provRes = await provisionOwnerAccountAsAdmin({
+            name: onboardingMeta.ownerName,
+            email: onboardingMeta.ownerEmail,
+            password: onboardingMeta.tempPassword,
+            shopSlug: saved.slug,
+          });
+          if (provRes.error) {
+            authNotice = `Supabase owner account could not be auto-created (${provRes.error}). Share these details and link the owner in Admin > Stores once signed up.`;
+          } else if (provRes.alreadyExists) {
+            authNotice =
+              'An auth account with this email already exists in Supabase. It was linked where permitted.';
+          } else if (provRes.created) {
+            authNotice =
+              'Owner auth account created in Supabase (if email confirmation is enabled, the owner should confirm their email before signing in).';
+          }
+        }
+
+        if (ownerEmailToAssign?.trim()) {
+          const assignRes = await assignShopOwnerByEmail(saved.id, ownerEmailToAssign);
+          if (!assignRes.error) {
+            saved = { ...saved, ownerId: assignRes.ownerId || undefined };
+            void refreshAdminAccounts();
+          } else if (!authNotice) {
+            authNotice = `Store created, owner link pending: ${assignRes.error}`;
+          }
+        }
+
+        finalShop = {
+          ...saved,
+          ownerEmail: shop.ownerEmail || saved.ownerEmail,
+          ownerPhone: shop.ownerPhone || saved.ownerPhone,
+          mustChangePassword: true,
+        };
+        setDb((prev) => ({ ...prev, shops: [finalShop, ...prev.shops] }));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Please try again.';
+        showToast({
+          title: 'Could not create store',
+          description: msg,
+          variant: 'error',
+        });
+        return { ok: false, error: msg };
+      }
+    } else {
+      setDb((prev) => ({ ...prev, shops: [shop, ...prev.shops] }));
+    }
+
+    let emailResult;
+    if (onboardingMeta) {
+      emailResult = await sendOnboardingWelcomeEmail({
+        ownerEmail: onboardingMeta.ownerEmail,
+        ownerName: onboardingMeta.ownerName,
+        shopName: finalShop.name,
+        shopSlug: finalShop.slug,
+        category: onboardingMeta.categoryLabel,
+        registeredAddress: onboardingMeta.registeredAddress,
+        mobileNumber: onboardingMeta.mobileNumber,
+        tempPassword: onboardingMeta.tempPassword,
+        supportEmail,
+      });
+    }
+
+    showToast({
+      title: `${finalShop.name} created!`,
+      description: emailResult?.sent
+        ? `Welcome email sent to ${onboardingMeta?.ownerEmail}.`
+        : 'Welcome kit ready — share via WhatsApp, Gmail, or Copy.',
+      variant: 'success',
+    });
+
+    return { ok: true, shop: finalShop, emailResult, authNotice };
   };
+
+  const handleCompleteForcedPasswordChange = useCallback(
+    async (params: {
+      shopId: string;
+      currentPassword: string;
+      newPassword: string;
+    }): Promise<{ error?: string }> => {
+      if (!currentUser) {
+        return { error: 'Please sign in again to update your password.' };
+      }
+
+      if (isSupabaseConfigured) {
+        const res = await updateSupabasePasswordWithGateClear({
+          email: currentUser.email,
+          currentPassword: params.currentPassword,
+          newPassword: params.newPassword,
+          shops: db.shops,
+        });
+        if (res.error || !res.user) {
+          return { error: res.error || 'Could not update your password.' };
+        }
+        try {
+          await clearShopMustChangePasswordInSupabase(params.shopId);
+        } catch {
+          // User metadata is already cleared; keep going smoothly
+        }
+        setCurrentUser({ ...res.user, mustChangePassword: false });
+      } else {
+        const localRes = updateUserPasswordAndClearGate(
+          users,
+          currentUser.id,
+          params.currentPassword,
+          params.newPassword
+        );
+        if (localRes.error || !localRes.user || !localRes.users) {
+          return { error: localRes.error || 'Could not update your password.' };
+        }
+        setUsers(localRes.users);
+        setCurrentUser(localRes.user);
+      }
+
+      setDb((prev) => ({
+        ...prev,
+        shops: prev.shops.map((s) =>
+          s.id === params.shopId ? { ...s, mustChangePassword: false } : s
+        ),
+      }));
+
+      showToast({
+        title: 'Password updated!',
+        description: 'Welcome to your SnapOrder dashboard.',
+        variant: 'success',
+      });
+      return {};
+    },
+    [currentUser, db.shops, users, showToast]
+  );
 
   const handleUpdateShop = (updated: Shop) => {
     const prevSnapshot = db.shops.find((s) => s.id === updated.id);
@@ -1862,6 +1978,7 @@ function AppContent() {
             onIncomingOrder={handleIncomingOrder}
             onOrderUpdated={handleOrderUpdated}
             onSaveOffer={handleSaveOffer}
+            onCompleteForcedPasswordChange={handleCompleteForcedPasswordChange}
           />
         );
       })()}

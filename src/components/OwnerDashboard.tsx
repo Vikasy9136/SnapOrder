@@ -46,6 +46,7 @@ import {
 import { OrdersBoardTab } from './dashboard/OrdersBoardTab';
 import { ProductsTab } from './dashboard/ProductsTab';
 import { SubscriptionTab } from './dashboard/SubscriptionTab';
+import { ForcePasswordChangeGate } from './ForcePasswordChangeGate';
 import { SnapOrderLogo } from './SnapOrderLogo';
 
 interface OwnerDashboardProps {
@@ -77,6 +78,11 @@ interface OwnerDashboardProps {
   onIncomingOrder?: (order: Order) => void;
   onOrderUpdated?: (order: Order) => void;
   onSaveOffer: (offer: OfferTemplate) => void;
+  onCompleteForcedPasswordChange?: (params: {
+    shopId: string;
+    currentPassword: string;
+    newPassword: string;
+  }) => Promise<{ error?: string }>;
 }
 
 const NAV_ITEMS: { id: DashboardTab; label: string; Icon: React.ElementType }[] = [
@@ -116,20 +122,25 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
   onIncomingOrder,
   onOrderUpdated,
   onSaveOffer,
+  onCompleteForcedPasswordChange,
 }) => {
   const [activeTab, setActiveTab] = useState<DashboardTab>(initialTab);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { showToast } = useToast();
   const newOrderCount = orders.filter((o) => o.status === 'new').length;
   const isAdmin = currentUser?.role === 'admin';
+  const mustChangePassword =
+    Boolean(currentUser) &&
+    currentUser!.role === 'owner' &&
+    (currentUser!.mustChangePassword === true || activeShop.mustChangePassword === true);
 
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
 
-  // Supabase Realtime subscription for instant incoming orders
+  // Supabase Realtime subscription for instant incoming orders (paused while password gate is active)
   useEffect(() => {
-    if (!isSupabaseConfigured || !activeShop.id) return;
+    if (!isSupabaseConfigured || !activeShop.id || mustChangePassword) return;
     const unsubscribe = subscribeToShopOrders(
       activeShop.id,
       (incoming) => {
@@ -147,7 +158,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
       }
     );
     return unsubscribe;
-  }, [activeShop.id, onIncomingOrder, onOrderUpdated, showToast]);
+  }, [activeShop.id, mustChangePassword, onIncomingOrder, onOrderUpdated, showToast]);
 
   const handleSaveDelivery = (deliverySettings: DeliverySettings) => {
     onUpdateShop({ ...activeShop, deliverySettings });
@@ -162,6 +173,26 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
     setMobileMenuOpen(false);
     onNavigate({ view: 'dashboard', shopSlug: activeShop.slug, tab: id });
   };
+
+  if (mustChangePassword && currentUser) {
+    return (
+      <ForcePasswordChangeGate
+        shop={activeShop}
+        currentUser={currentUser}
+        onChangePassword={async ({ currentPassword, newPassword }) => {
+          if (!onCompleteForcedPasswordChange) {
+            return { error: 'Password update handler is unavailable.' };
+          }
+          return onCompleteForcedPasswordChange({
+            shopId: activeShop.id,
+            currentPassword,
+            newPassword,
+          });
+        }}
+        onSignOut={onSignOut}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#F9FAFB] text-[#111827] flex flex-col">

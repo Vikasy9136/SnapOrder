@@ -17,6 +17,10 @@ export async function sendOnboardingWelcomeEmail(params: {
   ownerName: string;
   shopName: string;
   shopSlug: string;
+  category?: string;
+  registeredAddress?: string;
+  mobileNumber?: string;
+  tempPassword?: string;
   supportEmail?: string;
   origin?: string;
 }): Promise<OnboardingEmailResult> {
@@ -25,13 +29,21 @@ export async function sendOnboardingWelcomeEmail(params: {
     (typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.app')
   ).replace(/\/+$/, '');
 
-  const rendered = buildShopOnboardingEmail({
-    ownerName: params.ownerName,
-    shopName: params.shopName,
-    storefrontUrl: `${baseOrigin}/${params.shopSlug}`,
-    ownerLoginUrl: `${baseOrigin}/${params.shopSlug}/login`,
-    supportEmail: params.supportEmail,
-  });
+  const rendered = buildShopOnboardingEmail(
+    {
+      ownerName: params.ownerName,
+      shopName: params.shopName,
+      category: params.category,
+      registeredAddress: params.registeredAddress,
+      mobileNumber: params.mobileNumber,
+      ownerEmail: params.ownerEmail,
+      tempPassword: params.tempPassword,
+      storefrontUrl: `${baseOrigin}/${params.shopSlug}`,
+      ownerLoginUrl: `${baseOrigin}/${params.shopSlug}/login`,
+      supportEmail: params.supportEmail || 'snaporder.support@gmail.com',
+    },
+    { siteUrl: baseOrigin }
+  );
 
   if (!isSupabaseConfigured || !supabase) {
     return {

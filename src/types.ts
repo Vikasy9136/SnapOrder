@@ -137,6 +137,8 @@ export interface Shop {
   themeId?: string;
   themeConfig?: ShopThemeConfig;
   heroImageUrl?: string;
+  ownerEmail?: string;
+  ownerPhone?: string;
   phoneWhatsApp: string;
   upiId: string;
   address: string;
@@ -146,6 +148,7 @@ export interface Shop {
   latitude?: number;
   longitude?: number;
   deliveryRadiusKm?: number;
+  mustChangePassword?: boolean;
   isOpen: boolean;
   status: ShopStatus;
   plan: SubscriptionPlan;
@@ -260,6 +263,7 @@ export interface AuthUser {
   shopId?: string;
   shopSlug?: string;
   passwordHash: string;
+  mustChangePassword?: boolean;
   createdAt: string;
   lastSignInAt?: string;
   authSource?: 'supabase' | 'local';

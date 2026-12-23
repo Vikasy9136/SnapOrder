@@ -81,10 +81,22 @@ test('all 6 branded email templates render HTML with SnapOrder branding and esca
   const onboarding = buildShopOnboardingEmail({
     ownerName: 'Rajesh',
     shopName: 'Sharma Kirana',
+    category: 'Retail Shop',
+    registeredAddress: '12 MG Road, <Indiranagar>, Bengaluru 560038',
+    mobileNumber: '+91 98765 43210',
+    ownerEmail: 'rajesh@sharmakirana.in',
+    tempPassword: 'Snap@Ab12<Cd>',
     storefrontUrl: 'https://snaporder.app/sharma-kirana',
     ownerLoginUrl: 'https://snaporder.app/sharma-kirana/login',
   });
   assert.match(onboarding.html, /Quick 3-step setup/);
+  assert.match(onboarding.html, /Store Summary/);
+  assert.match(onboarding.html, /Owner Login Credentials/);
+  assert.match(onboarding.html, /Snap@Ab12&lt;Cd&gt;/);
+  assert.match(onboarding.html, /&lt;Indiranagar&gt;/);
+  assert.match(onboarding.html, /set a new password immediately after your first login/i);
+  assert.match(onboarding.html, /snaporder\.support@gmail\.com/);
+  assert.match(onboarding.html, /View Live Store/);
 
   const receipt = buildSubscriptionReceiptEmail({
     ownerName: 'Rajesh',

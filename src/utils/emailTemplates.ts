@@ -457,41 +457,113 @@ export function buildShopOnboardingEmail(
   data: {
     ownerName: string;
     shopName: string;
+    category?: string;
+    registeredAddress?: string;
+    mobileNumber?: string;
+    ownerEmail?: string;
+    tempPassword?: string;
     storefrontUrl: string;
     ownerLoginUrl: string;
     supportEmail?: string;
   },
   options?: EmailBrandOptions
 ): RenderedEmail {
+  const safeStoreUrl = safeEmailUrl(data.storefrontUrl);
+  const safeLoginUrl = safeEmailUrl(data.ownerLoginUrl);
+  const hasSummary = Boolean(data.category || data.registeredAddress || data.mobileNumber);
+  const summaryHtml = hasSummary
+    ? `<div style="background:#F9FAFB;border:1px solid #E5E7EB;border-radius:14px;padding:16px;margin-bottom:16px;font-size:13px;">
+        <div style="font-size:11px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#6B7280;margin-bottom:10px;">Store Summary</div>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+          <tr><td style="color:#6B7280;padding:3px 0;vertical-align:top;width:130px;">Store Name</td><td style="color:#111827;font-weight:700;padding:3px 0;">${escapeHtml(data.shopName)}</td></tr>
+          ${data.category ? `<tr><td style="color:#6B7280;padding:3px 0;vertical-align:top;">Category</td><td style="color:#111827;font-weight:600;padding:3px 0;">${escapeHtml(data.category)}</td></tr>` : ''}
+          ${data.registeredAddress ? `<tr><td style="color:#6B7280;padding:3px 0;vertical-align:top;">Address</td><td style="color:#111827;padding:3px 0;line-height:1.45;">${escapeHtml(data.registeredAddress)}</td></tr>` : ''}
+          ${data.mobileNumber ? `<tr><td style="color:#6B7280;padding:3px 0;vertical-align:top;">Mobile / WhatsApp</td><td style="color:#111827;font-weight:600;font-family:'JetBrains Mono',monospace;font-size:12px;padding:3px 0;">${escapeHtml(data.mobileNumber)}</td></tr>` : ''}
+        </table>
+      </div>`
+    : '';
+
+  const credentialsHtml =
+    data.ownerEmail || data.tempPassword
+      ? `<div style="background:#ECFDF5;border:1px solid #A7F3D0;border-radius:14px;padding:16px;margin-bottom:18px;font-size:13px;">
+          <div style="font-size:11px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#065F46;margin-bottom:10px;">Owner Login Credentials</div>
+          <div style="margin-bottom:8px;"><strong style="color:#111827;">Login URL:</strong><br /><a href="${escapeHtml(safeLoginUrl)}" style="color:#0C831F;font-weight:700;text-decoration:none;word-break:break-all;">${escapeHtml(data.ownerLoginUrl)}</a></div>
+          ${data.ownerEmail ? `<div style="margin-bottom:8px;"><strong style="color:#111827;">Email / Username:</strong><br /><span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:#111827;">${escapeHtml(data.ownerEmail)}</span></div>` : ''}
+          ${data.tempPassword ? `<div style="margin-bottom:10px;"><strong style="color:#111827;">Temporary Password:</strong><br /><span style="display:inline-block;margin-top:3px;padding:6px 10px;border-radius:8px;background:#FFFFFF;border:1px solid #A7F3D0;font-family:'JetBrains Mono',monospace;font-size:14px;font-weight:800;color:#111827;letter-spacing:0.04em;">${escapeHtml(data.tempPassword)}</span></div>` : ''}
+          <p style="margin:0;padding-top:8px;border-top:1px dashed #6EE7B7;font-size:12px;line-height:1.5;color:#065F46;">
+            <strong>Security note:</strong> For your security, you will be asked to set a new password immediately after your first login.
+          </p>
+        </div>`
+      : `<div style="background:#FFF5EB;border:1px solid #FED7AA;border-radius:14px;padding:16px;margin-bottom:18px;font-size:13px;">
+          <div style="margin-bottom:8px;"><strong>Live Storefront URL:</strong><br /><a href="${escapeHtml(safeStoreUrl)}" style="color:#FF6B00;font-weight:700;text-decoration:none;">${escapeHtml(data.storefrontUrl)}</a></div>
+          <div><strong>Owner Login URL:</strong><br /><a href="${escapeHtml(safeLoginUrl)}" style="color:#111827;font-weight:700;text-decoration:none;">${escapeHtml(data.ownerLoginUrl)}</a></div>
+        </div>`;
+
+  const liveStoreButtonHtml = `
+    <div style="margin-bottom:18px;">
+      <a href="${escapeHtml(safeStoreUrl)}" target="_blank" rel="noopener noreferrer"
+        style="display:inline-block;padding:10px 20px;border-radius:999px;background:#0C831F;color:#FFFFFF;font-size:13px;font-weight:700;text-decoration:none;">
+        View Live Store →
+      </a>
+      <span style="display:inline-block;margin-left:10px;font-size:12px;color:#4B5563;font-family:'JetBrains Mono',monospace;word-break:break-all;">${escapeHtml(data.storefrontUrl)}</span>
+    </div>
+  `;
+
   const bodyHtml = `
     <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#4B5563;">
       Hi ${escapeHtml(data.ownerName)}, welcome to SnapOrder! Your online store <strong style="color:#111827;">${escapeHtml(data.shopName)}</strong> is now ready to accept direct zero-commission orders.
     </p>
-    <div style="background:#FFF5EB;border:1px solid #FED7AA;border-radius:14px;padding:16px;margin-bottom:18px;font-size:13px;">
-      <div style="margin-bottom:8px;"><strong>Live Storefront URL:</strong><br /><a href="${escapeHtml(safeEmailUrl(data.storefrontUrl))}" style="color:#FF6B00;font-weight:700;text-decoration:none;">${escapeHtml(data.storefrontUrl)}</a></div>
-      <div><strong>Owner Login URL:</strong><br /><a href="${escapeHtml(safeEmailUrl(data.ownerLoginUrl))}" style="color:#111827;font-weight:700;text-decoration:none;">${escapeHtml(data.ownerLoginUrl)}</a></div>
-    </div>
+    ${summaryHtml}
+    ${liveStoreButtonHtml}
+    ${credentialsHtml}
     <h2 style="margin:0 0 10px;font-size:15px;font-weight:800;color:#111827;">Quick 3-step setup</h2>
     <ol style="margin:0;padding-left:20px;font-size:13px;line-height:1.75;color:#4B5563;">
-      <li>Sign in and upload your products or menu items with photos and ₹ prices.</li>
-      <li>Verify your WhatsApp number, UPI ID, and delivery fee rules in Settings.</li>
-      <li>Download your custom QR standee and share your store link with customers.</li>
+      <li>Log in with your credentials and update your password right away.</li>
+      <li>Upload your logo, add products or menu items, and verify your direct UPI ID in Settings.</li>
+      <li>Download your Store or Table QR Standee from <strong>QR Studio</strong> and start accepting zero-commission orders.</li>
     </ol>
   `;
+
+  const textLines = [
+    `Welcome ${data.ownerName}!`,
+    `Your store ${data.shopName} is live on SnapOrder.`,
+    data.category ? `Category: ${data.category}` : '',
+    data.registeredAddress ? `Address: ${data.registeredAddress}` : '',
+    data.mobileNumber ? `Mobile / WhatsApp: ${data.mobileNumber}` : '',
+    '',
+    `Live Store URL: ${data.storefrontUrl}`,
+    `Owner Login URL: ${data.ownerLoginUrl}`,
+    data.ownerEmail ? `Email / Username: ${data.ownerEmail}` : '',
+    data.tempPassword ? `Temporary Password: ${data.tempPassword}` : '',
+    data.tempPassword
+      ? 'For your security, you will be asked to set a new password immediately after your first login.'
+      : '',
+    '',
+    'Quick 3-step setup:',
+    '1. Log in and update your password.',
+    '2. Upload your logo, add products/menu items, and configure your direct UPI ID.',
+    '3. Download your Store or Table QR Standee from QR Studio.',
+    '',
+    `Support: ${data.supportEmail || options?.supportEmail || 'snaporder.support@gmail.com'}`,
+  ].filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''));
 
   return {
     subject: `Welcome to SnapOrder — ${data.shopName} is live!`,
     html: renderEmailShell({
-      preheader: `Your SnapOrder store ${data.shopName} is live. Sign in to complete setup.`,
+      preheader: `Your SnapOrder store ${data.shopName} is live. Sign in with your onboarding credentials to get started.`,
       badgeText: 'Store Created',
       badgeTone: 'green',
       title: `${data.shopName} is live on SnapOrder`,
       bodyHtml,
       ctaLabel: 'Open Owner Login →',
       ctaUrl: data.ownerLoginUrl,
-      options: { ...options, supportEmail: data.supportEmail || options?.supportEmail, isEssential: true },
+      options: {
+        ...options,
+        supportEmail: data.supportEmail || options?.supportEmail || 'snaporder.support@gmail.com',
+        isEssential: true,
+      },
     }),
-    text: `Welcome ${data.ownerName}!\nYour store ${data.shopName} is live.\nStorefront: ${data.storefrontUrl}\nOwner Login: ${data.ownerLoginUrl}`,
+    text: textLines.join('\n'),
   };
 }
 

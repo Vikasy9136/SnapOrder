@@ -82,6 +82,8 @@ create table if not exists public.shops (
   theme_config jsonb not null default '{}'::jsonb,
   logo_url text,
   hero_image_url text,
+  owner_email text not null default '',
+  owner_phone text not null default '',
   phone_whatsapp text not null,
   upi_id text not null default '',
   address text not null default '',
@@ -91,6 +93,7 @@ create table if not exists public.shops (
   latitude numeric(9, 6),
   longitude numeric(9, 6),
   delivery_radius_km numeric(6, 2) not null default 5 check (delivery_radius_km > 0),
+  must_change_password boolean not null default true,
   is_open boolean not null default true,
   status public.shop_status not null default 'active',
   plan public.subscription_plan not null default 'trial',
@@ -108,6 +111,9 @@ alter table public.shops add column if not exists theme_id text default 'retail-
 alter table public.shops add column if not exists theme_config jsonb not null default '{}'::jsonb;
 alter table public.shops add column if not exists plan_id uuid;
 alter table public.shops add column if not exists plan_expires_at timestamptz;
+alter table public.shops add column if not exists owner_email text not null default '';
+alter table public.shops add column if not exists owner_phone text not null default '';
+alter table public.shops add column if not exists must_change_password boolean not null default false;
 alter table public.shops add column if not exists area text not null default '';
 alter table public.shops add column if not exists city text not null default '';
 alter table public.shops add column if not exists pincode text not null default '';

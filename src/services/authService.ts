@@ -1,5 +1,5 @@
 import type { User as SupabaseUser } from '@supabase/supabase-js';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { createEphemeralSupabaseClient, isSupabaseConfigured, supabase } from '../lib/supabase';
 import type { AuthUser, Shop, UserRole } from '../types';
 import { isValidEmail, normalizeEmail } from '../utils/auth';
 import {
@@ -36,6 +36,10 @@ export function resolveSupabaseAuthUser(
         ? userMeta.full_name.trim()
         : (sbUser.email || '').split('@')[0] || 'SnapOrder User';
 
+  const mustChangePassword =
+    role === 'owner' &&
+    (userMeta.must_change_password === true || ownedShop?.mustChangePassword === true);
+
   return {
     id: sbUser.id,
     name: displayName,
@@ -43,6 +47,7 @@ export function resolveSupabaseAuthUser(
     role,
     shopSlug: role === 'owner' ? ownedShop?.slug || metaShopSlug : undefined,
     passwordHash: '',
+    mustChangePassword,
     createdAt: sbUser.created_at || new Date().toISOString(),
     authSource: 'supabase',
   };
@@ -198,6 +203,86 @@ export async function updateSupabasePassword(
   }
   const user = await hydrateSupabaseAuthUser(data.user, shops);
   return { user };
+}
+
+/**
+ * Verifies the owner's current/temporary password, updates it to the new strong password,
+ * and clears `must_change_password` in Supabase Auth user_metadata.
+ */
+export async function updateSupabasePasswordWithGateClear(params: {
+  email: string;
+  currentPassword: string;
+  newPassword: string;
+  shops?: Shop[];
+}): Promise<{ user?: AuthUser; error?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { error: 'Supabase Auth is not configured.' };
+  }
+  const ephemeral = createEphemeralSupabaseClient();
+  if (ephemeral) {
+    const { error: verifyErr } = await ephemeral.auth.signInWithPassword({
+      email: normalizeEmail(params.email),
+      password: params.currentPassword,
+    });
+    if (verifyErr) {
+      return {
+        error: 'Current / temporary password is incorrect. Please check your welcome email.',
+      };
+    }
+    await ephemeral.auth.signOut();
+  }
+
+  const { data, error } = await supabase.auth.updateUser({
+    password: params.newPassword,
+    data: { must_change_password: false },
+  });
+  if (error || !data.user) {
+    return { error: error?.message || 'Could not update your password. Please try again.' };
+  }
+  const hydrated = await hydrateSupabaseAuthUser(data.user, params.shops || []);
+  return { user: { ...hydrated, mustChangePassword: false } };
+}
+
+/**
+ * Creates a new Supabase Auth owner account using an isolated non-persisted client
+ * so the Super Admin's active session is never overwritten or signed out.
+ */
+export async function provisionOwnerAccountAsAdmin(params: {
+  name: string;
+  email: string;
+  password: string;
+  shopSlug: string;
+}): Promise<{ userId?: string; created?: boolean; alreadyExists?: boolean; error?: string }> {
+  const ephemeral = createEphemeralSupabaseClient();
+  if (!ephemeral) {
+    return { error: 'Supabase is not configured.' };
+  }
+  const normEmail = normalizeEmail(params.email);
+  const { data, error } = await ephemeral.auth.signUp({
+    email: normEmail,
+    password: params.password,
+    options: {
+      data: {
+        name: params.name.trim(),
+        full_name: params.name.trim(),
+        must_change_password: true,
+        onboarded_shop_slug: params.shopSlug,
+      },
+    },
+  });
+  if (error) {
+    const lower = (error.message || '').toLowerCase();
+    if (lower.includes('already registered') || lower.includes('already exists')) {
+      return { alreadyExists: true };
+    }
+    return { error: error.message || 'Could not create owner auth account.' };
+  }
+  // Immediately clear any ephemeral session object
+  await ephemeral.auth.signOut();
+  return {
+    userId: data.user?.id,
+    created: Boolean(data.user?.id),
+  };
 }
 
 export function subscribeToSupabaseAuth(

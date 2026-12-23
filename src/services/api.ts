@@ -40,7 +40,10 @@ function isMissingOptionalShopColumnError(error: { code?: string; message?: stri
       msg.includes('area') ||
       msg.includes('city') ||
       msg.includes('pincode') ||
-      msg.includes('delivery_radius_km'))
+      msg.includes('delivery_radius_km') ||
+      msg.includes('owner_email') ||
+      msg.includes('owner_phone') ||
+      msg.includes('must_change_password'))
   );
 }
 
@@ -153,6 +156,8 @@ export function mapShopRow(
         ? rawThemeCfg
         : undefined,
     heroImageUrl: row.hero_image_url ? String(row.hero_image_url) : undefined,
+    ownerEmail: row.owner_email ? String(row.owner_email) : undefined,
+    ownerPhone: row.owner_phone ? String(row.owner_phone) : undefined,
     phoneWhatsApp: String(row.phone_whatsapp || ''),
     upiId: String(row.upi_id || ''),
     address: String(row.address || ''),
@@ -174,6 +179,8 @@ export function mapShopRow(
       Number(row.delivery_radius_km) > 0
         ? Number(row.delivery_radius_km)
         : 5,
+    mustChangePassword:
+      typeof row.must_change_password === 'boolean' ? row.must_change_password : false,
     isOpen: Boolean(row.is_open),
     status: row.status === 'paused' ? 'paused' : 'active',
     plan:
@@ -955,6 +962,10 @@ export async function updateShopProfileInSupabase(shop: Shop): Promise<Shop> {
   };
   const extendedPayload: Record<string, unknown> = {
     ...basePayload,
+    owner_email: shop.ownerEmail?.trim().toLowerCase() || '',
+    owner_phone: shop.ownerPhone?.trim() || shop.phoneWhatsApp.trim(),
+    must_change_password:
+      typeof shop.mustChangePassword === 'boolean' ? shop.mustChangePassword : false,
     area: shop.area?.trim() || '',
     city: shop.city?.trim() || '',
     pincode: shop.pincode?.trim() || '',
@@ -1084,6 +1095,9 @@ export async function createShopInSupabase(shop: Shop): Promise<Shop> {
 
   const extendedPayload: Record<string, unknown> = {
     ...basePayload,
+    owner_email: shop.ownerEmail?.trim().toLowerCase() || '',
+    owner_phone: shop.ownerPhone?.trim() || shop.phoneWhatsApp.trim(),
+    must_change_password: Boolean(shop.mustChangePassword),
     area: shop.area?.trim() || '',
     city: shop.city?.trim() || '',
     pincode: shop.pincode?.trim() || '',
@@ -1133,6 +1147,17 @@ export async function createShopInSupabase(shop: Shop): Promise<Shop> {
     deliverySettings: shop.deliverySettings,
     loyaltySettings: shop.loyaltySettings,
   };
+}
+
+export async function clearShopMustChangePasswordInSupabase(shopId: string): Promise<void> {
+  if (!isSupabaseConfigured || !supabase) return;
+  const { error } = await supabase
+    .from('shops')
+    .update({ must_change_password: false, updated_at: new Date().toISOString() })
+    .eq('id', shopId);
+  if (error && !isMissingOptionalShopColumnError(error)) {
+    throw new Error(error.message);
+  }
 }
 
 export async function deleteShopInSupabase(shopId: string): Promise<void> {

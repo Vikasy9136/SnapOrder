@@ -138,6 +138,7 @@ export function upsertShopOwnerUser(
     password?: string;
     shopSlug: string;
     previousShopSlug?: string;
+    mustChangePassword?: boolean;
   }
 ): { user?: AuthUser; users?: AuthUser[]; error?: string } {
   const name = input.name.trim();
@@ -170,6 +171,10 @@ export function upsertShopOwnerUser(
       passwordHash: input.password
         ? hashPassword(input.password)
         : existingByShop.passwordHash,
+      mustChangePassword:
+        typeof input.mustChangePassword === 'boolean'
+          ? input.mustChangePassword
+          : existingByShop.mustChangePassword,
     };
     return {
       user: updatedUser,
@@ -188,10 +193,38 @@ export function upsertShopOwnerUser(
     role: 'owner',
     shopSlug: input.shopSlug,
     passwordHash: hashPassword(input.password),
+    mustChangePassword: Boolean(input.mustChangePassword),
     createdAt: new Date().toISOString(),
   };
 
   return { user: newUser, users: [newUser, ...users] };
+}
+
+export function updateUserPasswordAndClearGate(
+  users: AuthUser[],
+  userId: string,
+  currentPassword: string,
+  newPassword: string
+): { user?: AuthUser; users?: AuthUser[]; error?: string } {
+  const target = users.find((u) => u.id === userId);
+  if (!target) {
+    return { error: 'Account not found.' };
+  }
+  if (target.passwordHash !== hashPassword(currentPassword)) {
+    return { error: 'Current / temporary password is incorrect. Please check your welcome email.' };
+  }
+  if (currentPassword === newPassword) {
+    return { error: 'New password must be different from your temporary password.' };
+  }
+  const updatedUser: AuthUser = {
+    ...target,
+    passwordHash: hashPassword(newPassword),
+    mustChangePassword: false,
+  };
+  return {
+    user: updatedUser,
+    users: users.map((u) => (u.id === userId ? updatedUser : u)),
+  };
 }
 
 export function authenticateAdminUser(

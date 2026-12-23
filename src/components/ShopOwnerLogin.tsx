@@ -24,6 +24,7 @@ import {
   normalizeEmail,
   verifyAndResetPassword,
 } from '../utils/auth';
+import { useResetCooldown } from '../hooks/useResetCooldown';
 import { resolveShopTheme } from '../utils/theme';
 
 interface ShopOwnerLoginProps {
@@ -53,6 +54,7 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
   const [error, setError] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const { remainingSeconds, isCoolingDown, startCooldown } = useResetCooldown();
 
   const assignedOwner = users.find((u) => u.role === 'owner' && u.shopSlug === shop.slug);
   const showLocalHint = import.meta.env.DEV && !isSupabaseConfigured && assignedOwner;
@@ -107,15 +109,21 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
       return;
     }
     if (isSupabaseConfigured) {
+      if (isCoolingDown) {
+        setError(`Please wait ${remainingSeconds} seconds before requesting another reset email.`);
+        return;
+      }
       setSubmitting(true);
       const res = await sendSupabasePasswordReset(norm, '/auth?mode=reset&redirect=dashboard');
       setSubmitting(false);
       if (res.error) {
+        if (res.rateLimited) startCooldown(res.retryAfterSeconds || 60);
         setError(res.error);
         return;
       }
+      startCooldown(60);
       setStatusMsg(
-        `Password reset link sent to ${norm}. Open the email link to choose a new password.`
+        `Password reset link sent to ${norm}. Open the email link (check Spam/Promotions too) to choose a new password.`
       );
       return;
     }
@@ -426,14 +434,16 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
                 </div>
                 <button
                   type="submit"
-                  disabled={submitting}
+                  disabled={submitting || (isSupabaseConfigured && isCoolingDown)}
                   className="w-full rounded-lg py-2.5 text-sm font-semibold text-white disabled:opacity-60 cursor-pointer"
                   style={{ backgroundColor: theme.primaryColor }}
                 >
                   {submitting
                     ? 'Sending...'
                     : isSupabaseConfigured
-                      ? 'Send Password Reset Email'
+                      ? isCoolingDown
+                        ? `Resend available in ${remainingSeconds}s`
+                        : 'Send Password Reset Email'
                       : 'Send Reset Code'}
                 </button>
                 <button

@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  extractRetryAfterSeconds,
+  formatSupabasePasswordResetError,
+  getRemainingCooldownSeconds,
+  isRateLimitAuthError,
   parseAuthCallbackState,
   resolvePasswordResetRedirectUrl,
   sanitizeInternalAuthPath,
@@ -55,4 +59,20 @@ test('parseAuthCallbackState detects recovery hash and expired link errors', () 
   const hashRoute = parseAuthCallbackState('', '#/sharma-kirana');
   assert.equal(hashRoute.isRecovery, false);
   assert.equal(hashRoute.errorMessage, undefined);
+});
+
+test('detects and formats Supabase password reset rate-limit errors cleanly', () => {
+  assert.equal(isRateLimitAuthError({ message: 'email rate limit exceeded', status: 429 }), true);
+  assert.equal(isRateLimitAuthError({ code: 'over_email_send_rate_limit' }), true);
+  assert.equal(isRateLimitAuthError({ message: 'Invalid login credentials', status: 400 }), false);
+
+  const secMsg = 'For security purposes, you can only request this after 42 seconds.';
+  assert.equal(extractRetryAfterSeconds(secMsg), 42);
+  assert.match(formatSupabasePasswordResetError({ message: secMsg }), /42 seconds/i);
+  assert.match(
+    formatSupabasePasswordResetError({ message: 'email rate limit exceeded', status: 429 }),
+    /Custom SMTP/i
+  );
+  assert.equal(getRemainingCooldownSeconds(100_000, 75_200), 25);
+  assert.equal(getRemainingCooldownSeconds(50_000, 75_000), 0);
 });

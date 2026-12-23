@@ -24,6 +24,7 @@ import {
   normalizeEmail,
   verifyAndResetPassword,
 } from '../utils/auth';
+import { useResetCooldown } from '../hooks/useResetCooldown';
 import { SnapOrderLogo } from './SnapOrderLogo';
 
 interface AuthPageProps {
@@ -62,6 +63,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [successMsg, setSuccessMsg] = useState('');
   const [privacyAccepted, setPrivacyAccepted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const { remainingSeconds, isCoolingDown, startCooldown } = useResetCooldown();
 
   useEffect(() => {
     const nextMode: AuthMode =
@@ -118,15 +120,21 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       return;
     }
     if (isSupabaseConfigured) {
+      if (isCoolingDown) {
+        setError(`Please wait ${remainingSeconds} seconds before requesting another reset email.`);
+        return;
+      }
       setSubmitting(true);
       const res = await sendSupabasePasswordReset(norm, '/auth?mode=reset');
       setSubmitting(false);
       if (res.error) {
+        if (res.rateLimited) startCooldown(res.retryAfterSeconds || 60);
         setError(res.error);
         return;
       }
+      startCooldown(60);
       setSuccessMsg(
-        `Password reset link sent to ${norm}. Open the email link to choose a new password.`
+        `Password reset link sent to ${norm}. Open the email link (check Spam/Promotions too) to choose a new password.`
       );
       return;
     }
@@ -448,13 +456,15 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     </div>
                     <button
                       type="submit"
-                      disabled={submitting}
+                      disabled={submitting || (isSupabaseConfigured && isCoolingDown)}
                       className="w-full rounded-full btn-brand-orange py-2.5 text-sm font-bold disabled:opacity-60 cursor-pointer"
                     >
                       {submitting
                         ? 'Sending...'
                         : isSupabaseConfigured
-                          ? 'Send Password Reset Email'
+                          ? isCoolingDown
+                            ? `Resend available in ${remainingSeconds}s`
+                            : 'Send Password Reset Email'
                           : 'Send Reset Code'}
                     </button>
                     <button

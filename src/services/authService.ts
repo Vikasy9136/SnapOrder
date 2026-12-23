@@ -2,7 +2,12 @@ import type { User as SupabaseUser } from '@supabase/supabase-js';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import type { AuthUser, Shop, UserRole } from '../types';
 import { isValidEmail, normalizeEmail } from '../utils/auth';
-import { resolvePasswordResetRedirectUrl } from '../utils/authRedirect';
+import {
+  extractRetryAfterSeconds,
+  formatSupabasePasswordResetError,
+  isRateLimitAuthError,
+  resolvePasswordResetRedirectUrl,
+} from '../utils/authRedirect';
 
 /**
  * Pure role & AuthUser resolver from a verified Supabase Auth user.
@@ -146,7 +151,7 @@ export async function signOutFromSupabase(): Promise<void> {
 export async function sendSupabasePasswordReset(
   email: string,
   redirectPath = '/auth?mode=reset'
-): Promise<{ error?: string }> {
+): Promise<{ error?: string; rateLimited?: boolean; retryAfterSeconds?: number }> {
   if (!isSupabaseConfigured || !supabase) {
     return { error: 'Supabase Auth is not configured.' };
   }
@@ -161,7 +166,15 @@ export async function sendSupabasePasswordReset(
     windowOrigin: typeof window !== 'undefined' ? window.location.origin : undefined,
   });
   const { error } = await supabase.auth.resetPasswordForEmail(normEmail, { redirectTo });
-  if (error) return { error: error.message };
+  if (error) {
+    const errMeta = error as { message?: string; status?: number; code?: string };
+    const rateLimited = isRateLimitAuthError(errMeta);
+    return {
+      error: formatSupabasePasswordResetError(errMeta),
+      rateLimited,
+      retryAfterSeconds: rateLimited ? extractRetryAfterSeconds(errMeta.message) : undefined,
+    };
+  }
   return {};
 }
 

@@ -110,3 +110,59 @@ export function parseAuthCallbackState(search: string, hash: string): AuthCallba
 
   return { isRecovery };
 }
+
+export const RESET_COOLDOWN_SECONDS = 60;
+
+export function isRateLimitAuthError(error?: {
+  message?: string;
+  status?: number;
+  code?: string;
+} | null): boolean {
+  if (!error) return false;
+  if (error.status === 429) return true;
+  if (error.code === 'over_email_send_rate_limit' || error.code === 'over_request_rate_limit') {
+    return true;
+  }
+  const msg = (error.message || '').toLowerCase();
+  return (
+    msg.includes('rate limit') ||
+    msg.includes('too many requests') ||
+    msg.includes('email rate limit') ||
+    msg.includes('for security purposes, you can only request this after')
+  );
+}
+
+export function extractRetryAfterSeconds(message?: string): number | undefined {
+  if (!message) return undefined;
+  const match = message.match(/after\s+(\d+)\s*seconds?/i);
+  if (!match) return undefined;
+  const parsed = Number.parseInt(match[1], 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
+  return Math.min(parsed, 3600);
+}
+
+export function formatSupabasePasswordResetError(error?: {
+  message?: string;
+  status?: number;
+  code?: string;
+} | null): string {
+  if (!error) return 'Could not send password reset email. Please try again.';
+  if (isRateLimitAuthError(error)) {
+    const waitSec = extractRetryAfterSeconds(error.message);
+    if (waitSec) {
+      return `Email limit reached for security. Please wait ${waitSec} seconds and check your inbox or spam folder before trying again.`;
+    }
+    return 'Email limit reached. Please check your inbox and spam folder for an earlier link, or wait up to an hour before requesting another reset email. (Admin tip: connect a Custom SMTP provider in your email auth settings for higher limits.)';
+  }
+  return error.message || 'Could not send password reset email. Please try again.';
+}
+
+export function getRemainingCooldownSeconds(
+  cooldownUntilMs: number | null,
+  nowMs = Date.now()
+): number {
+  if (!cooldownUntilMs || !Number.isFinite(cooldownUntilMs)) return 0;
+  const diff = Math.ceil((cooldownUntilMs - nowMs) / 1000);
+  return Math.max(0, diff);
+}
+

@@ -63,7 +63,7 @@ export const LoyaltyTab: React.FC<LoyaltyTabProps> = ({
         </div>
         <div className="p-5">
           <div className="text-xs font-medium text-slate-500">Lifetime Redeemed</div>
-          <div className="mt-1 text-2xl font-bold text-[#0B6E4F] tabular-nums">
+          <div className="mt-1 text-2xl font-bold text-[#0C831F] tabular-nums">
             {totalRedeemed} pts
           </div>
         </div>
@@ -85,7 +85,7 @@ export const LoyaltyTab: React.FC<LoyaltyTabProps> = ({
                 type="checkbox"
                 checked={form.enabled}
                 onChange={(e) => setForm((prev) => ({ ...prev, enabled: e.target.checked }))}
-                className="w-4 h-4 accent-[#0B6E4F] rounded cursor-pointer"
+                className="w-4 h-4 accent-[#FF6B00] rounded cursor-pointer"
               />
               Enabled
             </label>
@@ -104,7 +104,7 @@ export const LoyaltyTab: React.FC<LoyaltyTabProps> = ({
                 step={1}
                 value={form.pointsPer100}
                 onChange={(e) => setForm((prev) => ({ ...prev, pointsPer100: Number(e.target.value) }))}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#0B6E4F]"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
               />
             </div>
 
@@ -120,7 +120,7 @@ export const LoyaltyTab: React.FC<LoyaltyTabProps> = ({
                 step={0.25}
                 value={form.pointValueInr}
                 onChange={(e) => setForm((prev) => ({ ...prev, pointValueInr: Number(e.target.value) }))}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#0B6E4F]"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
               />
             </div>
 
@@ -135,7 +135,7 @@ export const LoyaltyTab: React.FC<LoyaltyTabProps> = ({
                 max={1000}
                 value={form.minPointsToRedeem}
                 onChange={(e) => setForm((prev) => ({ ...prev, minPointsToRedeem: Number(e.target.value) }))}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#0B6E4F]"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
               />
             </div>
 
@@ -150,7 +150,7 @@ export const LoyaltyTab: React.FC<LoyaltyTabProps> = ({
                 max={100}
                 value={form.maxRedeemPercent}
                 onChange={(e) => setForm((prev) => ({ ...prev, maxRedeemPercent: Number(e.target.value) }))}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#0B6E4F]"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
               />
             </div>
           </div>
@@ -158,12 +158,12 @@ export const LoyaltyTab: React.FC<LoyaltyTabProps> = ({
           <div className="pt-3 flex items-center gap-3">
             <button
               type="submit"
-              className="inline-flex items-center gap-2 rounded-lg bg-[#0B6E4F] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#095a40] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-lg bg-[#FF6B00] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#E65A00] transition-colors cursor-pointer"
             >
               Save Loyalty Rules
             </button>
             {savedNotice && (
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0B6E4F]">
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0C831F]">
                 <Check className="w-4 h-4" /> Saved
               </span>
             )}
@@ -174,7 +174,7 @@ export const LoyaltyTab: React.FC<LoyaltyTabProps> = ({
         <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between">
           <div>
             <div className="flex items-center gap-2 text-slate-900">
-              <Gift className="w-4 h-4 text-[#0B6E4F]" aria-hidden="true" />
+              <Gift className="w-4 h-4 text-[#0C831F]" aria-hidden="true" />
               <h3 className="text-base font-bold">Checkout Example (₹500 Cart)</h3>
             </div>
             <p className="text-xs text-slate-500 mt-1">
@@ -190,7 +190,7 @@ export const LoyaltyTab: React.FC<LoyaltyTabProps> = ({
                   <dt className="text-slate-600">Max redeemable on ₹500</dt>
                   <dd className="font-mono tabular-nums text-slate-900">{samplePreview.maxRedeemablePoints} pts</dd>
                 </div>
-                <div className="flex justify-between text-[#0B6E4F]">
+                <div className="flex justify-between text-[#0C831F]">
                   <dt>Discount ({samplePreview.redeemedPoints} pts)</dt>
                   <dd className="font-mono tabular-nums">-{formatINR(samplePreview.discountInr)}</dd>
                 </div>
@@ -259,7 +259,7 @@ export const LoyaltyTab: React.FC<LoyaltyTabProps> = ({
                     <td className="py-3 px-5 text-right font-mono tabular-nums text-slate-700">
                       {acc.lifetimeRedeemed}
                     </td>
-                    <td className="py-3 px-5 text-right font-mono tabular-nums font-bold text-[#0B6E4F]">
+                    <td className="py-3 px-5 text-right font-mono tabular-nums font-bold text-[#0C831F]">
                       {acc.pointsBalance} pts
                     </td>
                   </tr>

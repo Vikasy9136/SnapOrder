@@ -1,0 +1,75 @@
+import {
+  getDefaultThemeForBusinessType,
+  getThemeTemplateById,
+  type ThemeCardStyle,
+  type ThemeHeroStyle,
+} from '../data/themes';
+import type { Shop, ShopThemeConfig } from '../types';
+
+export interface ResolvedShopTheme {
+  id: string;
+  name: string;
+  primaryColor: string;
+  accentColor: string;
+  backgroundColor: string;
+  surfaceColor: string;
+  textColor: string;
+  cardStyle: ThemeCardStyle;
+  heroStyle: ThemeHeroStyle;
+  borderRadius: 'sharp' | 'rounded' | 'soft';
+  bannerUrl?: string;
+  bannerHeadline?: string;
+}
+
+export function isSafeHttpOrRelativeUrl(url?: string): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('/')) return !trimmed.startsWith('//');
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function resolveShopTheme(
+  shop: Pick<Shop, 'businessType' | 'themeColor' | 'heroImageUrl' | 'themeId' | 'themeConfig'>
+): ResolvedShopTheme {
+  const base =
+    getThemeTemplateById(shop.themeId) || getDefaultThemeForBusinessType(shop.businessType);
+  const cfg: ShopThemeConfig | undefined = shop.themeConfig;
+
+  const primaryColor = cfg?.primaryColor || shop.themeColor || base.primaryColor;
+  const accentColor = cfg?.accentColor || base.accentColor;
+  const rawBanner = cfg?.bannerUrl || shop.heroImageUrl;
+  const bannerUrl = isSafeHttpOrRelativeUrl(rawBanner) ? rawBanner : undefined;
+
+  return {
+    id: base.id,
+    name: base.name,
+    primaryColor,
+    accentColor,
+    backgroundColor: base.backgroundColor,
+    surfaceColor: base.surfaceColor,
+    textColor: base.textColor,
+    cardStyle: cfg?.cardStyle || base.cardStyle,
+    heroStyle: base.heroStyle,
+    borderRadius: base.borderRadius,
+    bannerUrl,
+    bannerHeadline: cfg?.bannerHeadline?.trim() || undefined,
+  };
+}
+
+export function getThemeRadiusClass(radius: ResolvedShopTheme['borderRadius']): string {
+  if (radius === 'sharp') return 'rounded-md';
+  if (radius === 'soft') return 'rounded-2xl';
+  return 'rounded-xl';
+}
+
+export function getThemeButtonRadiusClass(radius: ResolvedShopTheme['borderRadius']): string {
+  if (radius === 'sharp') return 'rounded-md';
+  if (radius === 'soft') return 'rounded-xl';
+  return 'rounded-lg';
+}

@@ -6,38 +6,97 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+:root {
+  --brand-orange: #FF6B00;
+  --brand-orange-hover: #E65A00;
+  --brand-orange-soft: #FFF5EB;
+  --brand-orange-tint: #FFF7ED;
+  --brand-orange-border: #FED7AA;
+
+  --brand-green: #0C831F;
+  --brand-green-accent: #16A34A;
+  --brand-green-bg: #ECFDF5;
+  --brand-green-text: #065F46;
+
+  --surface-white: #FFFFFF;
+  --surface-canvas: #F9FAFB;
+  --surface-subtle: #FAFAFA;
+  --border-hairline: #E5E7EB;
+  --border-soft: #F3F4F6;
+
+  --ink-primary: #111827;
+  --ink-body: #4B5563;
+  --ink-muted: #6B7280;
+
+  --shadow-saas: 0 4px 20px -4px rgba(17, 24, 39, 0.06);
+  --shadow-saas-lg: 0 18px 45px -16px rgba(17, 24, 39, 0.14);
+}
+
 @layer base {
   html {
-    /* Fluid base font size scaling cleanly from small phones to wide desktops */
     font-size: clamp(14.5px, 0.2vw + 13.7px, 16px);
     -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
   }
 
   body {
     font-family: var(--font-sans);
-    background-color: #F7F8FA;
-    color: #111827;
+    background-color: var(--surface-canvas);
+    color: var(--ink-primary);
     overflow-x: hidden;
   }
 
   h1, h2, h3, h4 {
     font-family: var(--font-display);
     text-wrap: balance;
+    letter-spacing: -0.02em;
   }
 
   h1 {
-    font-size: clamp(1.75rem, 3.2vw + 0.85rem, 3.25rem);
-    line-height: 1.08;
+    font-size: clamp(1.85rem, 3.2vw + 0.85rem, 3.4rem);
+    line-height: 1.06;
   }
 
   h2 {
-    font-size: clamp(1.25rem, 1.4vw + 0.85rem, 1.875rem);
-    line-height: 1.2;
+    font-size: clamp(1.3rem, 1.4vw + 0.85rem, 2rem);
+    line-height: 1.18;
   }
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.hero-peach-glow {
+  background:
+    radial-gradient(62% 55% at 72% 28%, rgba(255, 224, 194, 0.58) 0%, rgba(255, 245, 235, 0.45) 45%, rgba(255, 255, 255, 0) 78%),
+    radial-gradient(45% 50% at 15% 10%, rgba(255, 245, 235, 0.85) 0%, rgba(255, 255, 255, 0) 70%),
+    #FFFFFF;
+}
+
+.auth-peach-glow {
+  background:
+    radial-gradient(55% 50% at 50% 0%, rgba(255, 224, 194, 0.55) 0%, rgba(255, 245, 235, 0.45) 48%, #FFFFFF 100%);
+}
+
+.saas-card {
+  background-color: var(--surface-white);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-saas);
+}
+
+.saas-shadow-lg {
+  box-shadow: var(--shadow-saas-lg);
+}
+
+.btn-brand-orange {
+  background-color: var(--brand-orange);
+  color: #FFFFFF;
+  transition: background-color 160ms ease, transform 160ms ease, box-shadow 160ms ease;
+}
+
+.btn-brand-orange:hover {
+  background-color: var(--brand-orange-hover);
 }
 
 /* Clean print poster styling */

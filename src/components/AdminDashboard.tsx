@@ -1,46 +1,71 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
-  ClipboardList,
+  CreditCard,
   ExternalLink,
   LayoutDashboard,
+  LayoutGrid,
+  List,
   LogOut,
   Megaphone,
   Menu,
+  Palette,
   Pause,
   Pencil,
   Play,
   Plus,
   RotateCcw,
   Search,
+  Settings,
   ShieldCheck,
   Store,
   Trash2,
   X,
 } from 'lucide-react';
+import {
+  getDefaultThemeForBusinessType,
+  THEME_TEMPLATES,
+  type ThemeCardStyle,
+} from '../data/themes';
 import type {
   AdminTab,
   AuthUser,
   BusinessType,
   Campaign,
   Order,
-  OrderStatus,
   PortalRoute,
   Shop,
+  SiteSettings,
+  SubscriptionPayment,
   SubscriptionPlan,
+  SubscriptionPlanRecord,
 } from '../types';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { upsertShopOwnerUser } from '../utils/auth';
-import { formatINR, getSlugValidationError, normalizeSlug } from '../utils/commerce';
+import {
+  formatINR,
+  getSlugValidationError,
+  getUpiValidationError,
+  isValidPhone,
+  normalizeSlug,
+} from '../utils/commerce';
+import { addDaysIso } from '../utils/subscriptions';
+import { resolveShopTheme } from '../utils/theme';
 import { AdminAccountsTab } from './admin/AdminAccountsTab';
-import { AdminOrdersTab } from './admin/AdminOrdersTab';
+import { AdminBillingTab } from './admin/AdminBillingTab';
 import { AdminOverviewTab } from './admin/AdminOverviewTab';
+import { AdminSiteSettingsTab } from './admin/AdminSiteSettingsTab';
+import { AdminThemesTab } from './admin/AdminThemesTab';
 import { CampaignsManager } from './admin/CampaignsManager';
+import { MiniStorePreview } from './admin/MiniStorePreview';
+import { SnapOrderLogo } from './SnapOrderLogo';
 
 interface AdminDashboardProps {
   shops: Shop[];
   orders: Order[];
   campaigns: Campaign[];
+  subscriptionPlans: SubscriptionPlanRecord[];
+  subscriptionPayments: SubscriptionPayment[];
   users: AuthUser[];
   currentUser: AuthUser;
   initialTab?: AdminTab;
@@ -53,12 +78,14 @@ interface AdminDashboardProps {
   onAddShop: (shop: Shop, ownerEmailToAssign?: string) => void;
   onUpdateShop: (shop: Shop) => void;
   onDeleteShop: (shopId: string) => void;
-  onUpdateOrderStatus: (orderId: string, status: OrderStatus) => void;
+  onSaveSubscriptionPlan: (plan: SubscriptionPlanRecord) => void;
   onUsersChange: (users: AuthUser[]) => void;
   onCurrentUserChange: (user: AuthUser) => void;
   onAddCampaign: (campaign: Campaign) => void;
   onUpdateCampaign: (campaign: Campaign) => void;
   onDeleteCampaign: (campaignId: string) => void;
+  siteSettings?: SiteSettings;
+  onSaveSiteSettings?: (settings: SiteSettings) => Promise<void> | void;
   onResetDemoData: () => void;
   onNavigate: (route: PortalRoute) => void;
 }
@@ -70,10 +97,16 @@ interface ShopFormState {
   tagline: string;
   businessType: BusinessType;
   plan: SubscriptionPlan;
+  planId: string;
   phoneWhatsApp: string;
   upiId: string;
   address: string;
+  themeId: string;
   themeColor: string;
+  accentColor: string;
+  bannerUrl: string;
+  bannerHeadline: string;
+  cardStyle: ThemeCardStyle;
   tableCount: number;
   ownerName: string;
   ownerEmail: string;
@@ -86,10 +119,16 @@ const EMPTY_FORM: ShopFormState = {
   tagline: '',
   businessType: 'retail',
   plan: 'trial',
+  planId: '',
   phoneWhatsApp: '',
   upiId: '',
   address: '',
+  themeId: 'retail-fresh-market',
   themeColor: '#0C831F',
+  accentColor: '#16A34A',
+  bannerUrl: '',
+  bannerHeadline: '',
+  cardStyle: 'grid',
   tableCount: 0,
   ownerName: '',
   ownerEmail: '',
@@ -99,8 +138,10 @@ const EMPTY_FORM: ShopFormState = {
 const NAV_ITEMS: { id: AdminTab; label: string; Icon: React.ElementType }[] = [
   { id: 'overview', label: 'Overview', Icon: LayoutDashboard },
   { id: 'stores', label: 'Stores & Tenants', Icon: Store },
-  { id: 'orders', label: 'Orders Monitor', Icon: ClipboardList },
+  { id: 'themes', label: 'Themes', Icon: Palette },
+  { id: 'billing', label: 'Plans & Billing', Icon: CreditCard },
   { id: 'campaigns', label: 'Campaigns', Icon: Megaphone },
+  { id: 'settings', label: 'Site & Contact', Icon: Settings },
   { id: 'accounts', label: 'Admin & Accounts', Icon: ShieldCheck },
 ];
 
@@ -108,6 +149,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   shops,
   orders,
   campaigns,
+  subscriptionPlans,
+  subscriptionPayments,
   users,
   currentUser,
   initialTab = 'overview',
@@ -120,12 +163,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onAddShop,
   onUpdateShop,
   onDeleteShop,
-  onUpdateOrderStatus,
+  onSaveSubscriptionPlan,
   onUsersChange,
   onCurrentUserChange,
   onAddCampaign,
   onUpdateCampaign,
   onDeleteCampaign,
+  siteSettings,
+  onSaveSiteSettings,
   onResetDemoData,
   onNavigate,
 }) => {
@@ -195,17 +240,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }, [shops, searchQuery, typeFilter, statusFilter, ownerBySlug]);
 
   const activeStores = shops.filter((s) => s.status === 'active').length;
-  const openOrderCount = orders.filter((o) => o.status === 'new' || o.status === 'preparing').length;
   const activeCampaignCount = campaigns.filter((c) => c.isActive).length;
 
   const openCreateModal = () => {
-    setForm(EMPTY_FORM);
+    const defaultPlan =
+      subscriptionPlans.find((p) => p.billingCycle === 'trial' && p.isActive) ||
+      subscriptionPlans[0];
+    setForm({
+      ...EMPTY_FORM,
+      plan: defaultPlan?.billingCycle || 'trial',
+      planId: defaultPlan?.id || '',
+    });
     setFormError('');
     setModalOpen(true);
   };
 
   const openEditModal = (shop: Shop) => {
     const owner = ownerBySlug.get(shop.slug);
+    const resolvedTheme = resolveShopTheme(shop);
     setForm({
       id: shop.id,
       name: shop.name,
@@ -213,10 +265,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       tagline: shop.tagline,
       businessType: shop.businessType,
       plan: shop.plan,
+      planId: shop.planId || '',
       phoneWhatsApp: shop.phoneWhatsApp,
       upiId: shop.upiId,
       address: shop.address,
-      themeColor: shop.themeColor,
+      themeId: resolvedTheme.id,
+      themeColor: resolvedTheme.primaryColor,
+      accentColor: resolvedTheme.accentColor,
+      bannerUrl: shop.themeConfig?.bannerUrl || shop.heroImageUrl || '',
+      bannerHeadline: shop.themeConfig?.bannerHeadline || '',
+      cardStyle: resolvedTheme.cardStyle,
       tableCount: shop.tableCount,
       ownerName: owner?.name || '',
       ownerEmail: owner?.email || '',
@@ -244,8 +302,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setFormError(`The slug "${cleanSlug}" is already assigned to ${duplicate.name}.`);
       return;
     }
-    if (form.phoneWhatsApp.replace(/\D/g, '').length < 10) {
+    if (!isValidPhone(form.phoneWhatsApp)) {
       setFormError('Enter a valid 10-digit WhatsApp phone number.');
+      return;
+    }
+    const upiError = getUpiValidationError(form.upiId, Boolean(form.id));
+    if (upiError) {
+      setFormError(upiError);
       return;
     }
 
@@ -282,17 +345,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     if (form.id) {
       if (!existingShop) return;
+      const selectedPlanRec = subscriptionPlans.find((p) => p.id === form.planId);
       onUpdateShop({
         ...existingShop,
         name: cleanName,
         slug: cleanSlug,
         tagline: form.tagline.trim(),
         businessType: form.businessType,
-        plan: form.plan,
+        plan: selectedPlanRec?.billingCycle || form.plan,
+        planId: selectedPlanRec?.id || form.planId || undefined,
         phoneWhatsApp: form.phoneWhatsApp.trim(),
         upiId: form.upiId.trim(),
         address: form.address.trim(),
         themeColor: form.themeColor,
+        themeId: form.themeId,
+        heroImageUrl: form.bannerUrl.trim() || existingShop.heroImageUrl,
+        themeConfig: {
+          primaryColor: form.themeColor,
+          accentColor: form.accentColor,
+          bannerUrl: form.bannerUrl.trim() || undefined,
+          bannerHeadline: form.bannerHeadline.trim() || undefined,
+          cardStyle: form.cardStyle,
+        },
         tableCount: form.businessType === 'restaurant' ? Math.max(1, form.tableCount || 6) : 0,
         deliverySettings: {
           ...existingShop.deliverySettings,
@@ -313,6 +387,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         }
       }
     } else {
+      const selectedPlanRec = subscriptionPlans.find((p) => p.id === form.planId);
       const newShop: Shop = {
         id: `shop-${Date.now()}`,
         slug: cleanSlug,
@@ -324,12 +399,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             : 'Neighborhood essentials delivered fast'),
         businessType: form.businessType,
         themeColor: form.themeColor,
+        themeId: form.themeId,
+        heroImageUrl: form.bannerUrl.trim() || undefined,
+        themeConfig: {
+          primaryColor: form.themeColor,
+          accentColor: form.accentColor,
+          bannerUrl: form.bannerUrl.trim() || undefined,
+          bannerHeadline: form.bannerHeadline.trim() || undefined,
+          cardStyle: form.cardStyle,
+        },
         phoneWhatsApp: form.phoneWhatsApp.trim(),
         upiId: form.upiId.trim() || `${cleanSlug}@upi`,
         address: form.address.trim() || 'Main Market Road',
         isOpen: true,
         status: 'active',
-        plan: form.plan,
+        plan: selectedPlanRec?.billingCycle || form.plan,
+        planId: selectedPlanRec?.id || undefined,
+        planExpiresAt: addDaysIso(selectedPlanRec?.durationDays || 14),
         tableCount: form.businessType === 'restaurant' ? Math.max(1, form.tableCount || 6) : 0,
         deliverySettings: {
           minOrderAmount: form.businessType === 'restaurant' ? 200 : 150,
@@ -363,12 +449,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const handlePlanChange = (shop: Shop, plan: SubscriptionPlan) => {
-    onUpdateShop({ ...shop, plan });
+    const rec = subscriptionPlans.find((p) => p.billingCycle === plan && p.isActive);
+    onUpdateShop({
+      ...shop,
+      plan,
+      planId: rec?.id || shop.planId,
+      planExpiresAt: addDaysIso(rec?.durationDays || (plan === 'yearly' ? 365 : plan === 'monthly' ? 30 : 14)),
+    });
   };
 
   const getBadgeCount = (id: AdminTab): number | null => {
     if (id === 'stores') return shops.length;
-    if (id === 'orders') return openOrderCount;
+    if (id === 'themes') return THEME_TEMPLATES.length;
+    if (id === 'billing') return subscriptionPlans.filter((p) => p.isActive).length;
     if (id === 'campaigns') return activeCampaignCount;
     if (id === 'accounts') {
       if (isSupabaseConfigured) {
@@ -380,9 +473,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#F4F6F9] text-[#111827] flex flex-col">
+    <div className="min-h-screen bg-[#F9FAFB] text-[#111827] flex flex-col">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 bg-white border-b border-slate-200">
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-[#E5E7EB]">
         <div className="max-w-[1600px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -396,15 +489,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <button
               type="button"
               onClick={() => onNavigate({ view: 'landing' })}
-              className="hidden sm:inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 text-sm font-medium text-[#4B5563] hover:text-[#111827] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-              <span>SnapOrder</span>
+              <span>Home</span>
             </button>
             <span className="hidden sm:inline text-slate-300" aria-hidden="true">/</span>
             <div className="flex items-center gap-2 min-w-0">
-              <ShieldCheck className="w-4 h-4 text-[#0B6E4F] shrink-0" aria-hidden="true" />
-              <h1 className="text-sm sm:text-base font-bold text-slate-900 truncate">
+              <span className="w-7 h-7 rounded-lg bg-[#FFF7ED] border border-[#FED7AA] flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-4 h-4 text-[#FF6B00]" aria-hidden="true" />
+              </span>
+              <h1 className="text-sm sm:text-base font-bold text-[#111827] font-display truncate">
                 Super Admin Console
               </h1>
             </div>
@@ -446,7 +541,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <button
               type="button"
               onClick={openCreateModal}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B6E4F] px-3.5 sm:px-4 py-2 text-xs font-semibold text-white hover:bg-[#095a40] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full btn-brand-orange px-4 sm:px-5 py-2 text-xs font-semibold shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4" aria-hidden="true" />
               Add Store
@@ -459,8 +554,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {/* Desktop Dark Sidebar */}
         <aside className="hidden lg:flex w-64 shrink-0 flex-col bg-[#0F172A] text-slate-200 border-r border-slate-800">
           <div className="p-4 flex-1 flex flex-col">
-            <div className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Platform Console
+            <div className="px-2 pb-4 mb-2 border-b border-white/10">
+              <SnapOrderLogo size="sm" inverted />
+              <div className="mt-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Platform Console
+              </div>
             </div>
             <nav className="space-y-1" aria-label="Admin sections">
               {NAV_ITEMS.map(({ id, label, Icon }) => {
@@ -471,9 +569,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     key={id}
                     type="button"
                     onClick={() => selectTab(id)}
-                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
                       active
-                        ? 'bg-[#0B6E4F] text-white'
+                        ? 'bg-[#FF6B00] text-white shadow-sm'
                         : 'text-slate-300 hover:bg-white/10 hover:text-white'
                     }`}
                   >
@@ -483,8 +581,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </span>
                     {badge !== null && (
                       <span
-                        className={`text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded ${
-                          active ? 'bg-white/20 text-white' : 'bg-white/10 text-slate-300'
+                        className={`text-[11px] font-mono tabular-nums px-2 py-0.5 rounded-full ${
+                          active ? 'bg-white/25 text-white' : 'bg-white/10 text-slate-300'
                         }`}
                       >
                         {badge}
@@ -506,12 +604,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <button
                 type="button"
                 onClick={onSignOut}
-                className="w-full flex items-center justify-center gap-2 rounded-lg bg-white/10 hover:bg-red-500/20 hover:text-red-200 px-3 py-2 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
+                className="w-full flex items-center justify-center gap-2 rounded-xl bg-white/10 hover:bg-red-500/20 hover:text-red-200 px-3 py-2 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
                 Sign Out
               </button>
-              <div className="px-2 flex items-center justify-between text-[11px] text-slate-400">
+              <div className="px-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-slate-400">
                 <button
                   type="button"
                   onClick={() => onNavigate({ view: 'privacy' })}
@@ -528,10 +626,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onNavigate({ view: 'developer' })}
+                  onClick={() => onNavigate({ view: 'refund-policy' })}
                   className="hover:text-white cursor-pointer"
                 >
-                  Dev
+                  Refund
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate({ view: 'contact' })}
+                  className="hover:text-white cursor-pointer"
+                >
+                  Contact
                 </button>
               </div>
             </div>
@@ -548,10 +653,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             />
             <aside className="relative w-72 max-w-[82vw] bg-[#0F172A] text-slate-100 h-full flex flex-col p-4 shadow-2xl">
               <div className="flex items-center justify-between pb-3 border-b border-white/10">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-5 h-5 text-emerald-400" aria-hidden="true" />
-                  <span className="font-bold text-sm">Super Admin Console</span>
-                </div>
+                <SnapOrderLogo size="sm" inverted />
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(false)}
@@ -570,8 +672,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       key={id}
                       type="button"
                       onClick={() => selectTab(id)}
-                      className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer ${
-                        active ? 'bg-[#0B6E4F] text-white' : 'text-slate-300 hover:bg-white/10'
+                      className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold cursor-pointer ${
+                        active ? 'bg-[#FF6B00] text-white' : 'text-slate-300 hover:bg-white/10'
                       }`}
                     >
                       <span className="inline-flex items-center gap-2.5">
@@ -579,7 +681,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <span>{label}</span>
                       </span>
                       {badge !== null && (
-                        <span className="text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-white/10">
+                        <span className={`text-[11px] font-mono tabular-nums px-2 py-0.5 rounded-full ${active ? 'bg-white/25' : 'bg-white/10'}`}>
                           {badge}
                         </span>
                       )}
@@ -653,11 +755,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             />
           )}
 
-          {adminTab === 'orders' && (
-            <AdminOrdersTab
+          {adminTab === 'themes' && (
+            <AdminThemesTab shops={shops} onUpdateShop={onUpdateShop} />
+          )}
+
+          {adminTab === 'billing' && (
+            <AdminBillingTab
               shops={shops}
-              orders={orders}
-              onUpdateOrderStatus={onUpdateOrderStatus}
+              plans={subscriptionPlans}
+              payments={subscriptionPayments}
+              onSavePlan={onSaveSubscriptionPlan}
+            />
+          )}
+
+          {adminTab === 'settings' && (
+            <AdminSiteSettingsTab
+              siteSettings={siteSettings}
+              onSaveSiteSettings={
+                onSaveSiteSettings || (() => Promise.resolve())
+              }
+              onNavigate={onNavigate}
             />
           )}
 
@@ -701,17 +818,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search store name, slug, or owner email..."
-                    className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0B6E4F]/30 focus:border-[#0B6E4F]"
+                    className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-[#FF6B00]"
                   />
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
+                  <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
                     {(['all', 'retail', 'restaurant'] as const).map((t) => (
                       <button
                         key={t}
                         type="button"
                         onClick={() => setTypeFilter(t)}
-                        className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                        className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                           typeFilter === t
                             ? 'bg-white text-slate-900 shadow-sm'
                             : 'text-slate-600 hover:text-slate-900'
@@ -725,7 +842,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     aria-label="Filter stores by status"
                     value={statusFilter}
                     onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'paused')}
-                    className="text-xs font-semibold bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-800 cursor-pointer focus:outline-none focus:border-[#0B6E4F]"
+                    className="text-xs font-semibold bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-800 cursor-pointer focus:outline-none focus:border-[#FF6B00]"
                   >
                     <option value="all">All Status</option>
                     <option value="active">Active Only</option>
@@ -735,7 +852,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
               {/* Tenant Directory Table */}
-              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <div className="saas-card overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
@@ -791,7 +908,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   id={`plan-${shop.id}`}
                                   value={shop.plan}
                                   onChange={(e) => handlePlanChange(shop, e.target.value as SubscriptionPlan)}
-                                  className="text-xs font-semibold bg-white border border-slate-200 rounded-md px-2.5 py-1.5 text-slate-800 focus:outline-none focus:border-[#0B6E4F] cursor-pointer"
+                                  className="text-xs font-semibold bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-800 focus:outline-none focus:border-[#FF6B00] cursor-pointer"
                                 >
                                   <option value="trial">Trial (₹0)</option>
                                   <option value="monthly">Monthly (₹499)</option>
@@ -806,8 +923,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               </td>
                               <td className="py-3.5 px-4 whitespace-nowrap">
                                 <span
-                                  className={`text-xs font-semibold ${
-                                    shop.status === 'active' ? 'text-[#0B6E4F]' : 'text-amber-700'
+                                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                                    shop.status === 'active'
+                                      ? 'bg-[#ECFDF5] text-[#065F46] border-emerald-200'
+                                      : 'bg-amber-50 text-amber-800 border-amber-200'
                                   }`}
                                 >
                                   {shop.status === 'active' ? 'Active' : 'Paused'}
@@ -911,7 +1030,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           aria-modal="true"
           aria-labelledby="shop-modal-title"
         >
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6">
             <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-100">
               <h2 id="shop-modal-title" className="text-lg font-bold text-slate-900">
                 {form.id ? 'Edit Store' : 'Add New Store / Restaurant'}
@@ -952,7 +1071,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       }));
                     }}
                     placeholder="e.g. Gupta Sweets"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                   />
                 </div>
 
@@ -967,7 +1086,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     value={form.slug}
                     onChange={(e) => setForm((prev) => ({ ...prev, slug: normalizeSlug(e.target.value) }))}
                     placeholder="gupta-sweets"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
                   />
                   <span className="block mt-1 text-[11px] font-mono text-slate-400">
                     /{form.slug || 'your-slug'}
@@ -985,7 +1104,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   value={form.tagline}
                   onChange={(e) => setForm((prev) => ({ ...prev, tagline: e.target.value }))}
                   placeholder="Fresh mithai, namkeen & party boxes"
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                 />
               </div>
 
@@ -999,14 +1118,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     value={form.businessType}
                     onChange={(e) => {
                       const nextType = e.target.value as BusinessType;
+                      const defTheme = getDefaultThemeForBusinessType(nextType);
                       setForm((prev) => ({
                         ...prev,
                         businessType: nextType,
-                        themeColor: nextType === 'restaurant' ? '#C83E2B' : '#0C831F',
+                        themeId: prev.id ? prev.themeId : defTheme.id,
+                        themeColor: prev.id ? prev.themeColor : defTheme.primaryColor,
+                        accentColor: prev.id ? prev.accentColor : defTheme.accentColor,
                         tableCount: nextType === 'restaurant' ? Math.max(4, prev.tableCount || 6) : 0,
                       }));
                     }}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#0B6E4F]"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#FF6B00]"
                   >
                     <option value="retail">Retail Shop</option>
                     <option value="restaurant">Restaurant / Cafe</option>
@@ -1019,19 +1141,45 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </label>
                   <select
                     id="shop-plan"
-                    value={form.plan}
-                    onChange={(e) => setForm((prev) => ({ ...prev, plan: e.target.value as SubscriptionPlan }))}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#0B6E4F]"
+                    value={form.planId || form.plan}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const matched = subscriptionPlans.find((p) => p.id === val);
+                      if (matched) {
+                        setForm((prev) => ({
+                          ...prev,
+                          planId: matched.id,
+                          plan: matched.billingCycle,
+                        }));
+                      } else {
+                        setForm((prev) => ({
+                          ...prev,
+                          planId: '',
+                          plan: val as SubscriptionPlan,
+                        }));
+                      }
+                    }}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#FF6B00]"
                   >
-                    <option value="trial">Trial</option>
-                    <option value="monthly">Monthly</option>
-                    <option value="yearly">Yearly</option>
+                    {subscriptionPlans.length > 0 ? (
+                      subscriptionPlans.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({formatINR(p.priceInr)})
+                        </option>
+                      ))
+                    ) : (
+                      <>
+                        <option value="trial">Trial</option>
+                        <option value="monthly">Monthly</option>
+                        <option value="yearly">Yearly</option>
+                      </>
+                    )}
                   </select>
                 </div>
 
                 <div>
                   <label htmlFor="shop-color" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Theme Color
+                    Primary Theme Color
                   </label>
                   <input
                     id="shop-color"
@@ -1041,6 +1189,121 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     className="w-full h-9 rounded-lg border border-slate-200 px-1 py-1 bg-white cursor-pointer"
                   />
                 </div>
+              </div>
+
+              {/* Theme Template Picker + Live Mini Preview */}
+              <div className="pt-4 border-t border-slate-100 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Storefront Theme &amp; Layout
+                  </h3>
+                  <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => setForm((p) => ({ ...p, cardStyle: 'grid' }))}
+                      className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-md cursor-pointer ${
+                        form.cardStyle === 'grid' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                      }`}
+                    >
+                      <LayoutGrid className="w-3 h-3" aria-hidden="true" />
+                      Grid
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setForm((p) => ({ ...p, cardStyle: 'list' }))}
+                      className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-md cursor-pointer ${
+                        form.cardStyle === 'list' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                      }`}
+                    >
+                      <List className="w-3 h-3" aria-hidden="true" />
+                      List
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                  {THEME_TEMPLATES.slice(0, 8).map((tpl) => {
+                    const selected = form.themeId === tpl.id;
+                    return (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() =>
+                          setForm((p) => ({
+                            ...p,
+                            themeId: tpl.id,
+                            themeColor: tpl.primaryColor,
+                            accentColor: tpl.accentColor,
+                            cardStyle: tpl.cardStyle,
+                          }))
+                        }
+                        className={`shrink-0 w-28 rounded-lg border p-2 text-left cursor-pointer transition-colors ${
+                          selected
+                            ? 'border-[#FF6B00] ring-2 ring-[#FF6B00]/20 bg-[#FFF7ED]'
+                            : 'border-slate-200 bg-white hover:border-slate-300'
+                        }`}
+                      >
+                        <div
+                          className="h-5 rounded-md mb-1.5"
+                          style={{
+                            background: `linear-gradient(135deg, ${tpl.primaryColor} 0%, ${tpl.accentColor} 100%)`,
+                          }}
+                        />
+                        <div className="text-[10px] font-bold text-slate-900 truncate">{tpl.name}</div>
+                        <div className="text-[9px] text-slate-500 capitalize">
+                          {tpl.category} · {tpl.cardStyle}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="shop-banner-url" className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Custom Banner URL
+                    </label>
+                    <input
+                      id="shop-banner-url"
+                      type="text"
+                      value={form.bannerUrl}
+                      onChange={(e) => setForm((p) => ({ ...p, bannerUrl: e.target.value }))}
+                      placeholder="https://... or /images/hero.jpg"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-mono focus:outline-none focus:border-[#FF6B00]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="shop-banner-headline" className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Banner Headline
+                    </label>
+                    <input
+                      id="shop-banner-headline"
+                      type="text"
+                      value={form.bannerHeadline}
+                      onChange={(e) => setForm((p) => ({ ...p, bannerHeadline: e.target.value }))}
+                      placeholder="Optional hero headline"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs focus:outline-none focus:border-[#FF6B00]"
+                    />
+                  </div>
+                </div>
+
+                <MiniStorePreview
+                  compact
+                  storeName={form.name}
+                  tagline={form.tagline}
+                  theme={resolveShopTheme({
+                    businessType: form.businessType,
+                    themeColor: form.themeColor,
+                    themeId: form.themeId,
+                    themeConfig: {
+                      primaryColor: form.themeColor,
+                      accentColor: form.accentColor,
+                      bannerUrl: form.bannerUrl.trim() || undefined,
+                      bannerHeadline: form.bannerHeadline.trim() || undefined,
+                      cardStyle: form.cardStyle,
+                    },
+                  })}
+                />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1055,7 +1318,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     value={form.phoneWhatsApp}
                     onChange={(e) => setForm((prev) => ({ ...prev, phoneWhatsApp: e.target.value }))}
                     placeholder="9876543210"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
                   />
                 </div>
                 <div>
@@ -1068,7 +1331,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     value={form.upiId}
                     onChange={(e) => setForm((prev) => ({ ...prev, upiId: e.target.value }))}
                     placeholder="store@okaxis"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
                   />
                 </div>
               </div>
@@ -1083,7 +1346,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   value={form.address}
                   onChange={(e) => setForm((prev) => ({ ...prev, address: e.target.value }))}
                   placeholder="Shop 5, Sector 18 Market"
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                 />
               </div>
 
@@ -1099,7 +1362,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     max={50}
                     value={form.tableCount}
                     onChange={(e) => setForm((prev) => ({ ...prev, tableCount: Number(e.target.value) }))}
-                    className="w-32 rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
+                    className="w-32 rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
                   />
                 </div>
               )}
@@ -1127,7 +1390,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       value={form.ownerEmail}
                       onChange={(e) => setForm((prev) => ({ ...prev, ownerEmail: e.target.value }))}
                       placeholder="owner@yourstore.com"
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
                     />
                     <datalist id="supabase-owner-emails">
                       {users.map((u) => (
@@ -1150,7 +1413,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           value={form.ownerName}
                           onChange={(e) => setForm((prev) => ({ ...prev, ownerName: e.target.value }))}
                           placeholder="e.g. Vikram Gupta"
-                          className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                          className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                         />
                       </div>
                       <div>
@@ -1163,7 +1426,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           value={form.ownerEmail}
                           onChange={(e) => setForm((prev) => ({ ...prev, ownerEmail: e.target.value }))}
                           placeholder="owner@yourstore.app"
-                          className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
+                          className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
                         />
                       </div>
                     </div>
@@ -1183,7 +1446,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             ? 'Leave blank to keep current password'
                             : 'Minimum 6 characters'
                         }
-                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                       />
                     </div>
                   </>
@@ -1200,7 +1463,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="rounded-lg bg-[#0B6E4F] px-5 py-2 text-sm font-semibold text-white hover:bg-[#095a40] cursor-pointer"
+                  className="rounded-lg bg-[#FF6B00] px-5 py-2 text-sm font-semibold text-white hover:bg-[#E65A00] cursor-pointer"
                 >
                   {form.id ? 'Save Changes' : 'Create Store'}
                 </button>

@@ -44,6 +44,14 @@ do $$ begin
   create type public.campaign_payment_status as enum ('paid', 'pending', 'included');
 exception when duplicate_object then null; end $$;
 
+do $$ begin
+  create type public.order_payment_status as enum ('pending_verification', 'verified', 'cod_pending', 'rejected');
+exception when duplicate_object then null; end $$;
+
+do $$ begin
+  create type public.subscription_payment_status as enum ('paid', 'pending', 'failed', 'simulated');
+exception when duplicate_object then null; end $$;
+
 -- ----------------------------------------------------------------------------
 -- 1. SHOPS (Tenants: retail shops & restaurants/cafes)
 -- ----------------------------------------------------------------------------
@@ -56,6 +64,8 @@ create table if not exists public.shops (
   tagline text not null default '',
   business_type public.business_type not null default 'retail',
   theme_color text not null default '#0B6E4F',
+  theme_id text default 'retail-fresh-market',
+  theme_config jsonb not null default '{}'::jsonb,
   logo_url text,
   hero_image_url text,
   phone_whatsapp text not null,
@@ -64,11 +74,18 @@ create table if not exists public.shops (
   is_open boolean not null default true,
   status public.shop_status not null default 'active',
   plan public.subscription_plan not null default 'trial',
+  plan_id uuid,
+  plan_expires_at timestamptz,
   table_count integer not null default 0 check (table_count >= 0 and table_count <= 200),
   qr_design jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.shops add column if not exists theme_id text default 'retail-fresh-market';
+alter table public.shops add column if not exists theme_config jsonb not null default '{}'::jsonb;
+alter table public.shops add column if not exists plan_id uuid;
+alter table public.shops add column if not exists plan_expires_at timestamptz;
 
 create index if not exists idx_shops_slug on public.shops (slug);
 create index if not exists idx_shops_status on public.shops (status);
@@ -155,6 +172,8 @@ create table if not exists public.orders (
   table_number text,
   fulfillment_type public.fulfillment_type not null default 'home_delivery',
   payment_method public.payment_method not null default 'cod',
+  payment_status public.order_payment_status not null default 'cod_pending',
+  utr_number text check (utr_number is null or utr_number ~ '^\d{12}$'),
   status public.order_status not null default 'new',
   items jsonb not null default '[]'::jsonb,
   subtotal numeric(10, 2) not null check (subtotal >= 0),
@@ -167,6 +186,9 @@ create table if not exists public.orders (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.orders add column if not exists payment_status public.order_payment_status not null default 'cod_pending';
+alter table public.orders add column if not exists utr_number text;
 
 create index if not exists idx_orders_shop_created on public.orders (shop_id, created_at desc);
 create index if not exists idx_orders_status on public.orders (shop_id, status);
@@ -226,6 +248,45 @@ create table if not exists public.campaigns (
 create index if not exists idx_campaigns_active_order on public.campaigns (is_active, sort_order, start_date, end_date);
 
 -- ----------------------------------------------------------------------------
+-- 8B. DYNAMIC SUBSCRIPTION PLANS & PAYMENTS (Razorpay + Admin Billing)
+-- ----------------------------------------------------------------------------
+create table if not exists public.subscription_plans (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  description text not null default '',
+  price_inr numeric(10, 2) not null default 0 check (price_inr >= 0),
+  billing_cycle public.subscription_plan not null default 'monthly',
+  duration_days integer not null default 30 check (duration_days > 0),
+  max_products integer not null default 100 check (max_products > 0),
+  custom_themes_allowed boolean not null default true,
+  features jsonb not null default '[]'::jsonb,
+  is_active boolean not null default true,
+  sort_order integer not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.subscription_payments (
+  id uuid primary key default gen_random_uuid(),
+  shop_id uuid not null references public.shops(id) on delete cascade,
+  shop_name text not null,
+  plan_id uuid references public.subscription_plans(id) on delete set null,
+  plan_name text not null,
+  amount_inr numeric(10, 2) not null default 0 check (amount_inr >= 0),
+  status public.subscription_payment_status not null default 'pending',
+  provider text not null default 'razorpay' check (provider in ('razorpay', 'razorpay_sandbox', 'manual')),
+  razorpay_order_id text,
+  razorpay_payment_id text,
+  razorpay_signature text,
+  period_start timestamptz not null default now(),
+  period_end timestamptz not null default (now() + interval '30 days'),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_sub_plans_active_order on public.subscription_plans (is_active, sort_order);
+create index if not exists idx_sub_payments_shop on public.subscription_payments (shop_id, created_at desc);
+
+-- ----------------------------------------------------------------------------
 -- 9. ROLE GRANTS + ROW LEVEL SECURITY (RLS) — Safe to re-run
 -- ----------------------------------------------------------------------------
 grant usage on schema public to anon, authenticated;
@@ -237,7 +298,8 @@ grant select on table
   public.loyalty_settings,
   public.products,
   public.offers,
-  public.campaigns
+  public.campaigns,
+  public.subscription_plans
 to anon, authenticated;
 
 -- Public checkout can insert orders without login
@@ -253,7 +315,9 @@ grant select, insert, update, delete on table
   public.orders,
   public.loyalty_accounts,
   public.loyalty_transactions,
-  public.campaigns
+  public.campaigns,
+  public.subscription_plans,
+  public.subscription_payments
 to authenticated;
 
 alter table public.shops enable row level security;
@@ -265,6 +329,8 @@ alter table public.orders enable row level security;
 alter table public.loyalty_accounts enable row level security;
 alter table public.loyalty_transactions enable row level security;
 alter table public.campaigns enable row level security;
+alter table public.subscription_plans enable row level security;
+alter table public.subscription_payments enable row level security;
 
 -- Public storefront read policies (customers do not need login)
 drop policy if exists "Public can read active shops" on public.shops;
@@ -405,6 +471,28 @@ create policy "Super admins manage all loyalty transactions"
   using ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin')
   with check ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
 
+-- Subscription plans & payments policies
+drop policy if exists "Public can read active subscription plans" on public.subscription_plans;
+create policy "Public can read active subscription plans"
+  on public.subscription_plans for select using (is_active = true);
+
+drop policy if exists "Super admins manage subscription plans" on public.subscription_plans;
+create policy "Super admins manage subscription plans"
+  on public.subscription_plans for all
+  using ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin')
+  with check ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
+
+drop policy if exists "Owners read own subscription payments" on public.subscription_payments;
+create policy "Owners read own subscription payments"
+  on public.subscription_payments for select
+  using (exists (select 1 from public.shops s where s.id = shop_id and s.owner_id = auth.uid()));
+
+drop policy if exists "Super admins manage subscription payments" on public.subscription_payments;
+create policy "Super admins manage subscription payments"
+  on public.subscription_payments for all
+  using ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin')
+  with check ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
+
 -- ----------------------------------------------------------------------------
 -- 10. STORAGE BUCKET (Public read media for products, logos & banners)
 -- ----------------------------------------------------------------------------
@@ -442,3 +530,27 @@ begin
 exception
   when duplicate_object or undefined_object or insufficient_privilege then null;
 end $$;
+
+-- ----------------------------------------------------------------------------
+-- 12. SITE SETTINGS (Dynamic Contact Us, Legal Contact & Landing Demo Video)
+-- ----------------------------------------------------------------------------
+create table if not exists public.site_settings (
+  id text primary key default 'default',
+  contact_info jsonb not null default '{}'::jsonb,
+  demo_video jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.site_settings enable row level security;
+
+drop policy if exists "Public can read site settings" on public.site_settings;
+create policy "Public can read site settings"
+  on public.site_settings for select
+  using (true);
+
+drop policy if exists "Super admins manage site settings" on public.site_settings;
+create policy "Super admins manage site settings"
+  on public.site_settings for all
+  using (public.is_super_admin())
+  with check (public.is_super_admin());
+

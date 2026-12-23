@@ -4,8 +4,51 @@ export type ShopStatus = 'active' | 'paused';
 export type DietaryType = 'veg' | 'non_veg' | 'na';
 export type FulfillmentType = 'home_delivery' | 'self_pickup' | 'dine_in';
 export type PaymentMethod = 'cod' | 'upi';
+export type OrderPaymentStatus = 'pending_verification' | 'verified' | 'cod_pending' | 'rejected';
+export type BillingCycle = 'trial' | 'monthly' | 'yearly';
 export type OrderStatus = 'new' | 'preparing' | 'out_for_delivery' | 'delivered' | 'cancelled';
 export type OfferTemplateType = 'festival' | 'weekend_combo' | 'free_delivery' | 'new_stock';
+
+export interface ShopThemeConfig {
+  primaryColor?: string;
+  accentColor?: string;
+  bannerUrl?: string;
+  bannerHeadline?: string;
+  cardStyle?: 'grid' | 'list';
+}
+
+export interface SubscriptionPlanRecord {
+  id: string;
+  name: string;
+  description: string;
+  priceInr: number;
+  billingCycle: BillingCycle;
+  durationDays: number;
+  maxProducts: number;
+  customThemesAllowed: boolean;
+  features: string[];
+  isActive: boolean;
+  sortOrder: number;
+  createdAt: string;
+}
+
+export type SubscriptionPaymentStatus = 'paid' | 'pending' | 'failed' | 'simulated';
+
+export interface SubscriptionPayment {
+  id: string;
+  shopId: string;
+  shopName: string;
+  planId: string;
+  planName: string;
+  amountInr: number;
+  status: SubscriptionPaymentStatus;
+  provider: 'razorpay' | 'razorpay_sandbox' | 'manual';
+  razorpayOrderId?: string;
+  razorpayPaymentId?: string;
+  periodStart: string;
+  periodEnd: string;
+  createdAt: string;
+}
 
 export interface DeliverySettings {
   minOrderAmount: number;
@@ -91,6 +134,8 @@ export interface Shop {
   tagline: string;
   businessType: BusinessType;
   themeColor: string;
+  themeId?: string;
+  themeConfig?: ShopThemeConfig;
   heroImageUrl?: string;
   phoneWhatsApp: string;
   upiId: string;
@@ -98,6 +143,8 @@ export interface Shop {
   isOpen: boolean;
   status: ShopStatus;
   plan: SubscriptionPlan;
+  planId?: string;
+  planExpiresAt?: string;
   tableCount: number;
   deliverySettings: DeliverySettings;
   loyaltySettings: LoyaltySettings;
@@ -143,6 +190,8 @@ export interface Order {
   tableNumber?: string;
   fulfillmentType: FulfillmentType;
   paymentMethod: PaymentMethod;
+  paymentStatus?: OrderPaymentStatus;
+  utrNumber?: string;
   status: OrderStatus;
   items: OrderItemSnapshot[];
   subtotal: number;
@@ -201,6 +250,36 @@ export interface AuthUser {
   authSource?: 'supabase' | 'local';
 }
 
+export interface SiteContactSettings {
+  supportEmail: string;
+  billingEmail: string;
+  privacyEmail: string;
+  legalEmail: string;
+  whatsappNumber: string;
+  businessHours: string;
+  businessHoursNote: string;
+  officeAddress: string;
+  officeRegionNote: string;
+  grievanceOfficerName: string;
+  grievanceSla: string;
+  supportHeadline: string;
+  supportDescription: string;
+}
+
+export interface DemoVideoSettings {
+  url: string;
+  title: string;
+  description: string;
+  sourceType: 'upload' | 'url' | '';
+  updatedAt?: string;
+}
+
+export interface SiteSettings {
+  contact: SiteContactSettings;
+  demoVideo: DemoVideoSettings;
+  updatedAt?: string;
+}
+
 export interface SnapOrderDatabase {
   shops: Shop[];
   products: Product[];
@@ -208,6 +287,9 @@ export interface SnapOrderDatabase {
   offers: OfferTemplate[];
   loyaltyAccounts: LoyaltyAccount[];
   campaigns: Campaign[];
+  subscriptionPlans: SubscriptionPlanRecord[];
+  subscriptionPayments: SubscriptionPayment[];
+  siteSettings?: SiteSettings;
 }
 
 export type PortalRoute =
@@ -219,14 +301,19 @@ export type PortalRoute =
   | { view: 'storefront'; shopSlug: string; tableNumber?: string }
   | { view: 'developer' }
   | { view: 'privacy' }
-  | { view: 'terms' };
+  | { view: 'terms' }
+  | { view: 'refund-policy' }
+  | { view: 'contact' }
+  | { view: 'not_found'; path?: string };
 
 export type AdminTab =
   | 'overview'
   | 'stores'
+  | 'themes'
+  | 'billing'
   | 'campaigns'
-  | 'orders'
-  | 'accounts';
+  | 'accounts'
+  | 'settings';
 
 export type DashboardTab =
   | 'orders'
@@ -236,4 +323,5 @@ export type DashboardTab =
   | 'loyalty'
   | 'qr'
   | 'offers'
+  | 'subscription'
   | 'settings';

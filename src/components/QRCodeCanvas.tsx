@@ -29,7 +29,7 @@ export const QR_STYLE_PRESETS: QRStylePreset[] = [
   {
     id: 'emerald-bazaar',
     name: 'Emerald Bazaar',
-    fgColor: '#0B6E4F',
+    fgColor: '#0C831F',
     bgColor: '#FFFFFF',
     frameColor: '#084C37',
     accentColor: '#D97706',
@@ -175,7 +175,7 @@ function drawRoundedRect(
 function getMonogram(text: string): string {
   const clean = text.replace(/—.*$/, '').trim();
   const parts = clean.split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'DQ';
+  if (parts.length === 0) return 'SO';
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 }
@@ -658,7 +658,7 @@ export const QRCodeImage: React.FC<{
   logoStyle = 'monogram',
   iconName = 'store',
   logoImageUrl,
-  monogramText = 'DQ',
+  monogramText = 'SO',
   alt,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -737,7 +737,7 @@ export const QRCodeCard: React.FC<QRCodeCardProps> = ({
   sublabel,
   upiId,
   design,
-  accentColor = '#0B6E4F',
+  accentColor = '#0C831F',
   size = 176,
   downloadName = 'snaporder-code.png',
   showDownload = true,

@@ -8,11 +8,16 @@ import type {
   OfferTemplate,
   Order,
   OrderItemSnapshot,
+  OrderPaymentStatus,
   OrderStatus,
   PaymentMethod,
   Product,
   QRDesignConfig,
   Shop,
+  ShopThemeConfig,
+  SiteSettings,
+  SubscriptionPayment,
+  SubscriptionPlanRecord,
 } from '../types';
 import {
   calculateDelivery,
@@ -106,6 +111,7 @@ export function mapShopRow(
     ? (row.loyalty_settings[0] as Row | undefined)
     : (row.loyalty_settings as Row | undefined);
   const rawQr = row.qr_design as QRDesignConfig | undefined;
+  const rawThemeCfg = row.theme_config as ShopThemeConfig | undefined;
 
   return {
     id: String(row.id || ''),
@@ -115,6 +121,11 @@ export function mapShopRow(
     tagline: String(row.tagline || ''),
     businessType: row.business_type === 'restaurant' ? 'restaurant' : 'retail',
     themeColor: String(row.theme_color || '#0B6E4F'),
+    themeId: row.theme_id ? String(row.theme_id) : undefined,
+    themeConfig:
+      rawThemeCfg && typeof rawThemeCfg === 'object' && Object.keys(rawThemeCfg).length > 0
+        ? rawThemeCfg
+        : undefined,
     heroImageUrl: row.hero_image_url ? String(row.hero_image_url) : undefined,
     phoneWhatsApp: String(row.phone_whatsapp || ''),
     upiId: String(row.upi_id || ''),
@@ -123,6 +134,8 @@ export function mapShopRow(
     status: row.status === 'paused' ? 'paused' : 'active',
     plan:
       row.plan === 'monthly' || row.plan === 'yearly' ? row.plan : 'trial',
+    planId: row.plan_id ? String(row.plan_id) : undefined,
+    planExpiresAt: row.plan_expires_at ? String(row.plan_expires_at) : undefined,
     tableCount: Math.max(0, Math.floor(toNum(row.table_count, 0))),
     deliverySettings: mapDeliverySettingsRow(deliveryRow ?? joinedDelivery),
     loyaltySettings: mapLoyaltySettingsRow(loyaltyRow ?? joinedLoyalty),
@@ -180,6 +193,16 @@ export function mapOrderRow(row: Row): Order {
   const fulfillmentType: FulfillmentType =
     rawFulfill === 'self_pickup' || rawFulfill === 'dine_in' ? rawFulfill : 'home_delivery';
   const paymentMethod: PaymentMethod = row.payment_method === 'upi' ? 'upi' : 'cod';
+  const rawPayStatus = String(row.payment_status || '');
+  const paymentStatus: OrderPaymentStatus =
+    rawPayStatus === 'pending_verification' ||
+    rawPayStatus === 'verified' ||
+    rawPayStatus === 'rejected' ||
+    rawPayStatus === 'cod_pending'
+      ? rawPayStatus
+      : paymentMethod === 'upi'
+        ? 'pending_verification'
+        : 'cod_pending';
 
   return {
     id: String(row.id || ''),
@@ -191,6 +214,8 @@ export function mapOrderRow(row: Row): Order {
     tableNumber: row.table_number ? String(row.table_number) : undefined,
     fulfillmentType,
     paymentMethod,
+    paymentStatus,
+    utrNumber: row.utr_number ? String(row.utr_number) : undefined,
     status,
     items: rawItems.map((item) => ({
       productId: String(item.productId || ''),
@@ -249,6 +274,52 @@ export function mapLoyaltyAccountRow(row: Row): LoyaltyAccount {
     lifetimeRedeemed: Math.max(0, Math.floor(toNum(row.lifetime_redeemed, 0))),
     transactions: [],
     updatedAt: String(row.updated_at || new Date().toISOString()),
+  };
+}
+
+export function mapSubscriptionPlanRow(row: Row): SubscriptionPlanRecord {
+  const rawFeatures = Array.isArray(row.features) ? row.features : [];
+  const rawCycle = String(row.billing_cycle || 'monthly');
+  return {
+    id: String(row.id || ''),
+    name: String(row.name || ''),
+    description: String(row.description || ''),
+    priceInr: toNum(row.price_inr, 0),
+    billingCycle: rawCycle === 'trial' || rawCycle === 'yearly' ? rawCycle : 'monthly',
+    durationDays: Math.max(1, Math.floor(toNum(row.duration_days, 30))),
+    maxProducts: Math.max(1, Math.floor(toNum(row.max_products, 100))),
+    customThemesAllowed:
+      typeof row.custom_themes_allowed === 'boolean' ? row.custom_themes_allowed : true,
+    features: rawFeatures.map((f) => String(f)).filter(Boolean),
+    isActive: typeof row.is_active === 'boolean' ? row.is_active : true,
+    sortOrder: Math.floor(toNum(row.sort_order, 0)),
+    createdAt: String(row.created_at || new Date().toISOString()),
+  };
+}
+
+export function mapSubscriptionPaymentRow(row: Row): SubscriptionPayment {
+  const rawStatus = String(row.status || 'pending');
+  const rawProvider = String(row.provider || 'razorpay');
+  return {
+    id: String(row.id || ''),
+    shopId: String(row.shop_id || ''),
+    shopName: String(row.shop_name || ''),
+    planId: String(row.plan_id || ''),
+    planName: String(row.plan_name || ''),
+    amountInr: toNum(row.amount_inr, 0),
+    status:
+      rawStatus === 'paid' || rawStatus === 'failed' || rawStatus === 'simulated'
+        ? rawStatus
+        : 'pending',
+    provider:
+      rawProvider === 'razorpay_sandbox' || rawProvider === 'manual'
+        ? rawProvider
+        : 'razorpay',
+    razorpayOrderId: row.razorpay_order_id ? String(row.razorpay_order_id) : undefined,
+    razorpayPaymentId: row.razorpay_payment_id ? String(row.razorpay_payment_id) : undefined,
+    periodStart: String(row.period_start || new Date().toISOString()),
+    periodEnd: String(row.period_end || new Date().toISOString()),
+    createdAt: String(row.created_at || new Date().toISOString()),
   };
 }
 
@@ -426,6 +497,7 @@ export interface PlaceOrderApiInput {
   tableNumber?: string;
   fulfillmentType: FulfillmentType;
   paymentMethod: PaymentMethod;
+  utrNumber?: string;
   requestedItems: Array<{ productId: string; quantity: number }>;
   requestedRedeemPoints: number;
   notes?: string;
@@ -483,6 +555,13 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
   });
 
   const orderCode = generateOrderCode(shop.slug, input.existingOrderCount);
+  const paymentStatus: OrderPaymentStatus =
+    input.paymentMethod === 'upi' ? 'pending_verification' : 'cod_pending';
+  const cleanUtr =
+    input.paymentMethod === 'upi' && input.utrNumber && /^\d{12}$/.test(input.utrNumber.trim())
+      ? input.utrNumber.trim()
+      : null;
+
   const { data: inserted, error: insertError } = await supabase
     .from('orders')
     .insert({
@@ -494,6 +573,8 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
       table_number: input.tableNumber || null,
       fulfillment_type: input.fulfillmentType,
       payment_method: input.paymentMethod,
+      payment_status: paymentStatus,
+      utr_number: cleanUtr,
       status: 'new',
       items: safeTotals.items,
       subtotal: safeTotals.subtotal,
@@ -647,6 +728,21 @@ export async function updateOrderStatusInSupabase(
   return mapOrderRow(data as Row);
 }
 
+export async function updateOrderPaymentStatusInSupabase(
+  orderId: string,
+  paymentStatus: OrderPaymentStatus
+): Promise<Order | null> {
+  if (!isSupabaseConfigured || !supabase) return null;
+  const { data, error } = await supabase
+    .from('orders')
+    .update({ payment_status: paymentStatus, updated_at: new Date().toISOString() })
+    .eq('id', orderId)
+    .select('*')
+    .single();
+  if (error || !data) throw new Error(error?.message || 'Failed to verify payment status.');
+  return mapOrderRow(data as Row);
+}
+
 export async function updateDeliverySettingsInSupabase(
   shopId: string,
   settings: DeliverySettings
@@ -716,6 +812,8 @@ export async function updateShopProfileInSupabase(shop: Shop): Promise<Shop> {
       tagline: shop.tagline,
       business_type: shop.businessType,
       theme_color: shop.themeColor,
+      theme_id: shop.themeId || null,
+      theme_config: shop.themeConfig || {},
       hero_image_url: shop.heroImageUrl || null,
       phone_whatsapp: shop.phoneWhatsApp,
       upi_id: shop.upiId,
@@ -723,6 +821,8 @@ export async function updateShopProfileInSupabase(shop: Shop): Promise<Shop> {
       is_open: shop.isOpen,
       status: shop.status,
       plan: shop.plan,
+      plan_id: shop.planId && isUuid(shop.planId) ? shop.planId : null,
+      plan_expires_at: shop.planExpiresAt || null,
       table_count: shop.tableCount,
       qr_design: shop.qrDesign || {},
       updated_at: new Date().toISOString(),
@@ -802,6 +902,8 @@ export async function createShopInSupabase(shop: Shop): Promise<Shop> {
     tagline: shop.tagline,
     business_type: shop.businessType,
     theme_color: shop.themeColor,
+    theme_id: shop.themeId || null,
+    theme_config: shop.themeConfig || {},
     hero_image_url: shop.heroImageUrl || null,
     phone_whatsapp: shop.phoneWhatsApp,
     upi_id: shop.upiId,
@@ -809,6 +911,8 @@ export async function createShopInSupabase(shop: Shop): Promise<Shop> {
     is_open: shop.isOpen,
     status: shop.status,
     plan: shop.plan,
+    plan_id: shop.planId && isUuid(shop.planId) ? shop.planId : null,
+    plan_expires_at: shop.planExpiresAt || null,
     table_count: shop.tableCount,
     qr_design: shop.qrDesign || {},
   };
@@ -907,6 +1011,174 @@ export async function deleteCampaignInSupabase(campaignId: string): Promise<void
   if (!isSupabaseConfigured || !supabase) return;
   const { error } = await supabase.from('campaigns').delete().eq('id', campaignId);
   if (error) throw new Error(error.message);
+}
+
+/* ------------------ 4B. Dynamic Subscription Plans & Payments ------------------ */
+
+export async function fetchSubscriptionPlansFromSupabase(): Promise<SubscriptionPlanRecord[]> {
+  if (!isSupabaseConfigured || !supabase) return [];
+  const { data, error } = await supabase
+    .from('subscription_plans')
+    .select('*')
+    .order('sort_order', { ascending: true });
+  if (error) {
+    // Gracefully fall back if table migration has not been executed yet
+    return [];
+  }
+  return (data || []).map((r) => mapSubscriptionPlanRow(r as Row));
+}
+
+export async function upsertSubscriptionPlanInSupabase(
+  plan: SubscriptionPlanRecord
+): Promise<SubscriptionPlanRecord> {
+  if (!isSupabaseConfigured || !supabase) return plan;
+  const payload: Record<string, unknown> = {
+    name: plan.name,
+    description: plan.description,
+    price_inr: plan.priceInr,
+    billing_cycle: plan.billingCycle,
+    duration_days: plan.durationDays,
+    max_products: plan.maxProducts,
+    custom_themes_allowed: plan.customThemesAllowed,
+    features: plan.features,
+    is_active: plan.isActive,
+    sort_order: plan.sortOrder,
+    updated_at: new Date().toISOString(),
+  };
+  if (isUuid(plan.id)) payload.id = plan.id;
+
+  const { data, error } = await supabase
+    .from('subscription_plans')
+    .upsert(payload)
+    .select('*')
+    .single();
+  if (error || !data) throw new Error(error?.message || 'Failed to save subscription plan.');
+  return mapSubscriptionPlanRow(data as Row);
+}
+
+export async function fetchSubscriptionPaymentsFromSupabase(
+  shopId?: string
+): Promise<SubscriptionPayment[]> {
+  if (!isSupabaseConfigured || !supabase) return [];
+  let query = supabase
+    .from('subscription_payments')
+    .select('*')
+    .order('created_at', { ascending: false });
+  if (shopId) {
+    query = query.eq('shop_id', shopId);
+  }
+  const { data, error } = await query;
+  if (error) return [];
+  return (data || []).map((r) => mapSubscriptionPaymentRow(r as Row));
+}
+
+export async function recordSubscriptionPaymentInSupabase(
+  payment: SubscriptionPayment
+): Promise<SubscriptionPayment> {
+  if (!isSupabaseConfigured || !supabase) return payment;
+  const payload: Record<string, unknown> = {
+    shop_id: payment.shopId,
+    shop_name: payment.shopName,
+    plan_id: isUuid(payment.planId) ? payment.planId : null,
+    plan_name: payment.planName,
+    amount_inr: payment.amountInr,
+    status: payment.status,
+    provider: payment.provider,
+    razorpay_order_id: payment.razorpayOrderId || null,
+    razorpay_payment_id: payment.razorpayPaymentId || null,
+    period_start: payment.periodStart,
+    period_end: payment.periodEnd,
+  };
+  if (isUuid(payment.id)) payload.id = payment.id;
+
+  const { data, error } = await supabase
+    .from('subscription_payments')
+    .insert(payload)
+    .select('*')
+    .single();
+  if (error || !data) throw new Error(error?.message || 'Failed to record payment invoice.');
+  return mapSubscriptionPaymentRow(data as Row);
+}
+
+/* ------------------ 4b. Platform Site Settings (Contact & Demo Video) ------------------ */
+
+export function mapSiteSettingsRow(row?: Row | null): SiteSettings | null {
+  if (!row) return null;
+  const c = (row.contact_info && typeof row.contact_info === 'object'
+    ? (row.contact_info as Record<string, unknown>)
+    : {}) as Record<string, unknown>;
+  const d = (row.demo_video && typeof row.demo_video === 'object'
+    ? (row.demo_video as Record<string, unknown>)
+    : {}) as Record<string, unknown>;
+
+  return {
+    contact: {
+      supportEmail: typeof c.supportEmail === 'string' ? c.supportEmail : '',
+      billingEmail: typeof c.billingEmail === 'string' ? c.billingEmail : '',
+      privacyEmail: typeof c.privacyEmail === 'string' ? c.privacyEmail : '',
+      legalEmail: typeof c.legalEmail === 'string' ? c.legalEmail : '',
+      whatsappNumber: typeof c.whatsappNumber === 'string' ? c.whatsappNumber : '',
+      businessHours: typeof c.businessHours === 'string' ? c.businessHours : '',
+      businessHoursNote: typeof c.businessHoursNote === 'string' ? c.businessHoursNote : '',
+      officeAddress: typeof c.officeAddress === 'string' ? c.officeAddress : '',
+      officeRegionNote: typeof c.officeRegionNote === 'string' ? c.officeRegionNote : '',
+      grievanceOfficerName: typeof c.grievanceOfficerName === 'string' ? c.grievanceOfficerName : '',
+      grievanceSla: typeof c.grievanceSla === 'string' ? c.grievanceSla : '',
+      supportHeadline: typeof c.supportHeadline === 'string' ? c.supportHeadline : '',
+      supportDescription: typeof c.supportDescription === 'string' ? c.supportDescription : '',
+    },
+    demoVideo: {
+      url: typeof d.url === 'string' ? d.url : '',
+      title: typeof d.title === 'string' ? d.title : '',
+      description: typeof d.description === 'string' ? d.description : '',
+      sourceType:
+        d.sourceType === 'upload' || d.sourceType === 'url' ? d.sourceType : '',
+      updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : undefined,
+    },
+    updatedAt: typeof row.updated_at === 'string' ? row.updated_at : undefined,
+  };
+}
+
+export async function fetchSiteSettingsFromSupabase(): Promise<SiteSettings | null> {
+  if (!isSupabaseConfigured || !supabase) return null;
+  const { data, error } = await supabase
+    .from('site_settings')
+    .select('*')
+    .eq('id', 'default')
+    .maybeSingle();
+  if (error) {
+    // Gracefully fall back if migration hasn't been executed yet
+    return null;
+  }
+  return mapSiteSettingsRow(data as Row | null);
+}
+
+export async function saveSiteSettingsInSupabase(
+  settings: SiteSettings
+): Promise<SiteSettings> {
+  if (!isSupabaseConfigured || !supabase) return settings;
+  const nowIso = new Date().toISOString();
+  const payload = {
+    id: 'default',
+    contact_info: settings.contact,
+    demo_video: {
+      ...settings.demoVideo,
+      updatedAt: settings.demoVideo.updatedAt || nowIso,
+    },
+    updated_at: nowIso,
+  };
+  const { data, error } = await supabase
+    .from('site_settings')
+    .upsert(payload, { onConflict: 'id' })
+    .select('*')
+    .single();
+  if (error || !data) {
+    throw new Error(
+      error?.message ||
+        'Failed to save site settings. Make sure the site_settings SQL migration has been run.'
+    );
+  }
+  return mapSiteSettingsRow(data as Row) || { ...settings, updatedAt: nowIso };
 }
 
 /* ------------------ 5. Realtime Order Subscription ------------------ */

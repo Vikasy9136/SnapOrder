@@ -40,7 +40,7 @@ export const DashboardSkeleton: React.FC<{ label?: string }> = ({
     className="min-h-screen bg-[#F7F8FA] flex flex-col items-center justify-center p-6 gap-4"
     aria-busy="true"
   >
-    <Loader2 className="w-7 h-7 text-[#0B6E4F] animate-spin" aria-hidden="true" />
+    <Loader2 className="w-7 h-7 text-[#FF6B00] animate-spin" aria-hidden="true" />
     <p className="text-sm font-medium text-slate-600">{label}</p>
     <div className="w-full max-w-xl grid grid-cols-3 gap-3 pt-2">
       <div className="h-20 rounded-xl bg-white border border-slate-200 animate-pulse" />

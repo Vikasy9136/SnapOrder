@@ -69,7 +69,7 @@ function createDefaultForm(shops: Shop[]): CampaignFormState {
     subtitle: '',
     label: 'Featured Campaign',
     ctaText: first ? `Visit ${first.name}` : 'Visit Store',
-    accentColor: first?.themeColor || '#0B6E4F',
+    accentColor: first?.themeColor || '#FF6B00',
     imageUrl: first?.heroImageUrl || '',
     billingType: 'paid',
     amountCharged: 1499,
@@ -281,7 +281,7 @@ export const CampaignsManager: React.FC<CampaignsManagerProps> = ({
         <button
           type="button"
           onClick={openCreate}
-          className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0B6E4F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#095a40] whitespace-nowrap shrink-0 self-start sm:self-auto cursor-pointer"
+          className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#FF6B00] px-4 py-2 text-xs font-semibold text-white hover:bg-[#E65A00] whitespace-nowrap shrink-0 self-start sm:self-auto cursor-pointer"
         >
           <Plus className="w-4 h-4" aria-hidden="true" />
           New Campaign
@@ -292,7 +292,7 @@ export const CampaignsManager: React.FC<CampaignsManagerProps> = ({
       <div className="grid grid-cols-2 lg:grid-cols-4 border border-slate-200 rounded-xl bg-white divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
         <div className="p-5">
           <div className="text-xs font-medium text-slate-500">Active Banners</div>
-          <div className="mt-1 text-2xl font-bold text-[#0B6E4F] tabular-nums">
+          <div className="mt-1 text-2xl font-bold text-[#0C831F] tabular-nums">
             {summary.activeCount} / {summary.totalCount}
           </div>
         </div>
@@ -345,7 +345,7 @@ export const CampaignsManager: React.FC<CampaignsManagerProps> = ({
                     <button
                       type="button"
                       onClick={openCreate}
-                      className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[#0B6E4F] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                      className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[#FF6B00] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                       Create First Campaign
@@ -419,7 +419,7 @@ export const CampaignsManager: React.FC<CampaignsManagerProps> = ({
                     <td className="py-3.5 px-4 whitespace-nowrap">
                       <span
                         className={`text-xs font-semibold ${
-                          c.isActive ? 'text-[#0B6E4F]' : 'text-amber-700'
+                          c.isActive ? 'text-[#0C831F]' : 'text-amber-700'
                         }`}
                       >
                         {c.isActive ? 'Live' : 'Paused'}
@@ -512,7 +512,7 @@ export const CampaignsManager: React.FC<CampaignsManagerProps> = ({
                     id="camp-shop"
                     value={form.shopId}
                     onChange={(e) => handleShopChange(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#0B6E4F]"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#FF6B00]"
                   >
                     {shops.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -532,7 +532,7 @@ export const CampaignsManager: React.FC<CampaignsManagerProps> = ({
                     value={form.label}
                     onChange={(e) => setForm((p) => ({ ...p, label: e.target.value }))}
                     placeholder="Featured Campaign"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                   />
                 </div>
               </div>
@@ -548,7 +548,7 @@ export const CampaignsManager: React.FC<CampaignsManagerProps> = ({
                   value={form.title}
                   onChange={(e) => setForm((p) => ({ ...p, title: e.target.value }))}
                   placeholder="e.g. Weekend Biryani Festival — Flat 20% Off"
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                 />
               </div>
 
@@ -562,7 +562,7 @@ export const CampaignsManager: React.FC<CampaignsManagerProps> = ({
                   value={form.subtitle}
                   onChange={(e) => setForm((p) => ({ ...p, subtitle: e.target.value }))}
                   placeholder="Short message shown under the headline..."
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                 />
               </div>
 
@@ -577,7 +577,7 @@ export const CampaignsManager: React.FC<CampaignsManagerProps> = ({
                     value={form.ctaText}
                     onChange={(e) => setForm((p) => ({ ...p, ctaText: e.target.value }))}
                     placeholder="Visit Store"
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                   />
                 </div>
                 <div>
@@ -600,7 +600,7 @@ export const CampaignsManager: React.FC<CampaignsManagerProps> = ({
                     Banner Image URL (optional — uses gradient if blank)
                   </label>
                   {isSupabaseConfigured && (
-                    <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0B6E4F] hover:underline cursor-pointer">
+                    <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0C831F] hover:underline cursor-pointer">
                       {uploadingBanner ? (
                         <>
                           <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
@@ -632,7 +632,7 @@ export const CampaignsManager: React.FC<CampaignsManagerProps> = ({
                       ? 'Upload above or paste banner image URL...'
                       : '/src/assets/images/hero_sharma_kirana_1797788368272.jpg'
                   }
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
                 />
               </div>
 
@@ -648,7 +648,7 @@ export const CampaignsManager: React.FC<CampaignsManagerProps> = ({
                       id="camp-billing"
                       value={form.billingType}
                       onChange={(e) => handleBillingTypeChange(e.target.value as CampaignBillingType)}
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#0B6E4F]"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#FF6B00]"
                     >
                       <option value="paid">Paid One-Off Fee</option>
                       <option value="subscription">Included in Subscription</option>
@@ -666,7 +666,7 @@ export const CampaignsManager: React.FC<CampaignsManagerProps> = ({
                       disabled={form.billingType === 'subscription'}
                       value={form.amountCharged}
                       onChange={(e) => setForm((p) => ({ ...p, amountCharged: Number(e.target.value) }))}
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums disabled:bg-slate-100 focus:outline-none focus:border-[#0B6E4F]"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums disabled:bg-slate-100 focus:outline-none focus:border-[#FF6B00]"
                     />
                   </div>
 
@@ -679,7 +679,7 @@ export const CampaignsManager: React.FC<CampaignsManagerProps> = ({
                       disabled={form.billingType === 'subscription'}
                       value={form.paymentStatus}
                       onChange={(e) => setForm((p) => ({ ...p, paymentStatus: e.target.value as CampaignPaymentStatus }))}
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white disabled:bg-slate-100 focus:outline-none focus:border-[#0B6E4F]"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white disabled:bg-slate-100 focus:outline-none focus:border-[#FF6B00]"
                     >
                       <option value="paid">Paid</option>
                       <option value="pending">Pending</option>
@@ -700,7 +700,7 @@ export const CampaignsManager: React.FC<CampaignsManagerProps> = ({
                       max={365}
                       value={form.durationDays}
                       onChange={(e) => handleDurationChange(Number(e.target.value))}
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#0B6E4F]"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
                     />
                   </div>
                   <div>
@@ -712,7 +712,7 @@ export const CampaignsManager: React.FC<CampaignsManagerProps> = ({
                       type="date"
                       value={form.startDate}
                       onChange={(e) => handleStartDateChange(e.target.value)}
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
                     />
                   </div>
                   <div>
@@ -724,7 +724,7 @@ export const CampaignsManager: React.FC<CampaignsManagerProps> = ({
                       type="date"
                       value={form.endDate}
                       onChange={(e) => setForm((p) => ({ ...p, endDate: e.target.value }))}
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
                     />
                   </div>
                 </div>
@@ -734,7 +734,7 @@ export const CampaignsManager: React.FC<CampaignsManagerProps> = ({
                     type="checkbox"
                     checked={form.isActive}
                     onChange={(e) => setForm((p) => ({ ...p, isActive: e.target.checked }))}
-                    className="w-4 h-4 accent-[#0B6E4F]"
+                    className="w-4 h-4 accent-[#FF6B00]"
                   />
                   Show live on homepage banner slider
                 </label>
@@ -750,7 +750,7 @@ export const CampaignsManager: React.FC<CampaignsManagerProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="rounded-lg bg-[#0B6E4F] px-5 py-2 text-sm font-semibold text-white hover:bg-[#095a40] cursor-pointer"
+                  className="rounded-lg bg-[#FF6B00] px-5 py-2 text-sm font-semibold text-white hover:bg-[#E65A00] cursor-pointer"
                 >
                   {form.id ? 'Save Campaign' : 'Publish Campaign'}
                 </button>

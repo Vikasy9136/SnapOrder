@@ -18,13 +18,13 @@ import {
   updateSupabasePassword,
 } from '../services/authService';
 import {
-  authenticateAdminUser,
   authenticateUser,
   generateResetCode,
   isValidEmail,
   normalizeEmail,
   verifyAndResetPassword,
 } from '../utils/auth';
+import { SnapOrderLogo } from './SnapOrderLogo';
 
 interface AuthPageProps {
   initialMode?: AuthMode;
@@ -75,7 +75,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     if (isSupabaseConfigured) {
       setSubmitting(true);
       const result = await signInWithSupabase(email, password, {
-        requireRole: redirectTo === 'admin' ? 'admin' : undefined,
         shops,
       });
       setSubmitting(false);
@@ -86,10 +85,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       onAuthSuccess(result.user, undefined, redirectTo);
       return;
     }
-    const result =
-      redirectTo === 'admin'
-        ? authenticateAdminUser(users, email, password)
-        : authenticateUser(users, email, password);
+    const result = authenticateUser(users, email, password);
     if (result.error || !result.user) {
       setError(result.error || 'Sign in failed.');
       return;
@@ -174,36 +170,40 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const shopNameBySlug = new Map(shops.map((s) => [s.slug, s.name]));
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] text-[#111827] flex flex-col">
-      <header className="bg-white border-b border-slate-200">
+    <div className="min-h-screen auth-peach-glow text-[#111827] flex flex-col">
+      <header className="bg-white/90 backdrop-blur border-b border-[#E5E7EB]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <button
-            type="button"
-            onClick={() => onNavigate({ view: 'landing' })}
-            className="inline-flex items-center gap-2 text-sm font-semibold text-slate-700 hover:text-slate-900 whitespace-nowrap cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-            <span>SnapOrder</span>
-          </button>
-          <div className="flex items-center gap-3 text-xs font-semibold text-slate-600">
+          <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={() => onNavigate({ view: 'developer' })}
-              className="hover:text-slate-900 whitespace-nowrap cursor-pointer hidden sm:inline"
+              onClick={() => onNavigate({ view: 'landing' })}
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#4B5563] hover:text-[#111827] whitespace-nowrap cursor-pointer"
             >
-              Developer
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Back</span>
+            </button>
+            <span className="h-5 w-px bg-[#E5E7EB] hidden sm:inline-block" aria-hidden="true" />
+            <SnapOrderLogo size="sm" />
+          </div>
+          <div className="flex items-center gap-4 text-xs font-semibold text-[#4B5563]">
+            <button
+              type="button"
+              onClick={() => onNavigate({ view: 'contact' })}
+              className="hover:text-[#FF6B00] whitespace-nowrap cursor-pointer hidden sm:inline"
+            >
+              Contact
             </button>
             <button
               type="button"
               onClick={() => onNavigate({ view: 'privacy' })}
-              className="hover:text-slate-900 whitespace-nowrap cursor-pointer hidden sm:inline"
+              className="hover:text-[#FF6B00] whitespace-nowrap cursor-pointer hidden sm:inline"
             >
               Privacy
             </button>
             <button
               type="button"
               onClick={() => onNavigate({ view: 'terms' })}
-              className="hover:text-slate-900 whitespace-nowrap cursor-pointer hidden sm:inline"
+              className="hover:text-[#FF6B00] whitespace-nowrap cursor-pointer hidden sm:inline"
             >
               Terms
             </button>
@@ -213,39 +213,49 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
       <main className="flex-1 flex items-center justify-center px-4 py-8 sm:py-12">
         <div className={`w-full ${showLocalDirectory ? 'max-w-4xl lg:grid-cols-12' : 'max-w-md'} grid grid-cols-1 gap-6 items-stretch`}>
-          {/* Left Form Card (Sign In / Forgot / Reset only — no public register page) */}
-          <div className={`${showLocalDirectory ? 'lg:col-span-7' : ''} bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 flex flex-col justify-center`}>
+          {/* Left Form Card (Sign In / Forgot / Reset) */}
+          <div className={`${showLocalDirectory ? 'lg:col-span-7' : ''} bg-white border border-[#E5E7EB] rounded-2xl saas-shadow-lg p-6 sm:p-8 flex flex-col justify-center`}>
+            <div className="mb-5 inline-flex items-center gap-1.5 self-start rounded-full bg-[#ECFDF5] border border-[#A7F3D0] px-3 py-1 text-[11px] font-semibold text-[#065F46]">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#0C831F]" aria-hidden="true" />
+              Tenant Isolated · Protected Session
+            </div>
+
             {currentUser && mode !== 'reset' ? (
               <div className="space-y-5 text-center sm:text-left">
-                <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-emerald-50 text-[#0B6E4F]">
+                <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-[#ECFDF5] text-[#0C831F]">
                   <CheckCircle2 className="w-6 h-6" aria-hidden="true" />
                 </div>
                 <div>
-                  <h1 className="text-2xl font-bold text-slate-900">Signed in as {currentUser.name}</h1>
-                  <p className="text-sm text-slate-600 mt-1">
-                    {currentUser.email} · {currentUser.role === 'admin' ? 'Super Admin' : `Store Owner${currentUser.shopSlug ? ` · ${shopNameBySlug.get(currentUser.shopSlug) || currentUser.shopSlug}` : ''}`}
+                  <h1 className="text-2xl font-bold text-[#111827]">Signed in as {currentUser.name}</h1>
+                  <p className="text-sm text-[#4B5563] mt-1">
+                    {currentUser.email}
+                    {currentUser.shopSlug
+                      ? ` · ${shopNameBySlug.get(currentUser.shopSlug) || currentUser.shopSlug}`
+                      : ''}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-3 pt-2">
                   <button
                     type="button"
                     onClick={() =>
-                      currentUser.role === 'admin'
-                        ? onNavigate({ view: 'admin' })
-                        : onNavigate({
-                            view: 'dashboard',
-                            shopSlug: currentUser.shopSlug || shops[0]?.slug,
-                            tab: 'orders',
-                          })
+                      onNavigate(
+                        currentUser.role === 'admin'
+                          ? { view: 'admin' }
+                          : {
+                              view: 'dashboard',
+                              shopSlug: currentUser.shopSlug || shops[0]?.slug,
+                              tab: 'orders',
+                            }
+                      )
                     }
-                    className="rounded-lg bg-[#0B6E4F] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#095a40] cursor-pointer"
+                    className="rounded-full btn-brand-orange px-6 py-2.5 text-sm font-bold cursor-pointer"
                   >
                     Go to Dashboard
                   </button>
                   <button
                     type="button"
                     onClick={onSignOut}
-                    className="rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    className="rounded-full border border-[#E5E7EB] bg-white px-5 py-2.5 text-sm font-semibold text-[#4B5563] hover:bg-[#F9FAFB] cursor-pointer"
                   >
                     Sign Out
                   </button>
@@ -254,16 +264,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             ) : (
               <>
                 <div className="mb-6">
-                  <h1 className="text-2xl font-bold text-slate-900">
-                    {mode === 'login' && (redirectTo === 'admin' ? 'Super Admin Sign In' : 'Sign in to SnapOrder')}
+                  <h1 className="text-2xl font-bold text-[#111827] tracking-tight">
+                    {mode === 'login' && 'Store Owner Sign In'}
                     {mode === 'forgot' && 'Reset your password'}
                     {mode === 'reset' && 'Set a new password'}
                   </h1>
-                  <p className="text-sm text-slate-600 mt-1">
+                  <p className="text-sm text-[#4B5563] mt-1">
                     {mode === 'login' &&
-                      (redirectTo === 'admin'
-                        ? 'Enter your Super Admin Email ID and Password to open the Admin Console.'
-                        : 'Sign in with your Super Admin or assigned Shop Owner account.')}
+                      'Sign in with your assigned store owner email and password to manage orders, catalog, and payments.'}
                     {mode === 'forgot' &&
                       (isSupabaseConfigured
                         ? 'Enter your account email to receive a secure password reset link.'
@@ -278,7 +286,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 {error && (
                   <div
                     role="alert"
-                    className="mb-4 rounded-lg bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-700"
+                    className="mb-4 rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-700"
                   >
                     {error}
                   </div>
@@ -287,11 +295,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 {successMsg && (
                   <div
                     role="status"
-                    className="mb-4 rounded-lg bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-medium text-emerald-800"
+                    className="mb-4 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] px-3.5 py-2.5 text-xs font-medium text-[#065F46]"
                   >
                     {successMsg}
                     {issuedCode && mode === 'reset' && (
-                      <div className="mt-1.5 font-mono text-sm font-bold text-[#0B6E4F]">
+                      <div className="mt-1.5 font-mono text-sm font-bold text-[#0C831F]">
                         Verification Code: {issuedCode}
                       </div>
                     )}
@@ -301,11 +309,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 {mode === 'login' && (
                   <form onSubmit={handleLogin} className="space-y-4">
                     <div>
-                      <label htmlFor="auth-email" className="block text-xs font-semibold text-slate-700 mb-1">
+                      <label htmlFor="auth-email" className="block text-xs font-semibold text-[#111827] mb-1">
                         Email Address
                       </label>
                       <div className="relative">
-                        <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                        <Mail className="w-4 h-4 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
                         <input
                           id="auth-email"
                           type="email"
@@ -313,27 +321,27 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                           autoComplete="email"
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
-                          placeholder="Enter account email"
-                          className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-200 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                          placeholder="owner@yourstore.in"
+                          className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-[#E5E7EB] text-sm focus:outline-none focus:border-[#FF6B00] focus:ring-2 focus:ring-[#FF6B00]/15"
                         />
                       </div>
                     </div>
 
                     <div>
                       <div className="flex items-center justify-between mb-1">
-                        <label htmlFor="auth-password" className="text-xs font-semibold text-slate-700">
+                        <label htmlFor="auth-password" className="text-xs font-semibold text-[#111827]">
                           Password
                         </label>
                         <button
                           type="button"
                           onClick={() => switchMode('forgot')}
-                          className="text-xs font-semibold text-[#0B6E4F] hover:underline cursor-pointer"
+                          className="text-xs font-semibold text-[#FF6B00] hover:underline cursor-pointer"
                         >
                           Forgot password?
                         </button>
                       </div>
                       <div className="relative">
-                        <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                        <Lock className="w-4 h-4 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
                         <input
                           id="auth-password"
                           type={showPassword ? 'text' : 'password'}
@@ -342,13 +350,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
                           placeholder="Enter password"
-                          className="w-full pl-9 pr-10 py-2.5 rounded-lg border border-slate-200 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                          className="w-full pl-9 pr-10 py-2.5 rounded-xl border border-[#E5E7EB] text-sm focus:outline-none focus:border-[#FF6B00] focus:ring-2 focus:ring-[#FF6B00]/15"
                         />
                         <button
                           type="button"
                           onClick={() => setShowPassword((s) => !s)}
                           aria-label={showPassword ? 'Hide password' : 'Show password'}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#6B7280] hover:text-[#111827] cursor-pointer"
                         >
                           {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                         </button>
@@ -358,13 +366,21 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="w-full rounded-lg bg-[#0B6E4F] py-2.5 text-sm font-semibold text-white hover:bg-[#095a40] disabled:opacity-60 transition-colors cursor-pointer"
+                      className="w-full rounded-full btn-brand-orange py-2.5 text-sm font-bold disabled:opacity-60 transition-colors cursor-pointer"
                     >
                       {submitting ? 'Signing In...' : 'Sign In'}
                     </button>
 
-                    <p className="text-xs text-slate-500 pt-2 border-t border-slate-100 leading-relaxed">
-                      Need a store owner login? Accounts are provisioned by the platform administrator inside the Super Admin Console when a store is onboarded.
+                    <p className="text-xs text-[#6B7280] pt-3 border-t border-[#F3F4F6] leading-relaxed">
+                      Need a store login? Reach out via{' '}
+                      <button
+                        type="button"
+                        onClick={() => onNavigate({ view: 'contact' })}
+                        className="font-semibold text-[#FF6B00] hover:underline cursor-pointer"
+                      >
+                        Contact Support
+                      </button>{' '}
+                      to get your shop onboarded.
                     </p>
                   </form>
                 )}
@@ -372,7 +388,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 {mode === 'forgot' && (
                   <form onSubmit={handleForgotSubmit} className="space-y-4">
                     <div>
-                      <label htmlFor="fp-email" className="block text-xs font-semibold text-slate-700 mb-1">
+                      <label htmlFor="fp-email" className="block text-xs font-semibold text-[#111827] mb-1">
                         Account Email Address
                       </label>
                       <input
@@ -382,13 +398,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         placeholder="owner@yourstore.in"
-                        className="w-full px-3 py-2.5 rounded-lg border border-slate-200 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                        className="w-full px-3 py-2.5 rounded-xl border border-[#E5E7EB] text-sm focus:outline-none focus:border-[#FF6B00] focus:ring-2 focus:ring-[#FF6B00]/15"
                       />
                     </div>
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="w-full rounded-lg bg-[#0B6E4F] py-2.5 text-sm font-semibold text-white hover:bg-[#095a40] disabled:opacity-60 cursor-pointer"
+                      className="w-full rounded-full btn-brand-orange py-2.5 text-sm font-bold disabled:opacity-60 cursor-pointer"
                     >
                       {submitting
                         ? 'Sending...'
@@ -399,7 +415,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     <button
                       type="button"
                       onClick={() => switchMode('login')}
-                      className="w-full text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                      className="w-full text-xs font-semibold text-[#4B5563] hover:text-[#111827] cursor-pointer"
                     >
                       Back to Sign In
                     </button>
@@ -410,11 +426,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   <form onSubmit={handleResetSubmit} className="space-y-4">
                     {!isSupabaseConfigured && (
                       <div>
-                        <label htmlFor="rs-code" className="block text-xs font-semibold text-slate-700 mb-1">
+                        <label htmlFor="rs-code" className="block text-xs font-semibold text-[#111827] mb-1">
                           6-Digit Verification Code
                         </label>
                         <div className="relative">
-                          <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                          <KeyRound className="w-4 h-4 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
                           <input
                             id="rs-code"
                             type="text"
@@ -424,14 +440,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                             value={resetCode}
                             onChange={(e) => setResetCode(e.target.value)}
                             placeholder="Enter 6-digit code"
-                            className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-200 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
+                            className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-[#E5E7EB] text-sm font-mono focus:outline-none focus:border-[#FF6B00] focus:ring-2 focus:ring-[#FF6B00]/15"
                           />
                         </div>
                       </div>
                     )}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label htmlFor="rs-pass" className="block text-xs font-semibold text-slate-700 mb-1">
+                        <label htmlFor="rs-pass" className="block text-xs font-semibold text-[#111827] mb-1">
                           New Password
                         </label>
                         <input
@@ -442,11 +458,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
                           placeholder="At least 6 characters"
-                          className="w-full px-3 py-2.5 rounded-lg border border-slate-200 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                          className="w-full px-3 py-2.5 rounded-xl border border-[#E5E7EB] text-sm focus:outline-none focus:border-[#FF6B00] focus:ring-2 focus:ring-[#FF6B00]/15"
                         />
                       </div>
                       <div>
-                        <label htmlFor="rs-confirm" className="block text-xs font-semibold text-slate-700 mb-1">
+                        <label htmlFor="rs-confirm" className="block text-xs font-semibold text-[#111827] mb-1">
                           Confirm New Password
                         </label>
                         <input
@@ -457,21 +473,21 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                           value={confirmPassword}
                           onChange={(e) => setConfirmPassword(e.target.value)}
                           placeholder="Repeat password"
-                          className="w-full px-3 py-2.5 rounded-lg border border-slate-200 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                          className="w-full px-3 py-2.5 rounded-xl border border-[#E5E7EB] text-sm focus:outline-none focus:border-[#FF6B00] focus:ring-2 focus:ring-[#FF6B00]/15"
                         />
                       </div>
                     </div>
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="w-full rounded-lg bg-[#0B6E4F] py-2.5 text-sm font-semibold text-white hover:bg-[#095a40] disabled:opacity-60 cursor-pointer"
+                      className="w-full rounded-full btn-brand-orange py-2.5 text-sm font-bold disabled:opacity-60 cursor-pointer"
                     >
                       {submitting ? 'Updating...' : 'Update Password & Sign In'}
                     </button>
                     <button
                       type="button"
                       onClick={() => switchMode('forgot')}
-                      className="w-full text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                      className="w-full text-xs font-semibold text-[#4B5563] hover:text-[#111827] cursor-pointer"
                     >
                       {isSupabaseConfigured ? 'Request a new reset email' : 'Request a new code'}
                     </button>
@@ -481,54 +497,52 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             )}
           </div>
 
-          {/* Right Panel: Dev-only Active Portal Accounts & demo credentials (local mode only) */}
+          {/* Right Panel: Dev-only local store owner accounts directory */}
           {showLocalDirectory && (
-            <aside className="lg:col-span-5 bg-slate-900 text-white rounded-2xl p-6 sm:p-8 flex flex-col justify-between">
+            <aside className="lg:col-span-5 bg-[#0F172A] text-white rounded-2xl p-6 sm:p-8 flex flex-col justify-between">
               <div>
-                <h2 className="text-lg font-bold">Active Portal Accounts ({users.length})</h2>
+                <h2 className="text-lg font-bold">Dev Store Accounts</h2>
                 <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
-                  Select any provisioned account to prefill its email. New shop owner accounts are created inside the Super Admin Console. Customer storefronts never require sign-in.
+                  Local development preview only. Select a store owner account below to prefill its email.
                 </p>
 
                 <div className="mt-5 space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
-                  {users.map((u) => {
-                    const storeLabel = u.shopSlug
-                      ? shopNameBySlug.get(u.shopSlug) || `/${u.shopSlug}`
-                      : 'All Stores';
-                    return (
-                      <button
-                        key={u.id}
-                        type="button"
-                        onClick={() => handleQuickAccountFill(u)}
-                        className="w-full text-left rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 p-3.5 transition-colors cursor-pointer"
-                      >
-                        <div className="flex items-center justify-between gap-2 text-sm font-semibold">
-                          <span className="inline-flex items-center gap-2 min-w-0 truncate">
-                            {u.role === 'admin' ? (
-                              <ShieldCheck className="w-4 h-4 text-emerald-300 shrink-0" aria-hidden="true" />
-                            ) : (
-                              <Store className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
-                            )}
-                            <span className="truncate">{u.name}</span>
-                          </span>
-                          <span className="text-[10px] font-mono text-slate-300 uppercase shrink-0">
-                            {u.role}
-                          </span>
-                        </div>
-                        <div className="mt-1 font-mono text-[11px] text-slate-300 truncate">
-                          {u.email}
-                        </div>
-                        <div className="mt-0.5 text-[11px] text-slate-400 truncate">
-                          {storeLabel}
-                        </div>
-                      </button>
-                    );
-                  })}
+                  {users
+                    .filter((u) => u.role === 'owner')
+                    .map((u) => {
+                      const storeLabel = u.shopSlug
+                        ? shopNameBySlug.get(u.shopSlug) || `/${u.shopSlug}`
+                        : 'Assigned Store';
+                      return (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() => handleQuickAccountFill(u)}
+                          className="w-full text-left rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 p-3.5 transition-colors cursor-pointer"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-sm font-semibold">
+                            <span className="inline-flex items-center gap-2 min-w-0 truncate">
+                              <Store className="w-4 h-4 text-[#FF6B00] shrink-0" aria-hidden="true" />
+                              <span className="truncate">{u.name}</span>
+                            </span>
+                            <span className="text-[10px] font-mono text-slate-300 uppercase shrink-0">
+                              owner
+                            </span>
+                          </div>
+                          <div className="mt-1 font-mono text-[11px] text-slate-300 truncate">
+                            {u.email}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-slate-400 truncate">
+                            {storeLabel}
+                          </div>
+                        </button>
+                      );
+                    })}
                 </div>
               </div>
 
               <div className="mt-6 pt-4 border-t border-white/10 text-[11px] text-slate-400 leading-relaxed">
-                Demo credentials: <span className="font-mono text-slate-200">admin@snaporder.app / admin123</span>,{' '}
+                Local dev owners:{' '}
                 <span className="font-mono text-slate-200">sharma@snaporder.app / sharma123</span>,{' '}
                 <span className="font-mono text-slate-200">spicehub@snaporder.app / spice123</span>.
               </div>

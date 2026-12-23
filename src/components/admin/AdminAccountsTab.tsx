@@ -274,7 +274,7 @@ export const AdminAccountsTab: React.FC<AdminAccountsTabProps> = ({
             <button
               type="button"
               onClick={openCreateAdmin}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B6E4F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#095a40] whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#FF6B00] px-4 py-2 text-xs font-semibold text-white hover:bg-[#E65A00] whitespace-nowrap cursor-pointer"
             >
               <Plus className="w-4 h-4" aria-hidden="true" />
               Add Super Admin
@@ -321,7 +321,7 @@ export const AdminAccountsTab: React.FC<AdminAccountsTabProps> = ({
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-[#0B6E4F]" aria-hidden="true" />
+            <ShieldCheck className="w-4 h-4 text-[#0C831F]" aria-hidden="true" />
             <h3 className="text-sm font-bold text-slate-900">
               Super Administrators ({admins.length})
             </h3>
@@ -346,7 +346,7 @@ export const AdminAccountsTab: React.FC<AdminAccountsTabProps> = ({
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-semibold text-slate-900 truncate">{u.name}</span>
                     {isSelf && (
-                      <span className="text-[11px] font-semibold text-[#0B6E4F] bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5">
+                      <span className="text-[11px] font-semibold text-[#0C831F] bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5">
                         You
                       </span>
                     )}
@@ -474,7 +474,7 @@ export const AdminAccountsTab: React.FC<AdminAccountsTabProps> = ({
                               if (!nextShopId) return;
                               void handleRoleUpdate(u, 'owner', nextShopId);
                             }}
-                            className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer focus:outline-none focus:border-[#0B6E4F]"
+                            className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer focus:outline-none focus:border-[#FF6B00]"
                           >
                             {shops.map((s) => (
                               <option key={s.id} value={s.id}>
@@ -497,7 +497,7 @@ export const AdminAccountsTab: React.FC<AdminAccountsTabProps> = ({
                             type="button"
                             disabled={isBusy}
                             onClick={() => void handleRoleUpdate(u, 'admin', null)}
-                            className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-[#0B6E4F] hover:bg-emerald-100 disabled:opacity-60 cursor-pointer"
+                            className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-[#0C831F] hover:bg-emerald-100 disabled:opacity-60 cursor-pointer"
                           >
                             Make Admin
                           </button>
@@ -572,7 +572,7 @@ export const AdminAccountsTab: React.FC<AdminAccountsTabProps> = ({
                           type="button"
                           disabled={isBusy || !selectedShopId}
                           onClick={() => void handleRoleUpdate(u, 'owner', selectedShopId)}
-                          className="rounded-md bg-[#0B6E4F] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#095a40] disabled:opacity-60 cursor-pointer"
+                          className="rounded-md bg-[#FF6B00] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#E65A00] disabled:opacity-60 cursor-pointer"
                         >
                           Assign Store
                         </button>
@@ -582,7 +582,7 @@ export const AdminAccountsTab: React.FC<AdminAccountsTabProps> = ({
                       type="button"
                       disabled={isBusy}
                       onClick={() => void handleRoleUpdate(u, 'admin', null)}
-                      className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-[#0B6E4F] hover:bg-emerald-100 disabled:opacity-60 cursor-pointer"
+                      className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-[#0C831F] hover:bg-emerald-100 disabled:opacity-60 cursor-pointer"
                     >
                       Make Admin
                     </button>
@@ -646,7 +646,7 @@ export const AdminAccountsTab: React.FC<AdminAccountsTabProps> = ({
                   value={modal.name}
                   onChange={(e) => setModal((p) => (p ? { ...p, name: e.target.value } : p))}
                   placeholder="e.g. Vikash Kumar"
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                 />
               </div>
 
@@ -662,7 +662,7 @@ export const AdminAccountsTab: React.FC<AdminAccountsTabProps> = ({
                   value={modal.email}
                   onChange={(e) => setModal((p) => (p ? { ...p, email: e.target.value } : p))}
                   placeholder="admin@yourstore.com"
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono disabled:bg-slate-50 disabled:text-slate-500 focus:outline-none focus:border-[#0B6E4F]"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono disabled:bg-slate-50 disabled:text-slate-500 focus:outline-none focus:border-[#FF6B00]"
                 />
               </div>
 
@@ -682,7 +682,7 @@ export const AdminAccountsTab: React.FC<AdminAccountsTabProps> = ({
                       ? 'Minimum 6 characters'
                       : 'Leave blank to keep current password'
                   }
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                 />
               </div>
 
@@ -697,7 +697,7 @@ export const AdminAccountsTab: React.FC<AdminAccountsTabProps> = ({
                 <button
                   type="submit"
                   disabled={busyId === currentUser.id}
-                  className="rounded-lg bg-[#0B6E4F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#095a40] disabled:opacity-60 cursor-pointer"
+                  className="rounded-lg bg-[#FF6B00] px-4 py-2 text-xs font-semibold text-white hover:bg-[#E65A00] disabled:opacity-60 cursor-pointer"
                 >
                   {modal.mode === 'create_admin' ? 'Create Admin' : 'Save Changes'}
                 </button>

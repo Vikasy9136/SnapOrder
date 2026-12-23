@@ -80,7 +80,7 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search order code, customer, phone, or store..."
-            className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#0B6E4F]"
+            className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#FF6B00]"
           />
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -89,7 +89,7 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
             id="admin-orders-shop"
             value={shopFilter}
             onChange={(e) => setShopFilter(e.target.value)}
-            className="text-xs font-semibold bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:border-[#0B6E4F] cursor-pointer"
+            className="text-xs font-semibold bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:border-[#FF6B00] cursor-pointer"
           >
             <option value="all">All Stores ({shops.length})</option>
             {shops.map((s) => (
@@ -104,7 +104,7 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
             id="admin-orders-status"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as 'all' | OrderStatus)}
-            className="text-xs font-semibold bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:border-[#0B6E4F] cursor-pointer"
+            className="text-xs font-semibold bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:border-[#FF6B00] cursor-pointer"
           >
             <option value="all">All Statuses</option>
             {ORDER_STATUS_OPTIONS.map((opt) => (
@@ -158,7 +158,7 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                         <div className="flex items-center gap-2">
                           <span
                             className="w-2.5 h-2.5 rounded-full shrink-0"
-                            style={{ backgroundColor: st?.themeColor || '#0B6E4F' }}
+                            style={{ backgroundColor: st?.themeColor || '#FF6B00' }}
                             aria-hidden="true"
                           />
                           <span className="text-xs font-semibold text-slate-800">
@@ -188,7 +188,7 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                           id={`admin-ord-status-${o.id}`}
                           value={o.status}
                           onChange={(e) => onUpdateOrderStatus(o.id, e.target.value as OrderStatus)}
-                          className="text-xs font-semibold bg-white border border-slate-200 rounded-md px-2.5 py-1.5 text-slate-800 focus:outline-none focus:border-[#0B6E4F] cursor-pointer"
+                          className="text-xs font-semibold bg-white border border-slate-200 rounded-md px-2.5 py-1.5 text-slate-800 focus:outline-none focus:border-[#FF6B00] cursor-pointer"
                         >
                           {ORDER_STATUS_OPTIONS.map((opt) => (
                             <option key={opt.value} value={opt.value}>

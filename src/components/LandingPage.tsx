@@ -2,55 +2,148 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
   BarChart3,
+  CakeSlice,
+  Check,
+  CheckCircle2,
   Gift,
   LogOut,
   Menu,
+  MessageCircle,
+  Milk,
+  Pill,
+  Play,
   QrCode,
-  ShieldCheck,
+  ShoppingBasket,
+  Sparkles,
   Store,
   UtensilsCrossed,
   X,
+  Zap,
 } from 'lucide-react';
-import type { AuthUser, Campaign, Order, PortalRoute, Product, Shop } from '../types';
+import {
+  getThemesByCategory,
+  THEME_CATEGORY_LABELS,
+  type ThemeCategory,
+} from '../data/themes';
+import type {
+  AuthUser,
+  Campaign,
+  Order,
+  PortalRoute,
+  Product,
+  Shop,
+  SiteSettings,
+  SubscriptionPlanRecord,
+} from '../types';
 import { getActiveCampaigns } from '../utils/campaigns';
 import { formatINR } from '../utils/commerce';
+import { parseDemoVideoEmbed, resolveSiteSettings } from '../utils/siteSettings';
+import { formatBillingCycle } from '../utils/subscriptions';
 import { CampaignSlider } from './CampaignSlider';
+import { DemoVideoPlayer } from './DemoVideoPlayer';
 import { PWAInstallButton } from './PWAControls';
+import { QRCodeImage } from './QRCodeCanvas';
+import { SnapOrderLogo } from './SnapOrderLogo';
 
 interface LandingPageProps {
   shops: Shop[];
   products: Product[];
   orders: Order[];
   campaigns: Campaign[];
+  subscriptionPlans: SubscriptionPlanRecord[];
+  siteSettings?: SiteSettings;
   currentUser: AuthUser | null;
   onSignOut: () => void;
   onNavigate: (route: PortalRoute) => void;
 }
+
+type CategoryFilterKey = 'all' | 'grocery' | 'restaurant' | 'bakery' | 'dairy' | 'pharmacy';
+
+const CATEGORY_PILLS: Array<{
+  key: CategoryFilterKey;
+  label: string;
+  Icon: React.ElementType;
+  businessType?: 'retail' | 'restaurant';
+}> = [
+  { key: 'grocery', label: 'Grocery', Icon: ShoppingBasket, businessType: 'retail' },
+  { key: 'restaurant', label: 'Restaurant', Icon: UtensilsCrossed, businessType: 'restaurant' },
+  { key: 'bakery', label: 'Bakery', Icon: CakeSlice, businessType: 'restaurant' },
+  { key: 'dairy', label: 'Dairy', Icon: Milk, businessType: 'retail' },
+  { key: 'pharmacy', label: 'Pharmacy', Icon: Pill, businessType: 'retail' },
+];
+
+const THEME_SHOWCASE_TABS: Array<ThemeCategory> = [
+  'retail',
+  'restaurant',
+  'bakery',
+  'medical',
+  'lifestyle',
+];
 
 export const LandingPage: React.FC<LandingPageProps> = ({
   shops,
   products,
   orders,
   campaigns,
+  subscriptionPlans,
+  siteSettings,
   currentUser,
   onSignOut,
   onNavigate,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [typeFilter, setTypeFilter] = useState<'all' | 'retail' | 'restaurant'>('all');
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilterKey>('all');
+  const [themeCategory, setThemeCategory] = useState<ThemeCategory>('retail');
+  const [demoModalOpen, setDemoModalOpen] = useState(false);
+
+  const resolvedSite = useMemo(() => resolveSiteSettings(siteSettings), [siteSettings]);
+  const parsedDemoVideo = useMemo(
+    () => parseDemoVideoEmbed(resolvedSite.demoVideo.url),
+    [resolvedSite.demoVideo.url]
+  );
 
   const activeCampaigns = useMemo(() => getActiveCampaigns(campaigns), [campaigns]);
   const activeShops = useMemo(() => shops.filter((s) => s.status === 'active'), [shops]);
-  const heroShops = useMemo(() => {
-    const withPhotos = activeShops.filter((s) => Boolean(s.heroImageUrl));
-    const withoutPhotos = activeShops.filter((s) => !s.heroImageUrl);
-    return [...withPhotos, ...withoutPhotos].slice(0, 2);
-  }, [activeShops]);
-  const filteredStores = useMemo(
+  const activePlans = useMemo(
     () =>
-      activeShops.filter((s) => typeFilter === 'all' || s.businessType === typeFilter),
-    [activeShops, typeFilter]
+      [...subscriptionPlans]
+        .filter((p) => p.isActive)
+        .sort((a, b) => a.sortOrder - b.sortOrder),
+    [subscriptionPlans]
   );
+
+  const filteredStores = useMemo(() => {
+    if (categoryFilter === 'all') return activeShops;
+    if (categoryFilter === 'grocery') {
+      const matching = activeShops.filter(
+        (s) =>
+          s.businessType === 'retail' ||
+          /kirana|grocery|daily|mart|super/i.test(`${s.name} ${s.tagline}`)
+      );
+      return matching;
+    }
+    if (categoryFilter === 'restaurant') {
+      return activeShops.filter((s) => s.businessType === 'restaurant');
+    }
+    if (categoryFilter === 'bakery') {
+      const specific = activeShops.filter((s) =>
+        /bake|bakery|cake|chai|cafe|coffee|sweet/i.test(`${s.name} ${s.tagline}`)
+      );
+      return specific.length > 0 ? specific : activeShops.filter((s) => s.businessType === 'restaurant');
+    }
+    if (categoryFilter === 'dairy') {
+      const specific = activeShops.filter((s) =>
+        /dairy|milk|daily|kirana|fresh/i.test(`${s.name} ${s.tagline}`)
+      );
+      return specific.length > 0 ? specific : activeShops.filter((s) => s.businessType === 'retail');
+    }
+    if (categoryFilter === 'pharmacy') {
+      return activeShops.filter((s) =>
+        /pharma|medical|clinic|health|chemist/i.test(`${s.name} ${s.tagline}`)
+      );
+    }
+    return activeShops;
+  }, [activeShops, categoryFilter]);
 
   const metricsByShop = useMemo(() => {
     const map = new Map<string, { products: number; orders: number }>();
@@ -68,101 +161,147 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     return map;
   }, [products, orders]);
 
-  const totalLiveOrders = useMemo(
-    () => orders.filter((o) => o.status !== 'cancelled').length,
-    [orders]
-  );
-  const totalRevenue = useMemo(
-    () =>
-      orders
-        .filter((o) => o.status !== 'cancelled')
-        .reduce((sum, o) => sum + o.totalAmount, 0),
-    [orders]
-  );
+  const firstShop = activeShops[0] || shops[0];
+  const showcaseThemes = useMemo(() => getThemesByCategory(themeCategory), [themeCategory]);
 
-  const firstShop = heroShops[0] || activeShops[0] || shops[0];
   const go = (route: PortalRoute) => {
     setMobileMenuOpen(false);
     onNavigate(route);
   };
 
+  const scrollToSection = (id: string) => {
+    setMobileMenuOpen(false);
+    const el = document.getElementById(id);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const handleCategoryClick = (key: CategoryFilterKey) => {
+    setCategoryFilter((prev) => (prev === key ? 'all' : key));
+    const el = document.getElementById('live-stores');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const handleLaunchStore = () => {
+    if (currentUser?.role === 'owner' && currentUser.shopSlug) {
+      go({ view: 'dashboard', shopSlug: currentUser.shopSlug, tab: 'orders' });
+    } else {
+      scrollToSection('pricing');
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-[#F7F8FA] text-[#111827] flex flex-col">
-      {/* Sticky Top Bar (Desktop 3-Zone + Mobile Hamburger Drawer) */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4 lg:gap-8">
+    <div className="min-h-screen bg-white text-[#111827] flex flex-col overflow-x-clip">
+      {/* 1. Top Slim Announcement Bar */}
+      <div className="bg-[#F9FAFB] border-b border-[#E5E7EB]">
+        <div className="max-w-7xl mx-auto px-4 py-2 text-center text-[11px] sm:text-xs font-medium text-[#4B5563] flex items-center justify-center gap-1.5">
+          <Sparkles className="w-3.5 h-3.5 text-[#FF6B00] shrink-0" aria-hidden="true" />
+          <span className="truncate sm:whitespace-normal">
+            Transform Your Local Shop or Restaurant into an Online Store in 60 Seconds — Zero
+            Commission, Direct UPI
+          </span>
+        </div>
+      </div>
+
+      {/* 2. Sticky Main Navbar */}
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-[#E5E7EB]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
           <button
             type="button"
             onClick={() => go({ view: 'landing' })}
-            className="text-xl font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+            className="cursor-pointer"
+            aria-label="SnapOrder Home"
           >
-            SnapOrder
+            <SnapOrderLogo size="md" />
           </button>
 
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600">
-            <a href="#live-stores" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
-              Live Stores
-            </a>
+          <nav
+            className="hidden lg:flex items-center gap-7 text-sm font-medium text-[#4B5563]"
+            aria-label="Primary navigation"
+          >
             <button
               type="button"
-              onClick={() => go({ view: 'admin' })}
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => scrollToSection('features')}
+              className="hover:text-[#111827] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Admin Console
+              Features
             </button>
-            {firstShop && (
-              <button
-                type="button"
-                onClick={() => go({ view: 'dashboard', shopSlug: firstShop.slug, tab: 'orders' })}
-                className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Owner Dashboard
-              </button>
-            )}
             <button
               type="button"
-              onClick={() => go({ view: 'developer' })}
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => scrollToSection('themes')}
+              className="hover:text-[#111827] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Developer
+              Themes
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection('how-it-works')}
+              className="hover:text-[#111827] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              How it Works
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection('pricing')}
+              className="hover:text-[#111827] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Pricing
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                firstShop
+                  ? go({ view: 'storefront', shopSlug: firstShop.slug })
+                  : scrollToSection('live-stores')
+              }
+              className="hover:text-[#111827] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Live Demo
             </button>
           </nav>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="hidden sm:block">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div className="hidden xl:block">
               <PWAInstallButton />
             </div>
             {currentUser ? (
               <button
                 type="button"
-                onClick={() =>
-                  currentUser.role === 'admin'
-                    ? go({ view: 'admin' })
-                    : go({
-                        view: 'dashboard',
-                        shopSlug: currentUser.shopSlug || firstShop?.slug,
-                        tab: 'orders',
-                      })
-                }
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B6E4F] px-3.5 sm:px-4 py-2 text-xs font-semibold text-white hover:bg-[#095a40] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={handleLaunchStore}
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-full btn-brand-orange px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-semibold shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
               >
-                {currentUser.name.split(' ')[0]} · Dashboard
+                <span>{currentUser.name.split(' ')[0]} · Console</span>
+                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             ) : (
-              <button
-                type="button"
-                onClick={() => go({ view: 'auth', mode: 'login' })}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B6E4F] px-3.5 sm:px-4 py-2 text-xs font-semibold text-white hover:bg-[#095a40] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Sign In
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => go({ view: 'auth', mode: 'login' })}
+                  className="hidden sm:inline-flex text-sm font-semibold text-[#4B5563] hover:text-[#111827] px-2.5 py-2 whitespace-nowrap cursor-pointer"
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLaunchStore}
+                  className="inline-flex items-center gap-1.5 rounded-full btn-brand-orange px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-semibold shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <span className="hidden sm:inline">Launch Your Store</span>
+                  <span className="sm:hidden">Launch</span>
+                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </>
             )}
             <button
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
               aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
               aria-expanded={mobileMenuOpen}
-              className="md:hidden p-2 rounded-lg text-slate-700 hover:bg-slate-100 cursor-pointer"
+              className="lg:hidden p-2 rounded-lg text-[#111827] hover:bg-slate-100 cursor-pointer"
             >
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
@@ -172,53 +311,32 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         {/* Mobile Hamburger Drawer */}
         {mobileMenuOpen && (
           <nav
-            className="md:hidden bg-white border-t border-slate-200 px-4 py-4 space-y-1 shadow-lg"
+            className="lg:hidden bg-white border-t border-[#E5E7EB] px-4 py-4 space-y-1 shadow-xl"
             aria-label="Mobile navigation"
           >
-            <a
-              href="#live-stores"
-              onClick={() => setMobileMenuOpen(false)}
-              className="block px-3 py-2.5 rounded-lg text-sm font-semibold text-slate-800 hover:bg-slate-100"
-            >
-              Live Stores ({activeShops.length})
-            </a>
-            <button
-              type="button"
-              onClick={() => go({ view: 'admin' })}
-              className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-slate-800 hover:bg-slate-100 cursor-pointer"
-            >
-              Super Admin Console
-            </button>
-            {activeShops.slice(0, 4).map((shop) => (
+            {[
+              { label: 'Features', id: 'features' },
+              { label: 'Themes', id: 'themes' },
+              { label: 'How it Works', id: 'how-it-works' },
+              { label: 'Pricing', id: 'pricing' },
+              { label: 'Live Stores', id: 'live-stores' },
+            ].map((item) => (
               <button
-                key={shop.id}
+                key={item.id}
                 type="button"
-                onClick={() =>
-                  go({
-                    view: 'storefront',
-                    shopSlug: shop.slug,
-                    tableNumber: shop.businessType === 'restaurant' ? '1' : undefined,
-                  })
-                }
-                className="w-full text-left px-3 py-2 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer truncate"
+                onClick={() => scrollToSection(item.id)}
+                className="w-full text-left px-3 py-2.5 rounded-xl text-sm font-semibold text-[#111827] hover:bg-[#FFF5EB] hover:text-[#FF6B00] cursor-pointer"
               >
-                {shop.name}
+                {item.label}
               </button>
             ))}
-            <div className="my-2 border-t border-slate-100" />
+            <div className="my-2 border-t border-[#F3F4F6]" />
             <button
               type="button"
               onClick={() => go({ view: 'auth', mode: 'login' })}
-              className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#0B6E4F] hover:bg-emerald-50 cursor-pointer"
+              className="w-full text-left px-3 py-2.5 rounded-xl text-sm font-semibold text-[#111827] hover:bg-[#FFF5EB] hover:text-[#FF6B00] cursor-pointer"
             >
-              {currentUser ? `Account (${currentUser.email})` : 'Sign In'}
-            </button>
-            <button
-              type="button"
-              onClick={() => go({ view: 'auth', mode: 'forgot' })}
-              className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 cursor-pointer"
-            >
-              Reset Password
+              {currentUser ? `Account (${currentUser.email})` : 'Store Owner Sign In'}
             </button>
             {currentUser && (
               <button
@@ -227,39 +345,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   setMobileMenuOpen(false);
                   onSignOut();
                 }}
-                className="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-lg text-sm font-medium text-red-700 hover:bg-red-50 cursor-pointer"
+                className="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-xl text-sm font-medium text-red-700 hover:bg-red-50 cursor-pointer"
               >
                 <LogOut className="w-4 h-4" aria-hidden="true" />
                 Sign Out
               </button>
             )}
-            <div className="my-2 border-t border-slate-100" />
-            <div className="flex flex-wrap gap-2 px-3 pt-1">
-              <button
-                type="button"
-                onClick={() => go({ view: 'developer' })}
-                className="text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
-              >
-                Developer Details
-              </button>
-              <span className="text-slate-300">·</span>
-              <button
-                type="button"
-                onClick={() => go({ view: 'privacy' })}
-                className="text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
-              >
-                Privacy Policy
-              </button>
-              <span className="text-slate-300">·</span>
-              <button
-                type="button"
-                onClick={() => go({ view: 'terms' })}
-                className="text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
-              >
-                Terms
-              </button>
+            <div className="my-2 border-t border-[#F3F4F6]" />
+            <div className="flex flex-wrap gap-x-3 gap-y-1.5 px-3 pt-1 text-xs font-medium text-[#6B7280]">
+              <button type="button" onClick={() => go({ view: 'privacy' })} className="hover:text-[#111827] cursor-pointer">Privacy</button>
+              <button type="button" onClick={() => go({ view: 'terms' })} className="hover:text-[#111827] cursor-pointer">Terms</button>
+              <button type="button" onClick={() => go({ view: 'refund-policy' })} className="hover:text-[#111827] cursor-pointer">Refunds</button>
+              <button type="button" onClick={() => go({ view: 'contact' })} className="hover:text-[#111827] cursor-pointer">Contact</button>
             </div>
-            <div className="pt-3 px-3 sm:hidden">
+            <div className="pt-3 px-3">
               <PWAInstallButton />
             </div>
           </nav>
@@ -267,205 +366,334 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       </header>
 
       <main className="flex-1">
-        {/* Hero Split Section (dynamically showcases top active stores) */}
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-10 sm:pt-12 sm:pb-14">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
-            <div className="lg:col-span-6 flex flex-col justify-center">
-              <p className="text-xs font-semibold text-[#0B6E4F] tracking-wide mb-3">
-                Multi-tenant QR ordering for retail shops and restaurants
-              </p>
-              <h1 className="font-bold tracking-tight text-slate-900">
-                Turn every counter and table into a{' '}
-                <span className="whitespace-nowrap">commission-free</span> storefront
-              </h1>
-              <p className="mt-4 text-sm sm:text-base lg:text-lg text-slate-600 leading-relaxed max-w-xl">
-                Launch branded mobile catalogs, decorative QR standees, dynamic delivery rules, loyalty points, live sales analytics, and WhatsApp order flows. Zero login needed for customers.
-              </p>
-              <div className="mt-6 flex flex-wrap items-center gap-3">
-                <a
-                  href="#live-stores"
-                  className="inline-flex items-center gap-2 rounded-lg bg-[#0B6E4F] px-5 py-3 text-sm font-semibold text-white hover:bg-[#095a40] transition-colors whitespace-nowrap shrink-0"
-                >
-                  Browse Live Stores
-                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                </a>
-                {firstShop && (
-                  <button
-                    type="button"
-                    onClick={() => go({ view: 'storefront', shopSlug: firstShop.slug })}
-                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    Open {firstShop.name}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-4 items-stretch">
-              {heroShops.length === 0 ? (
-                <div className="sm:col-span-2 rounded-2xl border border-dashed border-slate-300 bg-white p-8 flex flex-col items-center justify-center text-center min-h-[240px]">
-                  <Store className="w-8 h-8 text-slate-300 mb-3" aria-hidden="true" />
-                  <h2 className="text-lg font-bold text-slate-900">No active stores yet</h2>
-                  <p className="mt-1 text-sm text-slate-600 max-w-sm">
-                    Add your first retail shop or restaurant from the Super Admin Console to showcase it live here.
+        {/* 3. Split Hero Section with Warm Peach Glow & Multi-Device Showcase */}
+        <section className="hero-peach-glow border-b border-[#F3F4F6]">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-12 sm:pt-14 sm:pb-16 lg:pt-16 lg:pb-20">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-8 items-center">
+              {/* Left Column — Copy & CTAs */}
+              <div className="lg:col-span-5 space-y-5">
+                <div>
+                  <h1 className="font-extrabold tracking-tight text-[#111827] leading-[1.04]">
+                    Scan. Order.
+                    <br />
+                    Deliver.
+                  </h1>
+                  <p className="mt-3 text-xl sm:text-2xl font-bold font-display text-[#FF6B00] leading-snug tracking-tight">
+                    Get Your Custom Store URL &amp; QR Standee in 60 Seconds
                   </p>
+                </div>
+
+                <p className="text-sm sm:text-base text-[#4B5563] leading-relaxed max-w-lg">
+                  For Kirana, Restaurants, Cafes &amp; Bakeries. Direct customer orders via QR or
+                  WhatsApp, automatic delivery fees, zero platform commissions, and instant
+                  direct-to-owner UPI payments.
+                </p>
+
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-1">
                   <button
                     type="button"
-                    onClick={() => go({ view: 'admin' })}
-                    className="mt-4 rounded-lg bg-[#0B6E4F] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                    onClick={handleLaunchStore}
+                    className="inline-flex items-center justify-center gap-2 rounded-full btn-brand-orange px-6 py-3.5 text-sm font-bold shadow-md shadow-orange-500/20 whitespace-nowrap cursor-pointer"
                   >
-                    Open Admin Console
+                    Create Your Store Free
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDemoModalOpen(true)}
+                    className="inline-flex items-center justify-center gap-2 rounded-full border border-[#E5E7EB] bg-white px-5 py-3.5 text-sm font-semibold text-[#111827] hover:bg-[#F9FAFB] shadow-sm whitespace-nowrap cursor-pointer"
+                  >
+                    <span className="w-5 h-5 rounded-full bg-[#FFF7ED] border border-[#FED7AA] text-[#FF6B00] flex items-center justify-center">
+                      <Play className="w-2.5 h-2.5 fill-current ml-0.5" aria-hidden="true" />
+                    </span>
+                    Watch 1-Min Demo
                   </button>
                 </div>
-              ) : (
-                heroShops.map((shop) => {
-                  const counts = metricsByShop.get(shop.id) || { products: 0, orders: 0 };
-                  return (
-                    <button
-                      key={shop.id}
-                      type="button"
-                      onClick={() =>
-                        go({
-                          view: 'storefront',
-                          shopSlug: shop.slug,
-                          tableNumber: shop.businessType === 'restaurant' ? '1' : undefined,
-                        })
-                      }
-                      className="text-left relative rounded-2xl overflow-hidden border border-slate-200 bg-slate-900 min-h-[220px] sm:min-h-[250px] lg:h-full group cursor-pointer"
-                    >
-                      {shop.heroImageUrl ? (
-                        <img
-                          src={shop.heroImageUrl}
-                          alt={shop.name}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                        />
-                      ) : (
-                        <div
-                          className="absolute inset-0 flex items-center justify-center pb-14"
-                          style={{
-                            background: `linear-gradient(135deg, ${shop.themeColor} 0%, #0f172a 100%)`,
-                          }}
-                          aria-hidden="true"
-                        >
-                          <div className="w-20 h-20 rounded-2xl border border-white/25 bg-white/10 flex items-center justify-center text-white text-3xl font-extrabold font-display">
-                            {shop.name.slice(0, 1).toUpperCase()}
+
+                <div className="pt-1">
+                  <div className="inline-flex items-center gap-2 rounded-full bg-[#FFF7ED] border border-[#FED7AA] px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold text-[#9A3412]">
+                    <Zap className="w-3.5 h-3.5 text-[#FF6B00] shrink-0" aria-hidden="true" />
+                    <span>No Credit Card Required · Instant Activation · Indian Shop-First SaaS</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Right Column — Layered Multi-Device Floating Showcase */}
+              <div className="lg:col-span-7 relative">
+                {/* Desktop & Tablet Layered Composition */}
+                <div className="relative mx-auto max-w-[680px] min-h-[370px] sm:min-h-[430px] flex items-center justify-center">
+                  {/* Device 3: Tablet Mockup (Owner Dashboard Kanban — behind center-right) */}
+                  <div className="hidden sm:block absolute top-2 right-0 w-[68%] rounded-2xl bg-white border border-[#E5E7EB] saas-shadow-lg overflow-hidden z-10">
+                    <div className="h-8 bg-[#F9FAFB] border-b border-[#E5E7EB] px-3 flex items-center justify-between">
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-red-300" />
+                        <span className="w-2 h-2 rounded-full bg-amber-300" />
+                        <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                        <span className="ml-2 text-[10px] font-bold text-[#111827]">
+                          Live Orders Board
+                        </span>
+                      </div>
+                      <span className="text-[9px] font-semibold text-[#065F46] bg-[#ECFDF5] px-2 py-0.5 rounded-full">
+                        Realtime Sync
+                      </span>
+                    </div>
+                    <div className="p-3 grid grid-cols-4 gap-2 bg-[#F9FAFB]">
+                      {[
+                        { title: 'New', dot: 'bg-[#FF6B00]', amt: '₹470', id: '#SO-1082', tag: 'UPI Paid' },
+                        { title: 'Preparing', dot: 'bg-amber-500', amt: '₹620', id: '#SO-1081', tag: 'Kitchen' },
+                        { title: 'Delivery', dot: 'bg-blue-500', amt: '₹340', id: '#SO-1079', tag: 'Rider Out' },
+                        { title: 'Delivered', dot: 'bg-[#0C831F]', amt: '₹890', id: '#SO-1076', tag: 'Done' },
+                      ].map((col) => (
+                        <div key={col.title} className="space-y-1.5">
+                          <div className="flex items-center gap-1 text-[9px] font-bold text-[#4B5563]">
+                            <span className={`w-1.5 h-1.5 rounded-full ${col.dot}`} />
+                            {col.title}
+                          </div>
+                          <div className="rounded-lg bg-white border border-[#E5E7EB] p-2 space-y-1">
+                            <div className="font-mono text-[8px] font-semibold text-[#6B7280]">
+                              {col.id}
+                            </div>
+                            <div className="font-mono text-[10px] font-bold text-[#111827] tabular-nums">
+                              {col.amt}
+                            </div>
+                            <span className="inline-block text-[8px] font-semibold px-1.5 py-0.5 rounded-full bg-[#ECFDF5] text-[#065F46]">
+                              {col.tag}
+                            </span>
                           </div>
                         </div>
-                      )}
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent flex flex-col justify-end p-5">
-                        <span className="text-xs font-medium text-white/85 capitalize">
-                          {shop.businessType} · {shop.isOpen ? 'Open now' : 'Closed'}
-                        </span>
-                        <h2 className="text-lg font-bold text-white mt-0.5">{shop.name}</h2>
-                        <p className="text-xs text-white/85 mt-1 tabular-nums">
-                          {counts.products} items · {counts.orders} orders
-                          {shop.deliverySettings.freeDeliveryAbove > 0
-                            ? ` · Free delivery ${formatINR(shop.deliverySettings.freeDeliveryAbove)}+`
-                            : ''}
-                        </p>
-                      </div>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </div>
+                      ))}
+                    </div>
+                  </div>
 
-          {/* Full-width Live KPI Strip */}
-          <div className="mt-8 sm:mt-10 grid grid-cols-2 lg:grid-cols-4 border border-slate-200 rounded-xl bg-white divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
-            <div className="p-4 sm:p-5">
-              <div className="text-xs font-medium text-slate-500">Active Tenants</div>
-              <div className="mt-1 text-xl sm:text-2xl font-bold text-slate-900 tabular-nums">
-                {activeShops.length} / {shops.length}
-              </div>
-            </div>
-            <div className="p-4 sm:p-5">
-              <div className="text-xs font-medium text-slate-500">Total Live Orders</div>
-              <div className="mt-1 text-xl sm:text-2xl font-bold text-slate-900 tabular-nums">
-                {totalLiveOrders}
-              </div>
-            </div>
-            <div className="p-4 sm:p-5">
-              <div className="text-xs font-medium text-slate-500">GMV Processed</div>
-              <div className="mt-1 text-xl sm:text-2xl font-bold text-slate-900 tabular-nums">
-                {formatINR(totalRevenue)}
-              </div>
-            </div>
-            <div className="p-4 sm:p-5">
-              <div className="text-xs font-medium text-slate-500">Active Campaigns</div>
-              <div className="mt-1 text-xl sm:text-2xl font-bold text-[#0B6E4F] tabular-nums">
-                {activeCampaigns.length} Live
+                  {/* Floating Live Order Notification Card */}
+                  <div className="hidden sm:flex items-center gap-2.5 absolute -top-3 right-6 z-30 rounded-xl bg-white border border-[#E5E7EB] px-3.5 py-2 saas-shadow-lg">
+                    <span className="w-7 h-7 rounded-lg bg-[#ECFDF5] text-[#0C831F] flex items-center justify-center shrink-0">
+                      <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                    </span>
+                    <div className="leading-tight">
+                      <div className="text-[10px] font-bold text-[#111827] font-mono">
+                        Order #SO-1082 · ₹470
+                      </div>
+                      <div className="text-[9px] font-semibold text-[#065F46]">
+                        Dynamic UPI: Paid
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Device 1: Acrylic Table QR Standee (Left Foreground/Mid) */}
+                  <div className="relative sm:absolute sm:left-0 sm:top-10 z-20 w-[190px] sm:w-[196px] rounded-2xl bg-white border border-[#E5E7EB] saas-shadow-lg overflow-hidden shrink-0">
+                    <div className="p-3.5 text-center space-y-2">
+                      <div className="text-[10px] font-extrabold tracking-[0.14em] text-[#FF6B00] uppercase">
+                        Scan to Order
+                      </div>
+                      <div className="text-xs font-bold text-[#111827] leading-tight">
+                        Sharma Kirana &amp; Daily Needs
+                      </div>
+                      <div className="mx-auto w-[108px] h-[108px] rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] p-1.5 flex items-center justify-center">
+                        <QRCodeImage
+                          value="https://snaporder.app/sharma-kirana"
+                          size={92}
+                          alt="Sample SnapOrder QR Standee"
+                        />
+                      </div>
+                      <div className="flex items-center justify-center gap-1.5">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#ECFDF5] text-[#065F46] px-2 py-0.5 text-[9px] font-bold">
+                          <Check className="w-2.5 h-2.5" aria-hidden="true" />
+                          UPI
+                        </span>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 text-emerald-700 px-2 py-0.5 text-[9px] font-bold">
+                          <MessageCircle className="w-2.5 h-2.5" aria-hidden="true" />
+                          WhatsApp
+                        </span>
+                      </div>
+                    </div>
+                    <div className="h-2.5 bg-[#FF6B00] w-full" />
+                  </div>
+
+                  {/* Device 2: Smartphone Mockup (Customer Storefront — Front Center) */}
+                  <div className="relative sm:absolute sm:left-[14%] sm:bottom-1 z-30 w-[198px] sm:w-[208px] rounded-[28px] bg-[#111827] p-2 saas-shadow-lg ml-3 sm:ml-0 shrink-0">
+                    <div className="rounded-[22px] bg-white overflow-hidden">
+                      <div className="h-5 bg-white flex items-center justify-center">
+                        <div className="w-12 h-1.5 rounded-full bg-slate-200" />
+                      </div>
+                      <div className="px-3 pb-3 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <div className="text-[11px] font-bold text-[#111827] leading-tight">
+                              Sharma Kirana
+                            </div>
+                            <div className="text-[8px] text-[#0C831F] font-semibold">
+                              Open · 20 min delivery
+                            </div>
+                          </div>
+                          <span className="text-[8px] font-bold bg-[#FFF7ED] text-[#FF6B00] border border-[#FED7AA] px-1.5 py-0.5 rounded-full">
+                            0% Fee
+                          </span>
+                        </div>
+                        <div className="flex gap-1 text-[8px] font-semibold">
+                          <span className="px-2 py-0.5 rounded-full bg-[#0C831F] text-white">All</span>
+                          <span className="px-2 py-0.5 rounded-full bg-[#F3F4F6] text-[#4B5563]">Staples</span>
+                          <span className="px-2 py-0.5 rounded-full bg-[#F3F4F6] text-[#4B5563]">Dairy</span>
+                        </div>
+                        <div className="space-y-1.5">
+                          {[
+                            { name: 'Basmati Rice 5kg', price: '₹390', qty: '1' },
+                            { name: 'Amul Gold Milk 1L', price: '₹80', qty: '1' },
+                          ].map((item) => (
+                            <div
+                              key={item.name}
+                              className="flex items-center justify-between rounded-xl border border-[#E5E7EB] p-2 bg-[#FAFAFA]"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-[9px] font-bold text-[#111827] truncate">
+                                  {item.name}
+                                </div>
+                                <div className="font-mono text-[9px] font-bold text-[#4B5563] tabular-nums">
+                                  {item.price}
+                                </div>
+                              </div>
+                              <span className="rounded-md bg-[#0C831F] text-white text-[9px] font-bold px-2 py-0.5">
+                                {item.qty}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="rounded-xl bg-[#0C831F] text-white px-2.5 py-2 flex items-center justify-between text-[9px] font-bold">
+                          <span className="font-mono tabular-nums">2 items · ₹470</span>
+                          <span>View Cart →</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Device 4: Store Growth & Zero-Commission Analytics Card (Bottom Right) */}
+                  <div className="hidden sm:block absolute bottom-1 right-0 w-[48%] rounded-2xl bg-white border border-[#E5E7EB] saas-shadow-lg overflow-hidden z-20 p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <div className="text-[10px] font-bold text-[#111827]">
+                          Store Revenue Insights
+                        </div>
+                        <div className="text-[8px] text-[#6B7280]">
+                          Last 7 days · Direct UPI
+                        </div>
+                      </div>
+                      <span className="rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] font-mono text-[8px] font-bold px-2 py-0.5 tabular-nums">
+                        0% Fee
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <div className="rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] p-1.5">
+                        <div className="text-[7px] text-[#6B7280]">Sales</div>
+                        <div className="font-mono text-[10px] font-bold text-[#111827] tabular-nums">
+                          ₹48.2K
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] p-1.5">
+                        <div className="text-[7px] text-[#6B7280]">Orders</div>
+                        <div className="font-mono text-[10px] font-bold text-[#FF6B00] tabular-nums">
+                          164
+                        </div>
+                      </div>
+                      <div className="rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] p-1.5">
+                        <div className="text-[7px] text-[#6B7280]">UPI Paid</div>
+                        <div className="font-mono text-[10px] font-bold text-[#0C831F] tabular-nums">
+                          94%
+                        </div>
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-[#FFFBF7] border border-[#FED7AA]/60 p-2">
+                      <div className="flex items-end gap-1.5 h-12">
+                        {[38, 52, 46, 70, 62, 85, 96].map((h, i) => (
+                          <div
+                            key={i}
+                            className="flex-1 rounded-t-sm"
+                            style={{
+                              height: `${h}%`,
+                              backgroundColor:
+                                i >= 5 ? '#FF6B00' : i === 3 ? '#0C831F' : '#FDBA74',
+                            }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
         </section>
 
-        {/* Admin-Managed Paid & Subscription Campaign Banner Slider */}
+        {/* 4. Bottom Trust & Category Filter Strip */}
+        <section className="bg-white border-b border-[#F3F4F6]">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <p className="text-xs sm:text-sm font-bold text-[#111827]">
+              Trusted by <span className="text-[#FF6B00]">5,000+</span> Kiranas, Cafes, Bakeries
+              &amp; Restaurants across India
+            </p>
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+              {CATEGORY_PILLS.map(({ key, label, Icon }) => {
+                const active = categoryFilter === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => handleCategoryClick(key)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#FF6B00] border-[#FF6B00] text-white shadow-sm'
+                        : 'bg-[#F9FAFB] border-[#E5E7EB] text-[#4B5563] hover:border-[#FED7AA] hover:bg-[#FFF7ED] hover:text-[#9A3412]'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* Campaign Slider (Preserved Existing Feature) */}
         <CampaignSlider campaigns={activeCampaigns} onNavigate={onNavigate} />
 
-        {/* Dynamic Live Store Directory */}
-        <section id="live-stores" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pb-16">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+        {/* 5. Live Store Directory */}
+        <section id="live-stores" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-14">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-7">
             <div>
-              <h2 className="font-bold tracking-tight text-slate-900">
-                Live Store Directory
+              <p className="text-xs font-bold uppercase tracking-wider text-[#FF6B00] mb-1">
+                Live Directory
+              </p>
+              <h2 className="font-bold tracking-tight text-[#111827]">
+                Explore Live SnapOrder Stores
               </h2>
-              <p className="mt-1 text-sm text-slate-600">
-                Every active store added by the Super Admin appears here automatically with live order &amp; catalog counts.
+              <p className="mt-1 text-sm text-[#4B5563]">
+                Open any store to experience zero-login QR ordering, loyalty points, and direct UPI
+                checkout.
               </p>
             </div>
-            <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start">
-              {(['all', 'retail', 'restaurant'] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setTypeFilter(t)}
-                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                    typeFilter === t
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {t === 'all' ? 'All' : t === 'retail' ? 'Retail' : 'Restaurants'}
-                </button>
-              ))}
-            </div>
+            {categoryFilter !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setCategoryFilter('all')}
+                className="text-xs font-semibold text-[#FF6B00] hover:underline self-start sm:self-auto cursor-pointer"
+              >
+                Show all categories ({activeShops.length})
+              </button>
+            )}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {/* Super Admin Console Entry Card */}
-            <article className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col">
-              <div className="w-10 h-10 rounded-lg bg-slate-100 text-slate-900 flex items-center justify-center">
-                <ShieldCheck className="w-5 h-5" aria-hidden="true" />
-              </div>
-              <div className="mt-4 text-xs font-medium text-slate-500">
-                Platform Management · {shops.length} Total Stores
-              </div>
-              <h3 className="mt-1 text-lg font-bold text-slate-900">Super Admin Console</h3>
-              <p className="mt-2 text-sm text-slate-600 leading-relaxed flex-1">
-                Create stores, assign owner login credentials, toggle active or paused status, manage plans, and publish paid homepage banner campaigns.
-              </p>
-              <div className="mt-6 pt-4 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => go({ view: 'admin' })}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 transition-colors cursor-pointer"
-                >
-                  Open Super Admin Panel
-                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                </button>
-              </div>
-            </article>
-
-            {/* Every Active Store Rendered Dynamically */}
             {filteredStores.length === 0 ? (
-              <div className="md:col-span-1 lg:col-span-2 bg-white border border-dashed border-slate-300 rounded-xl p-8 flex flex-col items-center justify-center text-center">
-                <p className="text-sm font-semibold text-slate-800">
-                  No active {typeFilter === 'all' ? '' : typeFilter} stores found.
+              <div className="md:col-span-2 lg:col-span-3 rounded-2xl border border-dashed border-[#E5E7EB] bg-[#F9FAFB] p-10 flex flex-col items-center justify-center text-center">
+                <Store className="w-8 h-8 text-slate-300 mb-3" aria-hidden="true" />
+                <p className="text-sm font-bold text-[#111827]">
+                  {activeShops.length === 0
+                    ? 'No active stores yet'
+                    : `No active ${categoryFilter} stores found`}
                 </p>
-                <p className="text-xs text-slate-500 mt-1">
-                  Add or activate stores inside the Super Admin Console.
+                <p className="text-xs text-[#6B7280] mt-1 max-w-sm">
+                  Pick another category or check back shortly — new local stores launch daily on
+                  SnapOrder.
                 </p>
               </div>
             ) : (
@@ -473,11 +701,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 const counts = metricsByShop.get(shop.id) || { products: 0, orders: 0 };
                 const isRestaurant = shop.businessType === 'restaurant';
                 return (
-                  <article key={shop.id} className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col">
+                  <article
+                    key={shop.id}
+                    className="saas-card rounded-2xl p-6 flex flex-col hover:border-[#FED7AA] transition-colors"
+                  >
                     <div
-                      className="w-10 h-10 rounded-lg flex items-center justify-center"
+                      className="w-10 h-10 rounded-xl flex items-center justify-center"
                       style={{
-                        backgroundColor: `${shop.themeColor}1A`,
+                        backgroundColor: `${shop.themeColor}18`,
                         color: shop.themeColor,
                       }}
                     >
@@ -487,23 +718,26 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         <Store className="w-5 h-5" aria-hidden="true" />
                       )}
                     </div>
-                    <div className="mt-4 text-xs font-medium text-slate-500 truncate">
-                      {isRestaurant ? 'Restaurant' : 'Retail'} · /{shop.slug} · {shop.isOpen ? 'Open' : 'Closed'}
+                    <div className="mt-4 text-xs font-medium text-[#6B7280] truncate">
+                      {isRestaurant ? 'Restaurant' : 'Retail'} · /{shop.slug} ·{' '}
+                      <span className={shop.isOpen ? 'text-[#0C831F] font-semibold' : ''}>
+                        {shop.isOpen ? 'Open' : 'Closed'}
+                      </span>
                     </div>
-                    <h3 className="mt-1 text-lg font-bold text-slate-900 truncate">{shop.name}</h3>
-                    <p className="mt-2 text-sm text-slate-600 leading-relaxed flex-1 line-clamp-2">
+                    <h3 className="mt-1 text-lg font-bold text-[#111827] truncate">{shop.name}</h3>
+                    <p className="mt-1.5 text-sm text-[#4B5563] leading-relaxed flex-1 line-clamp-2">
                       {shop.tagline}
                     </p>
-                    <div className="mt-3 text-xs font-mono text-slate-500 tabular-nums">
+                    <div className="mt-3 text-xs font-mono text-[#6B7280] tabular-nums">
                       {counts.products} items · {counts.orders} orders · {shop.plan} plan
                     </div>
-                    <div className="mt-5 pt-4 border-t border-slate-100 grid grid-cols-2 gap-2.5">
+                    <div className="mt-5 pt-4 border-t border-[#F3F4F6] grid grid-cols-2 gap-2.5">
                       <button
                         type="button"
                         onClick={() => go({ view: 'dashboard', shopSlug: shop.slug, tab: 'orders' })}
-                        className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
+                        className="inline-flex items-center justify-center rounded-full border border-[#E5E7EB] bg-white px-3 py-2 text-xs font-semibold text-[#111827] hover:bg-[#F9FAFB] whitespace-nowrap cursor-pointer"
                       >
-                        Owner Dashboard
+                        Dashboard
                       </button>
                       <button
                         type="button"
@@ -514,10 +748,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                             tableNumber: isRestaurant ? '1' : undefined,
                           })
                         }
-                        className="inline-flex items-center justify-center rounded-lg px-3 py-2.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 whitespace-nowrap cursor-pointer"
+                        className="inline-flex items-center justify-center rounded-full px-3 py-2 text-xs font-semibold text-white hover:opacity-90 whitespace-nowrap cursor-pointer"
                         style={{ backgroundColor: shop.themeColor }}
                       >
-                        {isRestaurant ? 'Open Table Menu' : 'Customer Store'}
+                        {isRestaurant ? 'Table Menu' : 'Open Store'}
                       </button>
                     </div>
                   </article>
@@ -525,76 +759,422 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               })
             )}
           </div>
+        </section>
 
-          {/* Feature Highlights Strip */}
-          <div className="mt-12 pt-10 border-t border-slate-200 grid grid-cols-1 md:grid-cols-3 gap-8">
+        {/* Features Section */}
+        <section id="features" className="bg-[#F9FAFB] border-y border-[#E5E7EB] py-14 sm:py-16">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+            <div className="max-w-2xl">
+              <p className="text-xs font-bold uppercase tracking-wider text-[#FF6B00] mb-1">
+                Everything Included
+              </p>
+              <h2 className="font-bold tracking-tight text-[#111827]">
+                Built for Indian shops, zero marketplace commissions
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {[
+                {
+                  Icon: BarChart3,
+                  color: '#FF6B00',
+                  bg: '#FFF7ED',
+                  title: 'Live Sales & Demand Analytics',
+                  body: 'Track daily GMV, popular dishes or SKUs, UPI vs COD splits, and order trends in real time from your dashboard.',
+                },
+                {
+                  Icon: Gift,
+                  color: '#0C831F',
+                  bg: '#ECFDF5',
+                  title: 'Built-In Loyalty Rewards',
+                  body: 'Reward repeat buyers with automatic points per ₹100 spent, rupee redemption caps, and instant checkout discounts.',
+                },
+                {
+                  Icon: QrCode,
+                  color: '#111827',
+                  bg: '#F3F4F6',
+                  title: 'Print-Ready QR Standees & Direct UPI',
+                  body: 'Download high-res branded counter or table QR posters, plus locked-amount UPI QR checkout with 12-digit UTR checks.',
+                },
+              ].map(({ Icon, color, bg, title, body }) => (
+                <article key={title} className="saas-card rounded-2xl p-6 space-y-3">
+                  <div
+                    className="w-11 h-11 rounded-xl flex items-center justify-center"
+                    style={{ backgroundColor: bg, color }}
+                  >
+                    <Icon className="w-5 h-5" aria-hidden="true" />
+                  </div>
+                  <h3 className="text-base font-bold text-[#111827]">{title}</h3>
+                  <p className="text-sm text-[#4B5563] leading-relaxed">{body}</p>
+                </article>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Category-Wise Theme Showcase */}
+        <section id="themes" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-16">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
             <div>
-              <BarChart3 className="w-5 h-5 text-[#0B6E4F]" aria-hidden="true" />
-              <h3 className="mt-3 text-base font-bold text-slate-900">Sales &amp; Demand Analytics</h3>
-              <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">
-                Track daily sales revenue, top-selling products or dishes, and order volume trends calculated live from placed orders.
+              <p className="text-xs font-bold uppercase tracking-wider text-[#FF6B00] mb-1">
+                Theme Engine
+              </p>
+              <h2 className="font-bold tracking-tight text-[#111827]">
+                Category-wise storefront templates
+              </h2>
+              <p className="mt-1 text-sm text-[#4B5563]">
+                Switch palettes, hero styles, and grid/list layouts in one click from your store
+                settings.
               </p>
             </div>
-            <div>
-              <Gift className="w-5 h-5 text-[#0B6E4F]" aria-hidden="true" />
-              <h3 className="mt-3 text-base font-bold text-slate-900">Built-In Loyalty Rewards</h3>
-              <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">
-                Configure points earned per ₹100 spent, rupee redemption value, and max discount cap. Customers redeem points right at checkout.
-              </p>
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+              {THEME_SHOWCASE_TABS.map((cat) => {
+                const active = themeCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setThemeCategory(cat)}
+                    className={`rounded-full px-3.5 py-1.5 text-xs font-semibold border whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? 'bg-[#111827] text-white border-[#111827]'
+                        : 'bg-white text-[#4B5563] border-[#E5E7EB] hover:bg-[#F9FAFB]'
+                    }`}
+                  >
+                    {THEME_CATEGORY_LABELS[cat]}
+                  </button>
+                );
+              })}
             </div>
-            <div>
-              <QrCode className="w-5 h-5 text-[#0B6E4F]" aria-hidden="true" />
-              <h3 className="mt-3 text-base font-bold text-slate-900">Decorative Branded QR Standees</h3>
-              <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">
-                Customize welcome lines, shop logos, diamond dot patterns, and table posters downloadable in high-resolution PNG format.
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {showcaseThemes.map((tpl) => (
+              <article key={tpl.id} className="saas-card rounded-2xl overflow-hidden flex flex-col">
+                <div
+                  className="p-4 h-36 flex flex-col justify-between"
+                  style={{
+                    background: `linear-gradient(135deg, ${tpl.primaryColor} 0%, ${tpl.accentColor} 100%)`,
+                  }}
+                >
+                  <div className="flex items-center justify-between text-[10px] font-bold text-white/90 uppercase tracking-wider">
+                    <span>{tpl.heroStyle} hero</span>
+                    <span>{tpl.cardStyle} cards</span>
+                  </div>
+                  <div className="rounded-xl bg-white/95 p-2.5 flex items-center justify-between shadow-sm">
+                    <div className="space-y-1">
+                      <div className="h-2 w-20 rounded-full bg-slate-200" />
+                      <div className="h-2 w-12 rounded-full bg-slate-100" />
+                    </div>
+                    <span
+                      className="rounded-md px-2 py-1 text-[9px] font-bold text-white"
+                      style={{ backgroundColor: tpl.primaryColor }}
+                    >
+                      + Add
+                    </span>
+                  </div>
+                </div>
+                <div className="p-5 flex items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-[#111827]">{tpl.name}</h3>
+                    <p className="text-xs text-[#6B7280] capitalize mt-0.5">
+                      {THEME_CATEGORY_LABELS[tpl.category]} · {tpl.borderRadius} radius
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className="w-4 h-4 rounded-full border border-black/10"
+                      style={{ backgroundColor: tpl.primaryColor }}
+                      title={tpl.primaryColor}
+                    />
+                    <span
+                      className="w-4 h-4 rounded-full border border-black/10"
+                      style={{ backgroundColor: tpl.accentColor }}
+                      title={tpl.accentColor}
+                    />
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        {/* How It Works (3 Steps) */}
+        <section id="how-it-works" className="bg-[#FFF5EB]/60 border-y border-[#FED7AA]/60 py-14 sm:py-16">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+            <div className="text-center max-w-xl mx-auto">
+              <p className="text-xs font-bold uppercase tracking-wider text-[#FF6B00] mb-1">
+                How It Works
               </p>
+              <h2 className="font-bold tracking-tight text-[#111827]">
+                From counter to online store in 3 steps
+              </h2>
             </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {[
+                {
+                  step: '01',
+                  title: 'Create Your Store',
+                  desc: 'Pick your store slug, category theme template, UPI ID, and delivery fee rules in under a minute.',
+                },
+                {
+                  step: '02',
+                  title: 'Print & Place Your QR',
+                  desc: 'Download your branded table or counter QR standee from QR Studio and share your link on WhatsApp.',
+                },
+                {
+                  step: '03',
+                  title: 'Receive Direct Orders',
+                  desc: 'Orders hit your live Kanban board with sound alerts, 1-tap UPI UTR verification, and WhatsApp updates.',
+                },
+              ].map((s) => (
+                <div key={s.step} className="saas-card rounded-2xl p-6 space-y-3">
+                  <span className="inline-flex items-center justify-center rounded-full bg-[#FFF7ED] border border-[#FED7AA] px-3 py-1 font-mono text-xs font-bold text-[#FF6B00]">
+                    Step {s.step}
+                  </span>
+                  <h3 className="text-lg font-bold text-[#111827]">{s.title}</h3>
+                  <p className="text-sm text-[#4B5563] leading-relaxed">{s.desc}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Dynamic Subscription Pricing Plans */}
+        <section id="pricing" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-16">
+          <div className="text-center max-w-2xl mx-auto mb-10">
+            <p className="text-xs font-bold uppercase tracking-wider text-[#FF6B00] mb-1">
+              Transparent SaaS Pricing
+            </p>
+            <h2 className="font-bold tracking-tight text-[#111827]">
+              Keep 100% of your sales. Zero commission.
+            </h2>
+            <p className="mt-2 text-sm text-[#4B5563]">
+              Simple, transparent flat plans with Razorpay checkout and zero order commissions.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
+            {activePlans.map((plan, idx) => {
+              const featured = plan.billingCycle === 'monthly' || (activePlans.length === 3 && idx === 1);
+              return (
+                <article
+                  key={plan.id}
+                  className={`rounded-2xl p-6 flex flex-col justify-between gap-6 border ${
+                    featured
+                      ? 'bg-white border-[#FF6B00] ring-2 ring-[#FF6B00]/15 shadow-lg shadow-orange-500/10'
+                      : 'saas-card'
+                  }`}
+                >
+                  <div className="space-y-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-lg font-bold text-[#111827]">{plan.name}</h3>
+                        <p className="text-xs text-[#6B7280] mt-0.5">{plan.description}</p>
+                      </div>
+                      {featured && (
+                        <span className="rounded-full bg-[#FFF7ED] border border-[#FED7AA] text-[#FF6B00] text-[10px] font-bold px-2.5 py-1 whitespace-nowrap">
+                          Popular
+                        </span>
+                      )}
+                    </div>
+                    <div>
+                      <span className="text-3xl font-extrabold font-mono tabular-nums text-[#111827]">
+                        {formatINR(plan.priceInr)}
+                      </span>
+                      <span className="text-xs text-[#6B7280] ml-1.5">
+                        {formatBillingCycle(plan.billingCycle)}
+                      </span>
+                    </div>
+                    <ul className="space-y-2.5 pt-3 border-t border-[#F3F4F6] text-xs text-[#4B5563]">
+                      {plan.features.length > 0 ? (
+                        plan.features.map((f, i) => (
+                          <li key={`${plan.id}-feat-${i}`} className="flex items-start gap-2">
+                            <Check
+                              className="w-4 h-4 text-[#0C831F] shrink-0 mt-0.5"
+                              aria-hidden="true"
+                            />
+                            <span>{f}</span>
+                          </li>
+                        ))
+                      ) : (
+                        <>
+                          <li className="flex items-center gap-2">
+                            <Check className="w-4 h-4 text-[#0C831F] shrink-0" aria-hidden="true" />
+                            <span>Up to {plan.maxProducts} catalog products</span>
+                          </li>
+                          <li className="flex items-center gap-2">
+                            <Check className="w-4 h-4 text-[#0C831F] shrink-0" aria-hidden="true" />
+                            <span>
+                              {plan.customThemesAllowed
+                                ? 'Custom theme & banner overrides'
+                                : 'Ready-made category theme templates'}
+                            </span>
+                          </li>
+                        </>
+                      )}
+                    </ul>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleLaunchStore}
+                    className={`w-full rounded-full py-3 text-sm font-bold cursor-pointer transition-colors ${
+                      featured
+                        ? 'btn-brand-orange'
+                        : 'bg-[#111827] text-white hover:bg-slate-800'
+                    }`}
+                  >
+                    {plan.priceInr === 0 ? 'Start Free Trial' : `Choose ${plan.name}`}
+                  </button>
+                </article>
+              );
+            })}
           </div>
         </section>
       </main>
 
-      <footer className="bg-white border-t border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
-          <span>© 2026 SnapOrder · Multi-tenant QR ordering PWA</span>
+      {/* Clean Compliance-Ready Footer */}
+      <footer className="bg-[#F9FAFB] border-t border-[#E5E7EB]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-[#6B7280]">
+          <div className="flex items-center gap-3">
+            <SnapOrderLogo size="sm" />
+            <span>© 2026 SnapOrder · Zero-commission QR commerce</span>
+          </div>
           <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
             <button
               type="button"
-              onClick={() => go({ view: 'auth', mode: 'login' })}
-              className="hover:text-slate-900 font-medium cursor-pointer"
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => go({ view: 'auth', mode: 'forgot' })}
-              className="hover:text-slate-900 font-medium cursor-pointer"
-            >
-              Reset Password
-            </button>
-            <button
-              type="button"
-              onClick={() => go({ view: 'developer' })}
-              className="hover:text-slate-900 font-medium cursor-pointer"
-            >
-              Developer Details
-            </button>
-            <button
-              type="button"
               onClick={() => go({ view: 'privacy' })}
-              className="hover:text-slate-900 font-medium cursor-pointer"
+              className="hover:text-[#111827] font-medium cursor-pointer"
             >
               Privacy Policy
             </button>
             <button
               type="button"
               onClick={() => go({ view: 'terms' })}
-              className="hover:text-slate-900 font-medium cursor-pointer"
+              className="hover:text-[#111827] font-medium cursor-pointer"
             >
               Terms &amp; Conditions
+            </button>
+            <button
+              type="button"
+              onClick={() => go({ view: 'refund-policy' })}
+              className="hover:text-[#111827] font-medium cursor-pointer"
+            >
+              Refund Policy
+            </button>
+            <button
+              type="button"
+              onClick={() => go({ view: 'contact' })}
+              className="hover:text-[#111827] font-medium cursor-pointer"
+            >
+              Contact Us
+            </button>
+            <button
+              type="button"
+              onClick={() => go({ view: 'developer' })}
+              className="hover:text-[#111827] font-medium cursor-pointer"
+            >
+              Developer
             </button>
           </div>
         </div>
       </footer>
+
+      {/* Interactive 1-Min Demo Preview Modal */}
+      {demoModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="SnapOrder 1-Minute Product Walkthrough"
+          onClick={() => setDemoModalOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`bg-white rounded-2xl border border-[#E5E7EB] shadow-2xl w-full p-5 sm:p-6 space-y-4 ${
+              parsedDemoVideo.kind !== 'none' ? 'max-w-3xl' : 'max-w-lg'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-[#FF6B00]">
+                  {parsedDemoVideo.kind !== 'none' ? 'Product Demo Video' : 'Quick Walkthrough'}
+                </p>
+                <h3 className="text-xl font-bold text-[#111827] mt-0.5">
+                  {resolvedSite.demoVideo.title}
+                </h3>
+                {parsedDemoVideo.kind !== 'none' && resolvedSite.demoVideo.description && (
+                  <p className="mt-1 text-xs sm:text-sm text-[#4B5563]">
+                    {resolvedSite.demoVideo.description}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setDemoModalOpen(false)}
+                aria-label="Close demo preview"
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {parsedDemoVideo.kind !== 'none' ? (
+              <DemoVideoPlayer
+                url={resolvedSite.demoVideo.url}
+                title={resolvedSite.demoVideo.title}
+                autoPlay
+              />
+            ) : (
+              <ol className="space-y-3 text-sm text-[#4B5563]">
+                <li className="flex gap-3 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] p-3.5">
+                  <span className="font-mono text-xs font-bold text-[#FF6B00] shrink-0">01</span>
+                  <span>
+                    <strong className="text-[#111827]">Create Store:</strong> Pick a clean slug like{' '}
+                    <span className="font-mono text-xs">/sharma-kirana</span>, choose a category
+                    theme, and add your UPI ID.
+                  </span>
+                </li>
+                <li className="flex gap-3 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] p-3.5">
+                  <span className="font-mono text-xs font-bold text-[#0C831F] shrink-0">02</span>
+                  <span>
+                    <strong className="text-[#111827]">Customer Scans &amp; Pays:</strong> Zero login.
+                    They add items, unlock free delivery, pay via dynamic UPI QR, and share UTR.
+                  </span>
+                </li>
+                <li className="flex gap-3 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] p-3.5">
+                  <span className="font-mono text-xs font-bold text-[#111827] shrink-0">03</span>
+                  <span>
+                    <strong className="text-[#111827]">Verify &amp; Deliver:</strong> Orders ring live
+                    on your Kanban board. Verify UPI in 1 tap and send WhatsApp updates instantly.
+                  </span>
+                </li>
+              </ol>
+            )}
+
+            <div className="flex flex-wrap justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setDemoModalOpen(false)}
+                className="rounded-full border border-[#E5E7EB] px-4 py-2 text-xs font-semibold text-[#4B5563] hover:bg-[#F9FAFB] cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDemoModalOpen(false);
+                  handleLaunchStore();
+                }}
+                className="rounded-full btn-brand-orange px-5 py-2 text-xs font-bold cursor-pointer"
+              >
+                Launch Your Store →
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

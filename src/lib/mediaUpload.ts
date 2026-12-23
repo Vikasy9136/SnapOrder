@@ -1,6 +1,6 @@
 import { isSupabaseConfigured, SUPABASE_MEDIA_BUCKET, supabase } from './supabase';
 
-export type MediaFolder = 'products' | 'logos' | 'campaigns' | 'heroes';
+export type MediaFolder = 'products' | 'logos' | 'campaigns' | 'heroes' | 'demo-videos';
 
 export interface MediaUploadResult {
   url: string;
@@ -16,7 +16,15 @@ const ALLOWED_IMAGE_TYPES = new Set([
   'image/svg+xml',
 ]);
 
+const ALLOWED_VIDEO_TYPES = new Set([
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+  'video/ogg',
+]);
+
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024; // 2 MB
+const DEFAULT_MAX_VIDEO_BYTES = 50 * 1024 * 1024; // 50 MB
 
 function getFileExtension(file: File): string {
   const fromName = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -102,6 +110,84 @@ export async function uploadMediaFile(
   const { data } = supabase.storage.from(SUPABASE_MEDIA_BUCKET).getPublicUrl(path);
   if (!data?.publicUrl) {
     throw new Error('Image uploaded, but no public URL was returned by Supabase Storage.');
+  }
+
+  return {
+    url: data.publicUrl,
+    mode: 'supabase',
+    path,
+  };
+}
+
+export function validateVideoFile(
+  file: File,
+  maxBytes: number = DEFAULT_MAX_VIDEO_BYTES
+): string | null {
+  const lowerName = file.name.toLowerCase();
+  const hasVideoExt =
+    lowerName.endsWith('.mp4') ||
+    lowerName.endsWith('.webm') ||
+    lowerName.endsWith('.mov') ||
+    lowerName.endsWith('.ogg');
+
+  if (!ALLOWED_VIDEO_TYPES.has(file.type) && !hasVideoExt) {
+    return 'Please select a valid video file (MP4, WebM, MOV, or OGG).';
+  }
+  if (file.size > maxBytes) {
+    const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+    const limitMb = Math.round(maxBytes / (1024 * 1024));
+    return `Video is too large (${sizeMb}MB). Maximum allowed size is ${limitMb}MB. You can also paste a YouTube or Vimeo link.`;
+  }
+  return null;
+}
+
+/**
+ * Uploads a demo video file to the public `snaporder-media` Supabase Storage bucket
+ * and returns its public URL.
+ */
+export async function uploadVideoFile(
+  file: File,
+  folder: MediaFolder = 'demo-videos',
+  ownerSlug: string = 'platform',
+  maxBytes: number = DEFAULT_MAX_VIDEO_BYTES
+): Promise<MediaUploadResult> {
+  const validationError = validateVideoFile(file, maxBytes);
+  if (validationError) {
+    throw new Error(validationError);
+  }
+
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error(
+      'Supabase Storage is not configured yet. Please paste a direct MP4, YouTube, or Vimeo URL instead.'
+    );
+  }
+
+  const ext = getFileExtension(file);
+  const safeOwner = sanitizeSegment(ownerSlug);
+  const uniqueId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const path = `${folder}/${safeOwner}/${uniqueId}.${ext}`;
+
+  const { error: uploadError } = await supabase.storage
+    .from(SUPABASE_MEDIA_BUCKET)
+    .upload(path, file, {
+      cacheControl: '3600',
+      contentType: file.type || 'video/mp4',
+      upsert: false,
+    });
+
+  if (uploadError) {
+    throw new Error(
+      uploadError.message ||
+        `Video upload to "${SUPABASE_MEDIA_BUCKET}" failed. Verify the bucket size limit or paste a YouTube/Vimeo link.`
+    );
+  }
+
+  const { data } = supabase.storage.from(SUPABASE_MEDIA_BUCKET).getPublicUrl(path);
+  if (!data?.publicUrl) {
+    throw new Error('Video uploaded, but no public URL was returned by Supabase Storage.');
   }
 
   return {

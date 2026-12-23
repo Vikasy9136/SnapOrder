@@ -36,6 +36,13 @@ export function loadDatabase(): SnapOrderDatabase {
       campaigns: Array.isArray(parsed.campaigns)
         ? parsed.campaigns
         : SEED_DATABASE.campaigns,
+      subscriptionPlans: Array.isArray(parsed.subscriptionPlans)
+        ? parsed.subscriptionPlans
+        : SEED_DATABASE.subscriptionPlans,
+      subscriptionPayments: Array.isArray(parsed.subscriptionPayments)
+        ? parsed.subscriptionPayments
+        : SEED_DATABASE.subscriptionPayments,
+      siteSettings: parsed.siteSettings,
     };
   } catch {
     return SEED_DATABASE;

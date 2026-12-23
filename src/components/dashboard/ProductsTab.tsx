@@ -147,7 +147,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
         <button
           type="button"
           onClick={openNew}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B6E4F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#095a40] transition-colors self-start sm:self-auto whitespace-nowrap cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#FF6B00] px-4 py-2 text-xs font-semibold text-white hover:bg-[#E65A00] transition-colors self-start sm:self-auto whitespace-nowrap cursor-pointer"
         >
           <Plus className="w-4 h-4" aria-hidden="true" />
           Add {shop.businessType === 'restaurant' ? 'Dish' : 'Product'}
@@ -281,7 +281,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                   required
                   value={form.name}
                   onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -295,7 +295,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                     required
                     value={form.category}
                     onChange={(e) => setForm((p) => ({ ...p, category: e.target.value }))}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                   />
                 </div>
                 <div>
@@ -309,7 +309,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                     required
                     value={form.price}
                     onChange={(e) => setForm((p) => ({ ...p, price: e.target.value }))}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
                   />
                 </div>
               </div>
@@ -323,7 +323,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                     type="text"
                     value={form.unit}
                     onChange={(e) => setForm((p) => ({ ...p, unit: e.target.value }))}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                   />
                 </div>
                 {shop.businessType === 'restaurant' && (
@@ -335,7 +335,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                       id="prod-diet"
                       value={form.dietary}
                       onChange={(e) => setForm((p) => ({ ...p, dietary: e.target.value as DietaryType }))}
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#0B6E4F]"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#FF6B00]"
                     >
                       <option value="veg">Vegetarian</option>
                       <option value="non_veg">Non-Vegetarian</option>
@@ -352,7 +352,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                   rows={2}
                   value={form.description}
                   onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                 />
               </div>
               <div>
@@ -361,7 +361,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                     Image URL (optional)
                   </label>
                   {isSupabaseConfigured && (
-                    <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0B6E4F] hover:underline cursor-pointer">
+                    <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0C831F] hover:underline cursor-pointer">
                       {uploadingImage ? (
                         <>
                           <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
@@ -410,7 +410,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                   value={form.imageUrl}
                   onChange={(e) => setForm((p) => ({ ...p, imageUrl: e.target.value }))}
                   placeholder={isSupabaseConfigured ? 'Upload above or paste image URL...' : 'https://... or /src/assets/images/...'}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                 />
               </div>
               <div className="flex items-center gap-5 pt-1">
@@ -419,7 +419,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                     type="checkbox"
                     checked={form.inStock}
                     onChange={(e) => setForm((p) => ({ ...p, inStock: e.target.checked }))}
-                    className="accent-[#0B6E4F]"
+                    className="accent-[#FF6B00]"
                   />
                   In Stock
                 </label>
@@ -428,7 +428,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                     type="checkbox"
                     checked={form.isBestseller}
                     onChange={(e) => setForm((p) => ({ ...p, isBestseller: e.target.checked }))}
-                    className="accent-[#0B6E4F]"
+                    className="accent-[#FF6B00]"
                   />
                   Bestseller
                 </label>
@@ -443,7 +443,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="rounded-lg bg-[#0B6E4F] px-5 py-2 text-sm font-semibold text-white hover:bg-[#095a40] cursor-pointer"
+                  className="rounded-lg bg-[#FF6B00] px-5 py-2 text-sm font-semibold text-white hover:bg-[#E65A00] cursor-pointer"
                 >
                   Save Item
                 </button>

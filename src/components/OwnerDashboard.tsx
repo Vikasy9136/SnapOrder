@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   BarChart3,
   ClipboardList,
+  CreditCard,
   ExternalLink,
   Gift,
   LogOut,
@@ -26,6 +27,8 @@ import type {
   PortalRoute,
   Product,
   Shop,
+  SubscriptionPayment,
+  SubscriptionPlanRecord,
 } from '../types';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { subscribeToShopOrders } from '../services/api';
@@ -41,6 +44,8 @@ import {
 } from './dashboard/OperationsTabs';
 import { OrdersBoardTab } from './dashboard/OrdersBoardTab';
 import { ProductsTab } from './dashboard/ProductsTab';
+import { SubscriptionTab } from './dashboard/SubscriptionTab';
+import { SnapOrderLogo } from './SnapOrderLogo';
 
 interface OwnerDashboardProps {
   shops: Shop[];
@@ -50,6 +55,8 @@ interface OwnerDashboardProps {
   orders: Order[];
   offers: OfferTemplate[];
   loyaltyAccounts: LoyaltyAccount[];
+  subscriptionPlans: SubscriptionPlanRecord[];
+  subscriptionPayments: SubscriptionPayment[];
   currentUser: AuthUser | null;
   onSignOut: () => void;
   onNavigate: (route: PortalRoute) => void;
@@ -58,6 +65,12 @@ interface OwnerDashboardProps {
   onUpdateProduct: (product: Product) => void;
   onDeleteProduct: (productId: string) => void;
   onUpdateOrderStatus: (orderId: string, status: OrderStatus) => void;
+  onVerifyOrderPayment: (orderId: string) => void;
+  onCompleteSubscription: (
+    shopId: string,
+    plan: SubscriptionPlanRecord,
+    payment: SubscriptionPayment
+  ) => void;
   onIncomingOrder?: (order: Order) => void;
   onOrderUpdated?: (order: Order) => void;
   onSaveOffer: (offer: OfferTemplate) => void;
@@ -71,6 +84,7 @@ const NAV_ITEMS: { id: DashboardTab; label: string; Icon: React.ElementType }[] 
   { id: 'loyalty', label: 'Loyalty', Icon: Gift },
   { id: 'qr', label: 'QR Codes', Icon: QrCode },
   { id: 'offers', label: 'Offers', Icon: Megaphone },
+  { id: 'subscription', label: 'Subscription', Icon: CreditCard },
   { id: 'settings', label: 'Settings', Icon: Settings },
 ];
 
@@ -82,6 +96,8 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
   orders,
   offers,
   loyaltyAccounts,
+  subscriptionPlans,
+  subscriptionPayments,
   currentUser,
   onSignOut,
   onNavigate,
@@ -90,6 +106,8 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
   onUpdateProduct,
   onDeleteProduct,
   onUpdateOrderStatus,
+  onVerifyOrderPayment,
+  onCompleteSubscription,
   onIncomingOrder,
   onOrderUpdated,
   onSaveOffer,
@@ -141,9 +159,9 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] text-[#111827] flex flex-col">
+    <div className="min-h-screen bg-[#F9FAFB] text-[#111827] flex flex-col">
       {/* Top Bar */}
-      <header className="no-print sticky top-0 z-30 bg-white border-b border-slate-200">
+      <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-[#E5E7EB]">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -157,14 +175,14 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
             <button
               type="button"
               onClick={() => onNavigate({ view: 'landing' })}
-              className="hidden sm:inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 text-sm font-medium text-[#4B5563] hover:text-[#111827] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-              <span>SnapOrder</span>
+              <span>Home</span>
             </button>
             <span className="hidden sm:inline text-slate-300" aria-hidden="true">/</span>
             {!isAdmin ? (
-              <span className="text-xs sm:text-sm font-bold text-slate-900 truncate max-w-[180px] sm:max-w-[260px]">
+              <span className="text-xs sm:text-sm font-bold text-[#111827] font-display truncate max-w-[180px] sm:max-w-[260px]">
                 {activeShop.name}
               </span>
             ) : (
@@ -176,7 +194,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
                   onChange={(e) =>
                     onNavigate({ view: 'dashboard', shopSlug: e.target.value, tab: activeTab })
                   }
-                  className="text-xs sm:text-sm font-bold text-slate-900 bg-transparent border border-slate-200 rounded-lg px-2 py-1.5 max-w-[165px] sm:max-w-[260px] truncate cursor-pointer focus:outline-none focus:border-[#0B6E4F]"
+                  className="text-xs sm:text-sm font-bold text-[#111827] bg-transparent border border-slate-200 rounded-xl px-2.5 py-1.5 max-w-[165px] sm:max-w-[260px] truncate cursor-pointer focus:outline-none focus:border-[#FF6B00]"
                 >
                   {shops.map((s) => (
                     <option key={s.id} value={s.slug}>
@@ -188,14 +206,23 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <span
-              className={`hidden md:inline text-xs font-semibold ${
-                activeShop.isOpen ? 'text-[#0B6E4F]' : 'text-slate-500'
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => onUpdateShop({ ...activeShop, isOpen: !activeShop.isOpen })}
+              title="Toggle store open or closed status"
+              className={`hidden md:inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                activeShop.isOpen
+                  ? 'bg-[#ECFDF5] border-emerald-200 text-[#065F46] hover:bg-emerald-100'
+                  : 'bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200'
               }`}
             >
+              <span
+                className={`w-2 h-2 rounded-full ${activeShop.isOpen ? 'bg-[#0C831F]' : 'bg-slate-400'}`}
+                aria-hidden="true"
+              />
               {activeShop.isOpen ? 'Open for Orders' : 'Closed'}
-            </span>
+            </button>
             <button
               type="button"
               onClick={() =>
@@ -205,11 +232,11 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
                   tableNumber: activeShop.businessType === 'restaurant' ? '1' : undefined,
                 })
               }
-              className="inline-flex items-center gap-1.5 rounded-lg px-3 sm:px-3.5 py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full px-3.5 sm:px-4 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-95 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
               style={{ backgroundColor: activeShop.themeColor }}
             >
               <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">View Storefront</span>
+              <span className="hidden sm:inline">View Live Store</span>
               <span className="sm:hidden">Store</span>
             </button>
           </div>
@@ -226,7 +253,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
         >
           <div className="w-72 max-w-[85vw] bg-white h-full flex flex-col shadow-2xl">
             <div className="h-16 px-4 border-b border-slate-200 flex items-center justify-between">
-              <span className="text-base font-bold text-slate-900">SnapOrder</span>
+              <SnapOrderLogo size="sm" />
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
@@ -244,9 +271,9 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
                     key={id}
                     type="button"
                     onClick={() => selectTab(id)}
-                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-semibold cursor-pointer ${
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold cursor-pointer ${
                       active
-                        ? 'bg-slate-900 text-white'
+                        ? 'bg-[#FFF7ED] text-[#CC5500] border border-[#FED7AA]'
                         : 'text-slate-700 hover:bg-slate-100'
                     }`}
                   >
@@ -255,7 +282,9 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
                       {label}
                     </span>
                     {id === 'orders' && newOrderCount > 0 && (
-                      <span className="font-mono text-xs">{newOrderCount}</span>
+                      <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#FF6B00] text-white">
+                        {newOrderCount}
+                      </span>
                     )}
                   </button>
                 );
@@ -322,7 +351,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
                     setMobileMenuOpen(false);
                     onNavigate({ view: 'auth', mode: 'login', redirectTo: 'dashboard' });
                   }}
-                  className="w-full rounded-lg bg-[#0B6E4F] px-3 py-2.5 text-xs font-semibold text-white cursor-pointer"
+                  className="w-full rounded-full btn-brand-orange px-3 py-2.5 text-xs font-semibold cursor-pointer"
                 >
                   Sign In
                 </button>
@@ -335,38 +364,46 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
 
       <div className="max-w-[1440px] w-full mx-auto flex-1 flex flex-col lg:flex-row">
         {/* Desktop Sidebar */}
-        <aside className="no-print hidden lg:flex lg:flex-col w-60 shrink-0 bg-white border-r border-slate-200 p-4 justify-between">
-          <nav className="space-y-1 sticky top-20" aria-label="Owner Dashboard Sections">
-            {NAV_ITEMS.map(({ id, label, Icon }) => {
-              const active = activeTab === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => selectTab(id)}
-                  className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-2.5">
-                    <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    {label}
-                  </span>
-                  {id === 'orders' && newOrderCount > 0 && (
-                    <span
-                      className={`font-mono text-xs tabular-nums ${
-                        active ? 'text-white/90' : 'text-[#C83E2B]'
-                      }`}
-                    >
-                      {newOrderCount}
+        <aside className="no-print hidden lg:flex lg:flex-col w-60 shrink-0 bg-white border-r border-[#E5E7EB] p-4 justify-between">
+          <div className="space-y-4 sticky top-20">
+            <div className="px-2 pb-3 border-b border-slate-100">
+              <SnapOrderLogo size="sm" />
+              <div className="mt-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Owner Console
+              </div>
+            </div>
+            <nav className="space-y-1" aria-label="Owner Dashboard Sections">
+              {NAV_ITEMS.map(({ id, label, Icon }) => {
+                const active = activeTab === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => selectTab(id)}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#FFF7ED] text-[#CC5500] border border-[#FED7AA]'
+                        : 'text-[#4B5563] hover:text-[#111827] hover:bg-slate-50 border border-transparent'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      {label}
                     </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
+                    {id === 'orders' && newOrderCount > 0 && (
+                      <span
+                        className={`font-mono text-[11px] font-bold tabular-nums px-2 py-0.5 rounded-full ${
+                          active ? 'bg-[#FF6B00] text-white' : 'bg-[#FFF7ED] text-[#CC5500]'
+                        }`}
+                      >
+                        {newOrderCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
 
           <div className="pt-4 mt-6 border-t border-slate-200 space-y-2 text-xs">
             {currentUser ? (
@@ -378,7 +415,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
                 <button
                   type="button"
                   onClick={onSignOut}
-                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:text-red-700 hover:bg-red-50 cursor-pointer"
+                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:text-red-700 hover:bg-red-50 cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
                   Sign Out
@@ -388,17 +425,17 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate({ view: 'auth', mode: 'login', redirectTo: 'dashboard' })}
-                className="w-full rounded-lg border border-slate-200 py-2 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                className="w-full rounded-xl border border-slate-200 py-2 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
                 Sign In
               </button>
             )}
             <div className="flex flex-wrap gap-2 px-2 pt-1 text-[11px] text-slate-400">
-              <button type="button" onClick={() => onNavigate({ view: 'privacy' })} className="hover:text-slate-700 cursor-pointer">Privacy</button>
+              <button type="button" onClick={() => onNavigate({ view: 'privacy' })} className="hover:text-[#FF6B00] cursor-pointer">Privacy</button>
               <span>·</span>
-              <button type="button" onClick={() => onNavigate({ view: 'terms' })} className="hover:text-slate-700 cursor-pointer">Terms</button>
+              <button type="button" onClick={() => onNavigate({ view: 'terms' })} className="hover:text-[#FF6B00] cursor-pointer">Terms</button>
               <span>·</span>
-              <button type="button" onClick={() => onNavigate({ view: 'developer' })} className="hover:text-slate-700 cursor-pointer">Dev</button>
+              <button type="button" onClick={() => onNavigate({ view: 'contact' })} className="hover:text-[#FF6B00] cursor-pointer">Support</button>
             </div>
           </div>
         </aside>
@@ -411,6 +448,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
               orders={orders}
               realtimeActive={isSupabaseConfigured}
               onUpdateOrderStatus={onUpdateOrderStatus}
+              onVerifyOrderPayment={onVerifyOrderPayment}
             />
           )}
           {activeTab === 'analytics' && <AnalyticsTab shop={activeShop} orders={orders} />}
@@ -438,6 +476,14 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
           )}
           {activeTab === 'offers' && (
             <OffersTab shop={activeShop} offers={offers} onSaveOffer={onSaveOffer} />
+          )}
+          {activeTab === 'subscription' && (
+            <SubscriptionTab
+              shop={activeShop}
+              plans={subscriptionPlans}
+              payments={subscriptionPayments}
+              onCompleteSubscription={onCompleteSubscription}
+            />
           )}
           {activeTab === 'settings' && (
             <StoreSettingsTab shop={activeShop} onUpdateShop={onUpdateShop} />

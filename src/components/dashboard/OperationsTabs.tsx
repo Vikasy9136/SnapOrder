@@ -18,6 +18,8 @@ import {
   buildOfferWhatsAppMessage,
   buildWhatsAppLink,
   getStorefrontUrl,
+  getUpiValidationError,
+  isValidPhone,
 } from '../../utils/commerce';
 import { QR_ICON_OPTIONS, QR_STYLE_PRESETS, QRCodeCard, QRIconGlyph } from '../QRCodeCanvas';
 
@@ -63,7 +65,7 @@ export const DeliveryRulesTab: React.FC<{
               min={0}
               value={form.minOrderAmount}
               onChange={(e) => setForm((p) => ({ ...p, minOrderAmount: Number(e.target.value) }))}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#0B6E4F]"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
             />
           </div>
           <div>
@@ -76,7 +78,7 @@ export const DeliveryRulesTab: React.FC<{
               min={0}
               value={form.freeDeliveryAbove}
               onChange={(e) => setForm((p) => ({ ...p, freeDeliveryAbove: Number(e.target.value) }))}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#0B6E4F]"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
             />
           </div>
           <div>
@@ -89,7 +91,7 @@ export const DeliveryRulesTab: React.FC<{
               min={0}
               value={form.deliveryFeeBelowThreshold}
               onChange={(e) => setForm((p) => ({ ...p, deliveryFeeBelowThreshold: Number(e.target.value) }))}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#0B6E4F]"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
             />
           </div>
           <div>
@@ -102,7 +104,7 @@ export const DeliveryRulesTab: React.FC<{
               min={5}
               value={form.estimatedTimeMinutes}
               onChange={(e) => setForm((p) => ({ ...p, estimatedTimeMinutes: Number(e.target.value) }))}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#0B6E4F]"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
             />
           </div>
         </div>
@@ -118,7 +120,7 @@ export const DeliveryRulesTab: React.FC<{
               type="checkbox"
               checked={form.homeDeliveryEnabled}
               onChange={(e) => setForm((p) => ({ ...p, homeDeliveryEnabled: e.target.checked }))}
-              className="w-4 h-4 accent-[#0B6E4F]"
+              className="w-4 h-4 accent-[#FF6B00]"
             />
           </label>
           <label className="flex items-center justify-between p-3 rounded-lg border border-slate-200 cursor-pointer hover:bg-slate-50">
@@ -130,7 +132,7 @@ export const DeliveryRulesTab: React.FC<{
               type="checkbox"
               checked={form.selfPickupEnabled}
               onChange={(e) => setForm((p) => ({ ...p, selfPickupEnabled: e.target.checked }))}
-              className="w-4 h-4 accent-[#0B6E4F]"
+              className="w-4 h-4 accent-[#FF6B00]"
             />
           </label>
           <label className="flex items-center justify-between p-3 rounded-lg border border-slate-200 cursor-pointer hover:bg-slate-50">
@@ -142,7 +144,7 @@ export const DeliveryRulesTab: React.FC<{
               type="checkbox"
               checked={form.dineInEnabled}
               onChange={(e) => setForm((p) => ({ ...p, dineInEnabled: e.target.checked }))}
-              className="w-4 h-4 accent-[#0B6E4F]"
+              className="w-4 h-4 accent-[#FF6B00]"
             />
           </label>
         </div>
@@ -150,12 +152,12 @@ export const DeliveryRulesTab: React.FC<{
         <div className="flex items-center gap-3 pt-2">
           <button
             type="submit"
-            className="rounded-lg bg-[#0B6E4F] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#095a40] cursor-pointer"
+            className="rounded-lg bg-[#FF6B00] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#E65A00] cursor-pointer"
           >
             Save Delivery Rules
           </button>
           {saved && (
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0B6E4F]">
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0C831F]">
               <Check className="w-4 h-4" /> Updated live
             </span>
           )}
@@ -612,7 +614,7 @@ export const QRGeneratorTab: React.FC<{
                 value={design.welcomeLine || ''}
                 onChange={(e) => setDesign((p) => ({ ...p, welcomeLine: e.target.value }))}
                 placeholder="★ WELCOME TO OUR TABLE ★"
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs focus:outline-none focus:border-[#0B6E4F]"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs focus:outline-none focus:border-[#FF6B00]"
               />
             </div>
             <div>
@@ -626,7 +628,7 @@ export const QRGeneratorTab: React.FC<{
                 value={design.headerText}
                 onChange={(e) => setDesign((p) => ({ ...p, headerText: e.target.value }))}
                 placeholder="SCAN TO ORDER"
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs focus:outline-none focus:border-[#0B6E4F]"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs focus:outline-none focus:border-[#FF6B00]"
               />
             </div>
             <div>
@@ -640,7 +642,7 @@ export const QRGeneratorTab: React.FC<{
                 value={design.ctaText}
                 onChange={(e) => setDesign((p) => ({ ...p, ctaText: e.target.value }))}
                 placeholder="Fast Delivery · 0% Fee UPI"
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs focus:outline-none focus:border-[#0B6E4F]"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs focus:outline-none focus:border-[#FF6B00]"
               />
             </div>
           </div>
@@ -652,7 +654,7 @@ export const QRGeneratorTab: React.FC<{
                 type="checkbox"
                 checked={design.showDecorations !== false}
                 onChange={(e) => setDesign((p) => ({ ...p, showDecorations: e.target.checked }))}
-                className="w-3.5 h-3.5 accent-[#0B6E4F]"
+                className="w-3.5 h-3.5 accent-[#FF6B00]"
               />
               Ornaments
             </label>
@@ -661,7 +663,7 @@ export const QRGeneratorTab: React.FC<{
                 type="checkbox"
                 checked={design.showCenterLogo}
                 onChange={(e) => setDesign((p) => ({ ...p, showCenterLogo: e.target.checked }))}
-                className="w-3.5 h-3.5 accent-[#0B6E4F]"
+                className="w-3.5 h-3.5 accent-[#FF6B00]"
               />
               Center Emblem
             </label>
@@ -670,7 +672,7 @@ export const QRGeneratorTab: React.FC<{
                 type="checkbox"
                 checked={design.showStoreName}
                 onChange={(e) => setDesign((p) => ({ ...p, showStoreName: e.target.checked }))}
-                className="w-3.5 h-3.5 accent-[#0B6E4F]"
+                className="w-3.5 h-3.5 accent-[#FF6B00]"
               />
               Shop Name
             </label>
@@ -679,7 +681,7 @@ export const QRGeneratorTab: React.FC<{
                 type="checkbox"
                 checked={design.showUpiNote}
                 onChange={(e) => setDesign((p) => ({ ...p, showUpiNote: e.target.checked }))}
-                className="w-3.5 h-3.5 accent-[#0B6E4F]"
+                className="w-3.5 h-3.5 accent-[#FF6B00]"
               />
               UPI Note
             </label>
@@ -690,7 +692,7 @@ export const QRGeneratorTab: React.FC<{
               <button
                 type="button"
                 onClick={handleSaveDesign}
-                className="rounded-lg bg-[#0B6E4F] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#095a40] cursor-pointer"
+                className="rounded-lg bg-[#FF6B00] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#E65A00] cursor-pointer"
               >
                 Save Design to Store
               </button>
@@ -704,7 +706,7 @@ export const QRGeneratorTab: React.FC<{
               </button>
             </div>
             {saved && (
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0B6E4F]">
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0C831F]">
                 <Check className="w-4 h-4" /> Applied to storefront &amp; all tables
               </span>
             )}
@@ -870,7 +872,7 @@ export const OffersTab: React.FC<{
                 max={90}
                 value={discountPercent}
                 onChange={(e) => setDiscountPercent(Number(e.target.value))}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#0B6E4F]"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
               />
             </div>
             <div>
@@ -882,7 +884,7 @@ export const OffersTab: React.FC<{
                 type="text"
                 value={promoCode}
                 onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
               />
             </div>
           </div>
@@ -895,7 +897,7 @@ export const OffersTab: React.FC<{
               rows={4}
               value={messageBody}
               onChange={(e) => setMessageBody(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
             />
             <p className="mt-1 text-[11px] text-slate-400">
               Variables: {'{SHOP_NAME}'}, {'{DISCOUNT}'}, {'{CODE}'}, {'{LINK}'}
@@ -955,9 +957,20 @@ export const StoreSettingsTab: React.FC<{
   const [address, setAddress] = useState(shop.address);
   const [isOpen, setIsOpen] = useState(shop.isOpen);
   const [saved, setSaved] = useState(false);
+  const [formError, setFormError] = useState('');
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError('');
+    if (phoneWhatsApp.trim() && !isValidPhone(phoneWhatsApp)) {
+      setFormError('Enter a valid 10-digit WhatsApp phone number.');
+      return;
+    }
+    const upiError = getUpiValidationError(upiId, true);
+    if (upiError) {
+      setFormError(upiError);
+      return;
+    }
     onUpdateShop({
       ...shop,
       name: name.trim() || shop.name,
@@ -982,6 +995,14 @@ export const StoreSettingsTab: React.FC<{
       </div>
 
       <form onSubmit={handleSave} className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+        {formError && (
+          <div
+            role="alert"
+            className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
+          >
+            {formError}
+          </div>
+        )}
         <div className="flex items-center justify-between p-3.5 rounded-lg border border-slate-200 bg-slate-50">
           <div>
             <div className="text-sm font-bold text-slate-900">
@@ -1000,7 +1021,7 @@ export const StoreSettingsTab: React.FC<{
             }}
             className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
               isOpen
-                ? 'bg-[#0B6E4F] text-white hover:bg-[#095a40]'
+                ? 'bg-[#FF6B00] text-white hover:bg-[#E65A00]'
                 : 'bg-slate-800 text-white hover:bg-slate-700'
             }`}
           >
@@ -1019,7 +1040,7 @@ export const StoreSettingsTab: React.FC<{
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
             />
           </div>
           <div>
@@ -1045,7 +1066,7 @@ export const StoreSettingsTab: React.FC<{
             type="text"
             value={tagline}
             onChange={(e) => setTagline(e.target.value)}
-            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
           />
         </div>
 
@@ -1059,7 +1080,7 @@ export const StoreSettingsTab: React.FC<{
               type="tel"
               value={phoneWhatsApp}
               onChange={(e) => setPhoneWhatsApp(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
             />
           </div>
           <div>
@@ -1071,7 +1092,7 @@ export const StoreSettingsTab: React.FC<{
               type="text"
               value={upiId}
               onChange={(e) => setUpiId(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
             />
           </div>
         </div>
@@ -1085,19 +1106,19 @@ export const StoreSettingsTab: React.FC<{
             type="text"
             value={address}
             onChange={(e) => setAddress(e.target.value)}
-            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#0B6E4F]"
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
           />
         </div>
 
         <div className="flex items-center gap-3 pt-2">
           <button
             type="submit"
-            className="rounded-lg bg-[#0B6E4F] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#095a40] cursor-pointer"
+            className="rounded-lg bg-[#FF6B00] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#E65A00] cursor-pointer"
           >
             Save Store Settings
           </button>
           {saved && (
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0B6E4F]">
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0C831F]">
               <Check className="w-4 h-4" /> Saved
             </span>
           )}

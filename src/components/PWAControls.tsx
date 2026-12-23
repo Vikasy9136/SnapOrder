@@ -142,7 +142,7 @@ export const PWAInstallButton: React.FC<{ variant?: 'light' | 'dark' }> = ({
             <button
               type="button"
               onClick={() => setShowGuide(false)}
-              className="mt-5 w-full rounded-lg bg-[#0B6E4F] py-2.5 text-sm font-semibold text-white hover:bg-[#095a40] transition-colors cursor-pointer"
+              className="mt-5 w-full rounded-lg bg-[#FF6B00] py-2.5 text-sm font-semibold text-white hover:bg-[#E65A00] transition-colors cursor-pointer"
             >
               Got it
             </button>

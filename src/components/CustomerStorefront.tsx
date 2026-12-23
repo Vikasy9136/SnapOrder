@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
   Gift,
   Loader2,
@@ -36,6 +37,12 @@ import {
   normalizePhone,
 } from '../utils/commerce';
 import { getLoyaltyAccount } from '../utils/storage';
+import { getPaymentStatusMeta, validateUtrNumber } from '../utils/subscriptions';
+import {
+  getThemeButtonRadiusClass,
+  getThemeRadiusClass,
+  resolveShopTheme,
+} from '../utils/theme';
 import { DietaryMark, ProductImage } from './ProductImage';
 import { PWAInstallButton } from './PWAControls';
 import { QRCodeCard, QRCodeImage } from './QRCodeCanvas';
@@ -53,6 +60,7 @@ interface CustomerStorefrontProps {
     tableNumber?: string;
     fulfillmentType: FulfillmentType;
     paymentMethod: PaymentMethod;
+    utrNumber?: string;
     items: CartItem[];
     subtotal: number;
     deliveryFee: number;
@@ -97,10 +105,17 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
   const [customerAddress, setCustomerAddress] = useState('');
   const [tableNumber, setTableNumber] = useState(tableNumberFromUrl || '');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('upi');
+  const [utrNumber, setUtrNumber] = useState('');
+  const [utrError, setUtrError] = useState('');
   const [redeemEnabled, setRedeemEnabled] = useState(false);
   const [requestedPoints, setRequestedPoints] = useState(0);
   const [checkoutError, setCheckoutError] = useState('');
   const [placingOrder, setPlacingOrder] = useState(false);
+
+  const theme = useMemo(() => resolveShopTheme(shop), [shop]);
+  const cardRadiusClass = getThemeRadiusClass(theme.borderRadius);
+  const buttonRadiusClass = getThemeButtonRadiusClass(theme.borderRadius);
+  const heroHeadline = theme.bannerHeadline || shop.tagline;
 
   const categories = useMemo(() => {
     const set = new Set(products.map((p) => p.category));
@@ -192,6 +207,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
     e.preventDefault();
     if (placingOrder) return;
     setCheckoutError('');
+    setUtrError('');
     if (cart.length === 0) {
       setCheckoutError('Your cart is empty.');
       return;
@@ -219,6 +235,17 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
       return;
     }
 
+    let normalizedUtr: string | undefined;
+    if (paymentMethod === 'upi') {
+      const utrCheck = validateUtrNumber(utrNumber);
+      if (!utrCheck.valid) {
+        setUtrError(utrCheck.error || 'Enter a valid 12-digit UTR number.');
+        setCheckoutError(utrCheck.error || 'Enter a valid 12-digit UTR number.');
+        return;
+      }
+      normalizedUtr = utrCheck.normalized || undefined;
+    }
+
     setPlacingOrder(true);
     try {
       const order = await onPlaceOrder({
@@ -234,6 +261,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
         tableNumber: fulfillmentType === 'dine_in' ? tableNumber.trim() : undefined,
         fulfillmentType,
         paymentMethod,
+        utrNumber: normalizedUtr,
         items: cart,
         subtotal,
         deliveryFee: deliveryCalc.deliveryFee,
@@ -245,6 +273,8 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
 
       setConfirmedOrder(order);
       setCart([]);
+      setUtrNumber('');
+      setUtrError('');
       setRedeemEnabled(false);
       setRequestedPoints(0);
       setStep('confirmed');
@@ -261,10 +291,26 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
     shop.name
   )}&am=${loyaltyCalc.finalPayable}&cu=INR`;
 
+  const storeCssVars = {
+    backgroundColor: theme.backgroundColor,
+    color: theme.textColor,
+    '--store-primary': theme.primaryColor,
+    '--store-accent': theme.accentColor,
+    '--store-bg': theme.backgroundColor,
+    '--store-surface': theme.surfaceColor,
+    '--store-text': theme.textColor,
+  } as React.CSSProperties;
+
   return (
-    <div className="min-h-screen bg-[#F7F8FA] text-[#111827] pb-24">
+    <div
+      className="min-h-screen pb-24"
+      style={storeCssVars}
+    >
       {/* Compact Sticky Store Header (mobile friendly <= 60px) */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
+      <header
+        className="sticky top-0 z-30 backdrop-blur border-b border-slate-200/80"
+        style={{ backgroundColor: `${theme.surfaceColor}F2` }}
+      >
         <div className="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -276,7 +322,9 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
               <ArrowLeft className="w-4 h-4" />
             </button>
             <div className="min-w-0">
-              <div className="text-sm font-bold text-slate-900 truncate">{shop.name}</div>
+              <div className="text-sm font-bold truncate" style={{ color: theme.textColor }}>
+                {shop.name}
+              </div>
               <div className="text-[11px] text-slate-500 truncate">
                 {shop.isOpen ? 'Open' : 'Closed'} · {shop.deliverySettings.estimatedTimeMinutes} min
                 {tableNumberFromUrl ? ` · Table ${tableNumberFromUrl}` : ''}
@@ -293,7 +341,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
               onClick={() => setQrModalOpen(true)}
               aria-label={`Share ${shop.name} QR code`}
               title="Share Store QR"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className={`inline-flex items-center gap-1.5 ${buttonRadiusClass} border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer`}
             >
               <QrCode className="w-4 h-4" aria-hidden="true" />
               <span className="hidden sm:inline">Share QR</span>
@@ -305,8 +353,8 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                 setDrawerOpen(true);
               }}
               aria-label={`Open cart with ${cartItemCount} items`}
-              className="inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer"
-              style={{ backgroundColor: shop.themeColor }}
+              className={`inline-flex items-center gap-2 ${buttonRadiusClass} px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer`}
+              style={{ backgroundColor: theme.primaryColor }}
             >
               <ShoppingBag className="w-4 h-4" aria-hidden="true" />
               <span className="tabular-nums">{cartItemCount}</span>
@@ -321,44 +369,146 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
       </header>
 
       <main className="max-w-6xl mx-auto px-4 pt-5 space-y-6">
-        {/* Storefront Hero Banner */}
-        <section className="relative rounded-2xl overflow-hidden border border-slate-200 bg-slate-900 min-h-[176px] sm:min-h-[210px] flex items-end">
-          {shop.heroImageUrl && (
-            <img
-              src={shop.heroImageUrl}
-              alt={shop.name}
-              referrerPolicy="no-referrer"
-              className="absolute inset-0 w-full h-full object-cover"
-            />
-          )}
-          <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/65 to-black/35" />
-          <div className="relative p-5 sm:p-7 w-full flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        {/* Storefront Hero Banner (Driven by active theme heroStyle) */}
+        {theme.heroStyle === 'minimal' ? (
+          <section
+            className={`${cardRadiusClass} border border-slate-200 p-5 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4`}
+            style={{
+              backgroundColor: theme.surfaceColor,
+              borderLeftWidth: '5px',
+              borderLeftColor: theme.primaryColor,
+            }}
+          >
             <div className="max-w-2xl">
-              <div className="text-xs font-medium text-white/90">
+              <div className="text-xs font-semibold" style={{ color: theme.primaryColor }}>
                 {shop.isOpen ? 'Accepting orders now' : 'Currently closed'}
                 {tableNumberFromUrl ? ` · Dine-In Table ${tableNumberFromUrl}` : ''}
                 {shop.deliverySettings.freeDeliveryAbove > 0
                   ? ` · Free delivery above ${formatINR(shop.deliverySettings.freeDeliveryAbove)}`
                   : ''}
               </div>
-              <h1 className="mt-1 text-2xl sm:text-3xl font-bold text-white tracking-tight drop-shadow-sm">
+              <h1
+                className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight"
+                style={{ color: theme.textColor }}
+              >
                 {shop.name}
               </h1>
-              <p className="mt-1 text-sm text-white/90">{shop.tagline}</p>
+              <p className="mt-1 text-sm text-slate-600">{heroHeadline}</p>
             </div>
             {shop.loyaltySettings.enabled && (
-              <div className="bg-white/15 backdrop-blur-md border border-white/20 rounded-xl px-4 py-2.5 text-white shrink-0">
-                <div className="flex items-center gap-1.5 text-xs font-semibold">
+              <div
+                className={`${cardRadiusClass} border border-slate-200 px-4 py-2.5 shrink-0`}
+                style={{ backgroundColor: `${theme.accentColor}14` }}
+              >
+                <div
+                  className="flex items-center gap-1.5 text-xs font-semibold"
+                  style={{ color: theme.primaryColor }}
+                >
                   <Gift className="w-3.5 h-3.5" aria-hidden="true" />
                   Earn {shop.loyaltySettings.pointsPer100} pts / ₹100
                 </div>
-                <div className="text-[11px] text-white/80 mt-0.5">
+                <div className="text-[11px] text-slate-600 mt-0.5">
                   1 pt = {formatINR(shop.loyaltySettings.pointValueInr)} off at checkout
                 </div>
               </div>
             )}
-          </div>
-        </section>
+          </section>
+        ) : theme.heroStyle === 'split' ? (
+          <section
+            className={`${cardRadiusClass} overflow-hidden border border-slate-200 grid grid-cols-1 md:grid-cols-12`}
+            style={{ backgroundColor: theme.primaryColor }}
+          >
+            <div className="md:col-span-7 p-6 sm:p-8 flex flex-col justify-center text-white">
+              <div className="text-xs font-medium text-white/85">
+                {shop.isOpen ? 'Accepting orders now' : 'Currently closed'}
+                {tableNumberFromUrl ? ` · Dine-In Table ${tableNumberFromUrl}` : ''}
+                {shop.deliverySettings.freeDeliveryAbove > 0
+                  ? ` · Free delivery above ${formatINR(shop.deliverySettings.freeDeliveryAbove)}`
+                  : ''}
+              </div>
+              <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight">{shop.name}</h1>
+              <p className="mt-1.5 text-sm text-white/90 max-w-xl">{heroHeadline}</p>
+              {shop.loyaltySettings.enabled && (
+                <div className="mt-4 inline-flex items-center gap-2 text-xs font-semibold text-white/95">
+                  <Gift className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  Earn {shop.loyaltySettings.pointsPer100} pts / ₹100 · 1 pt ={' '}
+                  {formatINR(shop.loyaltySettings.pointValueInr)}
+                </div>
+              )}
+            </div>
+            <div className="md:col-span-5 relative min-h-[160px] md:min-h-[210px] bg-slate-900">
+              {theme.bannerUrl ? (
+                <img
+                  src={theme.bannerUrl}
+                  alt={shop.name}
+                  referrerPolicy="no-referrer"
+                  className="absolute inset-0 w-full h-full object-cover"
+                />
+              ) : (
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    background: `linear-gradient(135deg, ${theme.accentColor} 0%, ${theme.primaryColor} 100%)`,
+                  }}
+                />
+              )}
+            </div>
+          </section>
+        ) : (
+          <section
+            className={`relative ${cardRadiusClass} overflow-hidden border border-slate-200 min-h-[176px] sm:min-h-[214px] flex items-end`}
+            style={{
+              background: `linear-gradient(135deg, ${theme.primaryColor} 0%, #0F172A 100%)`,
+            }}
+          >
+            {theme.bannerUrl && (
+              <img
+                src={theme.bannerUrl}
+                alt={shop.name}
+                referrerPolicy="no-referrer"
+                className="absolute inset-0 w-full h-full object-cover"
+              />
+            )}
+            <div
+              className="absolute inset-0"
+              style={{
+                background:
+                  theme.heroStyle === 'full-bleed'
+                    ? 'linear-gradient(to top, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.45) 55%, rgba(0,0,0,0.2) 100%)'
+                    : `linear-gradient(125deg, ${theme.primaryColor}E8 0%, rgba(15,23,42,0.86) 100%)`,
+              }}
+            />
+            <div className="relative p-5 sm:p-7 w-full flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+              <div className="max-w-2xl">
+                <div className="text-xs font-medium text-white/90">
+                  {shop.isOpen ? 'Accepting orders now' : 'Currently closed'}
+                  {tableNumberFromUrl ? ` · Dine-In Table ${tableNumberFromUrl}` : ''}
+                  {shop.deliverySettings.freeDeliveryAbove > 0
+                    ? ` · Free delivery above ${formatINR(shop.deliverySettings.freeDeliveryAbove)}`
+                    : ''}
+                </div>
+                <h1 className="mt-1 text-2xl sm:text-3xl font-bold text-white tracking-tight drop-shadow-sm">
+                  {shop.name}
+                </h1>
+                <p className="mt-1 text-sm text-white/90">{heroHeadline}</p>
+              </div>
+              {shop.loyaltySettings.enabled && (
+                <div
+                  className={`backdrop-blur-md border border-white/25 ${cardRadiusClass} px-4 py-2.5 text-white shrink-0`}
+                  style={{ backgroundColor: `${theme.accentColor}38` }}
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-semibold">
+                    <Gift className="w-3.5 h-3.5" aria-hidden="true" />
+                    Earn {shop.loyaltySettings.pointsPer100} pts / ₹100
+                  </div>
+                  <div className="text-[11px] text-white/85 mt-0.5">
+                    1 pt = {formatINR(shop.loyaltySettings.pointValueInr)} off at checkout
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
 
         {shop.status === 'paused' && (
           <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900 font-medium">
@@ -383,18 +533,31 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
             </div>
 
             {shop.businessType === 'restaurant' && (
-              <button
-                type="button"
-                onClick={() => setVegOnly((v) => !v)}
-                className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 cursor-pointer ${
-                  vegOnly
-                    ? 'bg-[#0C831F]/10 border-[#0C831F] text-[#0C831F]'
-                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <DietaryMark dietary="veg" />
-                Veg Only
-              </button>
+              <div className="inline-flex items-center p-1 bg-white border border-slate-200 rounded-xl shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setVegOnly(false)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    !vegOnly
+                      ? 'bg-[#111827] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVegOnly(true)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    vegOnly
+                      ? 'bg-[#ECFDF5] text-[#0C831F]'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <DietaryMark dietary="veg" />
+                  Veg Only
+                </button>
+              </div>
             )}
           </div>
 
@@ -413,7 +576,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                       ? 'text-white border-transparent'
                       : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                   }`}
-                  style={active ? { backgroundColor: shop.themeColor } : undefined}
+                  style={active ? { backgroundColor: theme.primaryColor } : undefined}
                 >
                   {cat}
                 </button>
@@ -422,10 +585,13 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
           </div>
         </section>
 
-        {/* Product Grid */}
+        {/* Product Catalog (Dynamic Grid or List Layout from active theme) */}
         <section>
           {filteredProducts.length === 0 ? (
-            <div className="bg-white border border-slate-200 rounded-xl p-12 text-center">
+            <div
+              className={`border border-slate-200 ${cardRadiusClass} p-12 text-center`}
+              style={{ backgroundColor: theme.surfaceColor }}
+            >
               <p className="text-sm font-medium text-slate-600">
                 No items match your search or filter.
               </p>
@@ -436,46 +602,60 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                   setSelectedCategory('All');
                   setVegOnly(false);
                 }}
-                className="mt-3 text-xs font-semibold text-[#0B6E4F] hover:underline cursor-pointer"
+                className="mt-3 text-xs font-semibold hover:underline cursor-pointer"
+                style={{ color: theme.primaryColor }}
               >
                 Reset filters
               </button>
             </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          ) : theme.cardStyle === 'list' ? (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
               {filteredProducts.map((product) => {
                 const qty = getQty(product.id);
                 const disabled = !product.inStock || !shop.isOpen || shop.status !== 'active';
                 return (
                   <article
                     key={product.id}
-                    className={`bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col transition-transform duration-150 ${
-                      disabled ? 'opacity-70' : 'hover:-translate-y-0.5'
+                    className={`border border-slate-200 ${cardRadiusClass} p-3.5 flex items-center gap-3.5 transition-colors ${
+                      disabled ? 'opacity-70' : ''
                     }`}
+                    style={{ backgroundColor: theme.surfaceColor }}
                   >
-                    <div className="aspect-[4/3] w-full bg-slate-100 overflow-hidden">
+                    <div
+                      className={`w-24 h-24 sm:w-28 sm:h-24 shrink-0 ${buttonRadiusClass} bg-slate-100 overflow-hidden`}
+                    >
                       <ProductImage
                         src={product.imageUrl}
                         alt={product.name}
                         category={product.category}
                       />
                     </div>
-                    <div className="p-4 flex-1 flex flex-col">
-                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                        <span className="truncate">{product.category} · {product.unit}</span>
-                        {shop.businessType === 'restaurant' && (
-                          <DietaryMark dietary={product.dietary} />
-                        )}
+                    <div className="min-w-0 flex-1 flex flex-col justify-between gap-2">
+                      <div>
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                          <span className="truncate">
+                            {product.category} · {product.unit}
+                          </span>
+                          {shop.businessType === 'restaurant' && (
+                            <DietaryMark dietary={product.dietary} />
+                          )}
+                        </div>
+                        <h2
+                          className="mt-0.5 text-sm sm:text-base font-bold leading-snug truncate"
+                          style={{ color: theme.textColor }}
+                        >
+                          {product.name}
+                        </h2>
+                        <p className="mt-0.5 text-xs text-slate-600 line-clamp-1">
+                          {product.description}
+                        </p>
                       </div>
-                      <h2 className="mt-1 text-base font-bold text-slate-900 leading-snug">
-                        {product.name}
-                      </h2>
-                      <p className="mt-1 text-xs text-slate-600 line-clamp-2 flex-1">
-                        {product.description}
-                      </p>
 
-                      <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
-                        <span className="text-base font-bold font-mono tabular-nums text-slate-900">
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className="text-sm sm:text-base font-bold font-mono tabular-nums"
+                          style={{ color: theme.textColor }}
+                        >
                           {formatINR(product.price)}
                         </span>
 
@@ -486,8 +666,8 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                             type="button"
                             disabled={disabled}
                             onClick={() => addToCart(product)}
-                            className="inline-flex items-center gap-1 rounded-lg px-4 py-2 text-xs font-bold text-white transition-colors disabled:bg-slate-300 cursor-pointer disabled:cursor-not-allowed min-h-[36px]"
-                            style={!disabled ? { backgroundColor: shop.themeColor } : undefined}
+                            className={`inline-flex items-center gap-1 ${buttonRadiusClass} px-3.5 py-1.5 text-xs font-bold text-white transition-colors disabled:bg-slate-300 cursor-pointer disabled:cursor-not-allowed min-h-[34px]`}
+                            style={!disabled ? { backgroundColor: theme.primaryColor } : undefined}
                             aria-label={`Add ${product.name} to cart`}
                           >
                             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
@@ -495,8 +675,104 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                           </button>
                         ) : (
                           <div
-                            className="inline-flex items-center rounded-lg text-white overflow-hidden"
-                            style={{ backgroundColor: shop.themeColor }}
+                            className={`inline-flex items-center ${buttonRadiusClass} text-white overflow-hidden`}
+                            style={{ backgroundColor: theme.primaryColor }}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => updateQty(product.id, -1)}
+                              aria-label={`Remove one ${product.name}`}
+                              className="px-2 py-1.5 hover:bg-black/15 cursor-pointer"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <span className="px-2 text-xs font-bold font-mono tabular-nums">
+                              {qty}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => updateQty(product.id, 1)}
+                              aria-label={`Add one more ${product.name}`}
+                              className="px-2 py-1.5 hover:bg-black/15 cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {filteredProducts.map((product) => {
+                const qty = getQty(product.id);
+                const disabled = !product.inStock || !shop.isOpen || shop.status !== 'active';
+                return (
+                  <article
+                    key={product.id}
+                    className={`border border-slate-200 ${cardRadiusClass} overflow-hidden flex flex-col transition-transform duration-150 ${
+                      disabled ? 'opacity-70' : 'hover:-translate-y-0.5'
+                    }`}
+                    style={{ backgroundColor: theme.surfaceColor }}
+                  >
+                    <div className="relative aspect-[4/3] w-full bg-slate-100 overflow-hidden">
+                      <ProductImage
+                        src={product.imageUrl}
+                        alt={product.name}
+                        category={product.category}
+                      />
+                      {product.isBestseller && (
+                        <span className="absolute top-2.5 left-2.5 rounded-full bg-[#FFF7ED]/95 border border-[#FED7AA] px-2.5 py-0.5 text-[10px] font-bold text-[#CC5500] shadow-xs">
+                          Bestseller
+                        </span>
+                      )}
+                    </div>
+                    <div className="p-4 flex-1 flex flex-col">
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                        <span className="truncate">{product.category} · {product.unit}</span>
+                        {shop.businessType === 'restaurant' && (
+                          <DietaryMark dietary={product.dietary} />
+                        )}
+                      </div>
+                      <h2
+                        className="mt-1 text-base font-bold leading-snug"
+                        style={{ color: theme.textColor }}
+                      >
+                        {product.name}
+                      </h2>
+                      <p className="mt-1 text-xs text-slate-600 line-clamp-2 flex-1">
+                        {product.description}
+                      </p>
+
+                      <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
+                        <span
+                          className="text-base font-bold font-mono tabular-nums"
+                          style={{ color: theme.textColor }}
+                        >
+                          {formatINR(product.price)}
+                        </span>
+
+                        {!product.inStock ? (
+                          <span className="text-xs font-semibold text-slate-400">Out of stock</span>
+                        ) : qty === 0 ? (
+                          <button
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => addToCart(product)}
+                            className={`inline-flex items-center gap-1 ${buttonRadiusClass} px-4 py-2 text-xs font-bold text-white transition-colors disabled:bg-slate-300 cursor-pointer disabled:cursor-not-allowed min-h-[36px]`}
+                            style={!disabled ? { backgroundColor: theme.primaryColor } : undefined}
+                            aria-label={`Add ${product.name} to cart`}
+                          >
+                            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                            Add
+                          </button>
+                        ) : (
+                          <div
+                            className={`inline-flex items-center ${buttonRadiusClass} text-white overflow-hidden`}
+                            style={{ backgroundColor: theme.primaryColor }}
                           >
                             <button
                               type="button"
@@ -534,7 +810,23 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
             <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>{shop.address}</span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => onNavigate({ view: 'privacy' })}
+              className="text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
+            >
+              Privacy
+            </button>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => onNavigate({ view: 'terms' })}
+              className="text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
+            >
+              Terms
+            </button>
+            <span aria-hidden="true">·</span>
             <button
               type="button"
               onClick={() => onNavigate({ view: 'owner_login', shopSlug: shop.slug })}
@@ -548,7 +840,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
         </footer>
       </main>
 
-      {/* Mobile Floating Cart Bar (compact, under 15% viewport cap) */}
+      {/* Mobile Floating Cart Bar (compact, emerald green high-contrast checkout CTA) */}
       {cartItemCount > 0 && !drawerOpen && (
         <div className="fixed bottom-4 left-4 right-4 z-30 max-w-lg mx-auto">
           <button
@@ -557,15 +849,19 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
               setStep('cart');
               setDrawerOpen(true);
             }}
-            className="w-full h-12 rounded-xl px-4 text-white shadow-lg flex items-center justify-between gap-3 font-semibold text-sm cursor-pointer"
-            style={{ backgroundColor: shop.themeColor }}
+            className="w-full h-13 rounded-2xl px-4 bg-[#0C831F] hover:bg-[#096c19] text-white shadow-xl shadow-emerald-950/20 flex items-center justify-between gap-3 font-semibold text-sm transition-colors cursor-pointer"
           >
-            <span className="tabular-nums">
-              {cartItemCount} {cartItemCount === 1 ? 'item' : 'items'} · {formatINR(subtotal)}
+            <span className="inline-flex items-center gap-2 tabular-nums">
+              <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-white/20 text-xs font-bold">
+                {cartItemCount}
+              </span>
+              <span>
+                {cartItemCount === 1 ? 'item' : 'items'} · {formatINR(subtotal)}
+              </span>
             </span>
-            <span className="inline-flex items-center gap-1">
+            <span className="inline-flex items-center gap-1.5">
               View Cart
-              <ShoppingBag className="w-4 h-4" aria-hidden="true" />
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
             </span>
           </button>
         </div>
@@ -612,9 +908,9 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                         shop.deliverySettings.freeDeliveryAbove > 0 && (
                           <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2">
                             <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
-                              <Truck className="w-4 h-4 text-[#0B6E4F] shrink-0" aria-hidden="true" />
+                              <Truck className="w-4 h-4 text-[#0C831F] shrink-0" aria-hidden="true" />
                               {deliveryCalc.isFreeDelivery ? (
-                                <span className="text-[#0B6E4F]">
+                                <span className="text-[#0C831F]">
                                   Yay! You unlocked FREE Delivery!
                                 </span>
                               ) : (
@@ -633,8 +929,8 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                                 style={{
                                   width: `${deliveryCalc.freeDeliveryProgress}%`,
                                   backgroundColor: deliveryCalc.isFreeDelivery
-                                    ? '#0B6E4F'
-                                    : shop.themeColor,
+                                    ? '#0C831F'
+                                    : theme.primaryColor,
                                 }}
                               />
                             </div>
@@ -739,7 +1035,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                         </div>
                         <div className="flex justify-between">
                           <dt className="text-slate-600">Delivery fee</dt>
-                          <dd className={`font-mono tabular-nums ${deliveryCalc.deliveryFee === 0 ? 'text-[#0B6E4F] font-semibold' : 'text-slate-900'}`}>
+                          <dd className={`font-mono tabular-nums ${deliveryCalc.deliveryFee === 0 ? 'text-[#0C831F] font-semibold' : 'text-slate-900'}`}>
                             {deliveryCalc.deliveryFee === 0 ? 'FREE' : formatINR(deliveryCalc.deliveryFee)}
                           </dd>
                         </div>
@@ -843,10 +1139,10 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                     <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
-                          <Gift className="w-4 h-4 text-[#0B6E4F]" aria-hidden="true" />
+                          <Gift className="w-4 h-4 text-[#0C831F]" aria-hidden="true" />
                           <span>Loyalty Rewards</span>
                         </div>
-                        <span className="font-mono text-xs font-bold text-[#0B6E4F] tabular-nums">
+                        <span className="font-mono text-xs font-bold text-[#0C831F] tabular-nums">
                           {availablePoints} pts available
                         </span>
                       </div>
@@ -865,7 +1161,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                                 setRedeemEnabled(e.target.checked);
                                 if (e.target.checked) setRequestedPoints(maxCheck.maxRedeemablePoints);
                               }}
-                              className="w-4 h-4 accent-[#0B6E4F] cursor-pointer"
+                              className="w-4 h-4 accent-[#0C831F] cursor-pointer"
                             />
                           </label>
                           {redeemEnabled && (
@@ -877,7 +1173,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                                 max={maxCheck.maxRedeemablePoints}
                                 value={effectiveRequestedPoints}
                                 onChange={(e) => setRequestedPoints(Number(e.target.value))}
-                                className="flex-1 accent-[#0B6E4F]"
+                                className="flex-1 accent-[#0C831F]"
                               />
                               <span className="font-mono text-xs font-bold text-slate-900 tabular-nums w-20 text-right">
                                 -{formatINR(loyaltyCalc.discountInr)}
@@ -924,14 +1220,49 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                     </div>
 
                     {paymentMethod === 'upi' && (
-                      <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50 p-3 flex items-center gap-3">
-                        <QRCodeImage value={upiUri} size={76} alt="UPI Payment QR" />
-                        <div className="min-w-0 text-xs">
-                          <div className="font-semibold text-slate-900">0% Commission Direct UPI</div>
-                          <div className="font-mono text-slate-600 truncate mt-0.5">{shop.upiId}</div>
-                          <div className="text-slate-500 mt-1">
-                            Pay {formatINR(loyaltyCalc.finalPayable)} in any UPI app
+                      <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-3">
+                        <div className="flex items-center gap-3">
+                          <QRCodeImage value={upiUri} size={84} alt="UPI Payment QR" />
+                          <div className="min-w-0 text-xs">
+                            <div className="font-semibold text-slate-900">0% Commission Direct UPI</div>
+                            <div className="font-mono text-slate-600 truncate mt-0.5">{shop.upiId}</div>
+                            <div className="text-slate-500 mt-1">
+                              Pay <span className="font-mono font-semibold text-slate-800">{formatINR(loyaltyCalc.finalPayable)}</span> in any UPI app
+                            </div>
                           </div>
+                        </div>
+                        <div className="pt-2.5 border-t border-slate-200">
+                          <label
+                            htmlFor="chk-utr"
+                            className="block text-[11px] font-semibold text-slate-700 mb-1"
+                          >
+                            UTR / Reference Number (optional, 12 digits)
+                          </label>
+                          <input
+                            id="chk-utr"
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={12}
+                            value={utrNumber}
+                            onChange={(e) => {
+                              const cleaned = e.target.value.replace(/\D/g, '').slice(0, 12);
+                              setUtrNumber(cleaned);
+                              if (utrError) setUtrError('');
+                            }}
+                            placeholder="e.g. 412345678901"
+                            className={`w-full rounded-lg border bg-white px-3 py-2 text-xs font-mono tabular-nums focus:outline-none ${
+                              utrError
+                                ? 'border-red-400 focus:border-red-500'
+                                : 'border-slate-200 focus:border-slate-500'
+                            }`}
+                          />
+                          {utrError ? (
+                            <p className="mt-1 text-[11px] font-medium text-red-600">{utrError}</p>
+                          ) : (
+                            <p className="mt-1 text-[11px] text-slate-500">
+                              Helps the store owner verify your UPI payment faster. Order starts as pending verification.
+                            </p>
+                          )}
                         </div>
                       </div>
                     )}
@@ -950,7 +1281,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                       </dd>
                     </div>
                     {loyaltyCalc.discountInr > 0 && (
-                      <div className="flex justify-between text-[#0B6E4F] font-semibold">
+                      <div className="flex justify-between text-[#0C831F] font-semibold">
                         <dt>Loyalty ({loyaltyCalc.redeemedPoints} pts)</dt>
                         <dd className="font-mono tabular-nums">-{formatINR(loyaltyCalc.discountInr)}</dd>
                       </div>
@@ -960,7 +1291,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                       <dd className="font-mono tabular-nums">{formatINR(loyaltyCalc.finalPayable)}</dd>
                     </div>
                     {loyaltyCalc.pointsToEarn > 0 && (
-                      <div className="flex justify-between text-xs text-[#0B6E4F]">
+                      <div className="flex justify-between text-xs text-[#0C831F]">
                         <dt>Points you will earn</dt>
                         <dd className="font-mono tabular-nums font-semibold">+{loyaltyCalc.pointsToEarn} pts</dd>
                       </div>
@@ -971,7 +1302,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
 
               {step === 'confirmed' && confirmedOrder && (
                 <div className="py-6 text-center space-y-4">
-                  <div className="w-14 h-14 mx-auto rounded-full bg-emerald-50 text-[#0B6E4F] flex items-center justify-center">
+                  <div className="w-14 h-14 mx-auto rounded-full bg-emerald-50 text-[#0C831F] flex items-center justify-center">
                     <CheckCircle2 className="w-8 h-8" aria-hidden="true" />
                   </div>
                   <div>
@@ -1003,8 +1334,26 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                         {formatINR(confirmedOrder.totalAmount)}
                       </span>
                     </div>
+                    <div className="flex justify-between items-center gap-2">
+                      <span className="text-slate-500">Payment Status</span>
+                      <span
+                        className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                          getPaymentStatusMeta(confirmedOrder.paymentStatus).className
+                        }`}
+                      >
+                        {getPaymentStatusMeta(confirmedOrder.paymentStatus).label}
+                      </span>
+                    </div>
+                    {confirmedOrder.utrNumber && (
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">UPI UTR</span>
+                        <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                          {confirmedOrder.utrNumber}
+                        </span>
+                      </div>
+                    )}
                     {confirmedOrder.loyaltyPointsEarned > 0 && (
-                      <div className="flex justify-between text-[#0B6E4F] font-semibold">
+                      <div className="flex justify-between text-[#0C831F] font-semibold">
                         <span>Loyalty Points Earned</span>
                         <span className="font-mono tabular-nums">
                           +{confirmedOrder.loyaltyPointsEarned} pts
@@ -1048,7 +1397,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                   disabled={!deliveryCalc.meetsMinOrder}
                   onClick={() => setStep('checkout')}
                   className="w-full h-12 rounded-xl text-sm font-bold text-white transition-colors disabled:bg-slate-300 cursor-pointer disabled:cursor-not-allowed"
-                  style={deliveryCalc.meetsMinOrder ? { backgroundColor: shop.themeColor } : undefined}
+                  style={deliveryCalc.meetsMinOrder ? { backgroundColor: theme.primaryColor } : undefined}
                 >
                   Proceed to Checkout · {formatINR(subtotal + deliveryCalc.deliveryFee)}
                 </button>
@@ -1070,7 +1419,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                   form="checkout-form"
                   disabled={placingOrder}
                   className="flex-1 h-12 rounded-xl text-sm font-bold text-white inline-flex items-center justify-center gap-2 disabled:opacity-75 cursor-pointer"
-                  style={{ backgroundColor: shop.themeColor }}
+                  style={{ backgroundColor: theme.primaryColor }}
                 >
                   {placingOrder ? (
                     <>

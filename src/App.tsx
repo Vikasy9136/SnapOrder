@@ -9,7 +9,9 @@ import { DashboardSkeleton, StorefrontSkeleton } from './components/LoadingSkele
 import { OwnerDashboard } from './components/OwnerDashboard';
 import { OfflineIndicator } from './components/PWAControls';
 import { ShopOwnerLogin } from './components/ShopOwnerLogin';
+import { SnapOrderLogo } from './components/SnapOrderLogo';
 import { ToastProvider, useToast } from './components/Toast';
+import { SEED_DATABASE } from './data/seedData';
 import { isSupabaseConfigured } from './lib/supabase';
 import {
   computeSafeOrderTotals,
@@ -22,13 +24,20 @@ import {
   fetchAdminSnapshot,
   fetchOwnerShopData,
   fetchPublicDirectory,
+  fetchSiteSettingsFromSupabase,
   fetchStorefrontBySlug,
+  fetchSubscriptionPaymentsFromSupabase,
+  fetchSubscriptionPlansFromSupabase,
   placeOrderInSupabase,
+  recordSubscriptionPaymentInSupabase,
   saveOfferInSupabase,
+  saveSiteSettingsInSupabase,
   updateCampaignInSupabase,
+  updateOrderPaymentStatusInSupabase,
   updateOrderStatusInSupabase,
   updateProductInSupabase,
   updateShopProfileInSupabase,
+  upsertSubscriptionPlanInSupabase,
 } from './services/api';
 import {
   assignShopOwnerByEmail,
@@ -48,12 +57,16 @@ import type {
   FulfillmentType,
   OfferTemplate,
   Order,
+  OrderPaymentStatus,
   OrderStatus,
   PaymentMethod,
   PortalRoute,
   Product,
   Shop,
+  SiteSettings,
   SnapOrderDatabase,
+  SubscriptionPayment,
+  SubscriptionPlanRecord,
 } from './types';
 import {
   loadSessionUser,
@@ -62,7 +75,7 @@ import {
   saveSessionUser,
   saveUsers,
 } from './utils/auth';
-import { generateOrderCode, normalizePhone } from './utils/commerce';
+import { ADMIN_PATH, generateOrderCode, normalizePhone } from './utils/commerce';
 import { loadDatabase, resetDatabase, saveDatabase } from './utils/storage';
 
 function parseCurrentRoute(): PortalRoute {
@@ -89,12 +102,29 @@ function parseCurrentRoute(): PortalRoute {
   if (path === '/developer') return { view: 'developer' };
   if (path === '/privacy') return { view: 'privacy' };
   if (path === '/terms') return { view: 'terms' };
-  if (path === '/admin') {
+  if (path === '/refund-policy') return { view: 'refund-policy' };
+  if (path === '/contact') return { view: 'contact' };
+  // Explicitly hide & block default /admin paths with a normal 404 view
+  if (path === '/admin' || path === '/admin/login' || path.startsWith('/admin/')) {
+    return { view: 'not_found', path };
+  }
+
+  // Secret configured admin route (default /mai-hi-hun)
+  if (path === `/${ADMIN_PATH}` || path === `/${ADMIN_PATH}/login`) {
     const rawTab = params.get('tab');
-    const validTabs: AdminTab[] = ['overview', 'stores', 'campaigns', 'orders', 'accounts'];
+    const validTabs: AdminTab[] = [
+      'overview',
+      'stores',
+      'themes',
+      'billing',
+      'campaigns',
+      'settings',
+      'accounts',
+    ];
     const tab = validTabs.includes(rawTab as AdminTab) ? (rawTab as AdminTab) : 'overview';
     return { view: 'admin', tab };
   }
+
   if (path === '/dashboard') {
     const shopSlug = params.get('shop') || 'sharma-kirana';
     const tab = (params.get('tab') as DashboardTab) || 'orders';
@@ -126,7 +156,7 @@ function parseCurrentRoute(): PortalRoute {
     return { view: 'storefront', shopSlug: storeMatch[1].toLowerCase(), tableNumber };
   }
 
-  return { view: 'landing' };
+  return { view: 'not_found', path };
 }
 
 function routeToPath(route: PortalRoute): string {
@@ -146,9 +176,13 @@ function routeToPath(route: PortalRoute): string {
       return '/privacy';
     case 'terms':
       return '/terms';
+    case 'refund-policy':
+      return '/refund-policy';
+    case 'contact':
+      return '/contact';
     case 'admin': {
       const q = route.tab && route.tab !== 'overview' ? `?tab=${encodeURIComponent(route.tab)}` : '';
-      return `/admin${q}`;
+      return `/${ADMIN_PATH}${q}`;
     }
     case 'owner_login':
       return `/${route.shopSlug}/login`;
@@ -161,6 +195,8 @@ function routeToPath(route: PortalRoute): string {
       const q = route.tableNumber ? `?table=${encodeURIComponent(route.tableNumber)}` : '';
       return `/${route.shopSlug}${q}`;
     }
+    case 'not_found':
+      return route.path || '/404';
   }
 }
 
@@ -198,16 +234,28 @@ function AppContent() {
     let active = true;
     (async () => {
       try {
-        const snapshot = await fetchPublicDirectory();
+        const [snapshot, remotePlans, remoteSettings] = await Promise.all([
+          fetchPublicDirectory(),
+          fetchSubscriptionPlansFromSupabase(),
+          fetchSiteSettingsFromSupabase(),
+        ]);
         if (!active) return;
-        setDb({
+        setDb((prev) => ({
           shops: snapshot.shops,
           products: snapshot.products,
           campaigns: snapshot.campaigns,
           orders: [],
           offers: [],
           loyaltyAccounts: [],
-        });
+          subscriptionPlans:
+            remotePlans.length > 0
+              ? remotePlans
+              : prev.subscriptionPlans.length > 0
+                ? prev.subscriptionPlans
+                : SEED_DATABASE.subscriptionPlans,
+          subscriptionPayments: prev.subscriptionPayments,
+          siteSettings: remoteSettings || prev.siteSettings,
+        }));
         const sbUser = await getCurrentSupabaseUser(snapshot.shops);
         if (active && sbUser) {
           setCurrentUser(sbUser);
@@ -299,7 +347,11 @@ function AppContent() {
       if (targetShop && canAccess) {
         (async () => {
           try {
-            const ownerData = await fetchOwnerShopData(targetShop.id);
+            const [ownerData, remotePlans, remotePayments] = await Promise.all([
+              fetchOwnerShopData(targetShop.id),
+              fetchSubscriptionPlansFromSupabase(),
+              fetchSubscriptionPaymentsFromSupabase(targetShop.id),
+            ]);
             if (!active) return;
             setDb((prev) => ({
               ...prev,
@@ -319,6 +371,19 @@ function AppContent() {
                 ...prev.loyaltyAccounts.filter((a) => a.shopId !== targetShop.id),
                 ...ownerData.loyaltyAccounts,
               ],
+              subscriptionPlans:
+                remotePlans.length > 0
+                  ? remotePlans
+                  : prev.subscriptionPlans.length > 0
+                    ? prev.subscriptionPlans
+                    : SEED_DATABASE.subscriptionPlans,
+              subscriptionPayments:
+                remotePayments.length > 0
+                  ? [
+                      ...prev.subscriptionPayments.filter((p) => p.shopId !== targetShop.id),
+                      ...remotePayments,
+                    ]
+                  : prev.subscriptionPayments,
             }));
           } catch (err) {
             if (!active) return;
@@ -374,9 +439,11 @@ function AppContent() {
     setAccountsError('');
     (async () => {
       try {
-        const [snapshot, accountsRes] = await Promise.all([
+        const [snapshot, accountsRes, remotePlans, remotePayments] = await Promise.all([
           fetchAdminSnapshot(),
           fetchSupabasePortalUsers(),
+          fetchSubscriptionPlansFromSupabase(),
+          fetchSubscriptionPaymentsFromSupabase(),
         ]);
         if (!active) return;
         setDb((prev) => ({
@@ -384,6 +451,14 @@ function AppContent() {
           shops: snapshot.shops,
           orders: snapshot.orders,
           campaigns: snapshot.campaigns,
+          subscriptionPlans:
+            remotePlans.length > 0
+              ? remotePlans
+              : prev.subscriptionPlans.length > 0
+                ? prev.subscriptionPlans
+                : SEED_DATABASE.subscriptionPlans,
+          subscriptionPayments:
+            remotePayments.length > 0 ? remotePayments : prev.subscriptionPayments,
         }));
         setAccountsRpcMissing(Boolean(accountsRes.rpcMissing));
         if (accountsRes.error) {
@@ -418,6 +493,26 @@ function AppContent() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  // Clean URL redirect when an unauthenticated user or mismatched owner opens /:shopSlug/dashboard
+  useEffect(() => {
+    if (isHydrating || route.view !== 'dashboard') return;
+    const requestedSlug = route.shopSlug || db.shops[0]?.slug;
+    const activeShop = db.shops.find((s) => s.slug === requestedSlug);
+    if (!activeShop) return;
+    const canAccess =
+      currentUser?.role === 'admin' ||
+      (currentUser?.role === 'owner' &&
+        (currentUser.shopSlug === activeShop.slug ||
+          Boolean(activeShop.ownerId && activeShop.ownerId === currentUser.id)));
+    if (!canAccess) {
+      const loginPath = `/${activeShop.slug}/login`;
+      if (window.location.pathname !== loginPath) {
+        window.history.replaceState({}, '', loginPath);
+      }
+      setRoute({ view: 'owner_login', shopSlug: activeShop.slug });
+    }
+  }, [isHydrating, route, db.shops, currentUser]);
+
   const navigate = useCallback((nextRoute: PortalRoute) => {
     const nextPath = routeToPath(nextRoute);
     const currentFull = `${window.location.pathname}${window.location.search}`;
@@ -431,11 +526,11 @@ function AppContent() {
   const handleAuthSuccess = (
     user: AuthUser,
     nextUsers?: AuthUser[],
-    redirectTo?: 'admin' | 'dashboard'
+    _redirectTo?: 'admin' | 'dashboard'
   ) => {
     if (nextUsers) setUsers(nextUsers);
     setCurrentUser(user);
-    if (redirectTo === 'admin' || user.role === 'admin') {
+    if (user.role === 'admin') {
       navigate({ view: 'admin' });
     } else {
       navigate({
@@ -678,6 +773,117 @@ function AppContent() {
     }
   };
 
+  const handleVerifyOrderPayment = (orderId: string) => {
+    const prevOrders = db.orders;
+    setDb((prev) => ({
+      ...prev,
+      orders: prev.orders.map((o) =>
+        o.id === orderId ? { ...o, paymentStatus: 'verified' as OrderPaymentStatus } : o
+      ),
+    }));
+    if (isSupabaseConfigured) {
+      void updateOrderPaymentStatusInSupabase(orderId, 'verified')
+        .then(() => {
+          showToast({ title: 'UPI payment verified', variant: 'success' });
+        })
+        .catch((err) => {
+          setDb((prev) => ({ ...prev, orders: prevOrders }));
+          showToast({
+            title: 'Could not verify payment',
+            description: err instanceof Error ? err.message : 'Please try again.',
+            variant: 'error',
+          });
+        });
+    } else {
+      showToast({ title: 'UPI payment verified', variant: 'success' });
+    }
+  };
+
+  const handleSaveSubscriptionPlan = (plan: SubscriptionPlanRecord) => {
+    const prevPlans = db.subscriptionPlans;
+    setDb((prev) => {
+      const exists = prev.subscriptionPlans.some((p) => p.id === plan.id);
+      return {
+        ...prev,
+        subscriptionPlans: exists
+          ? prev.subscriptionPlans.map((p) => (p.id === plan.id ? plan : p))
+          : [...prev.subscriptionPlans, plan],
+      };
+    });
+    if (isSupabaseConfigured) {
+      void upsertSubscriptionPlanInSupabase(plan)
+        .then((saved) => {
+          setDb((prev) => ({
+            ...prev,
+            subscriptionPlans: prev.subscriptionPlans.map((p) =>
+              p.id === plan.id ? saved : p
+            ),
+          }));
+          showToast({ title: `${saved.name} saved`, variant: 'success' });
+        })
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : '';
+          if (
+            msg.toLowerCase().includes('subscription_plans') ||
+            msg.toLowerCase().includes('does not exist') ||
+            msg.toLowerCase().includes('schema cache')
+          ) {
+            showToast({
+              title: 'Saved locally — Supabase migration pending',
+              description: 'Run the updated supabase_schema.sql to sync plans to the database.',
+              variant: 'info',
+            });
+          } else {
+            setDb((prev) => ({ ...prev, subscriptionPlans: prevPlans }));
+            showToast({
+              title: 'Could not save plan',
+              description: msg || 'Please try again.',
+              variant: 'error',
+            });
+          }
+        });
+    } else {
+      showToast({ title: `${plan.name} saved`, variant: 'success' });
+    }
+  };
+
+  const handleCompleteSubscription = (
+    shopId: string,
+    plan: SubscriptionPlanRecord,
+    payment: SubscriptionPayment
+  ) => {
+    setDb((prev) => ({
+      ...prev,
+      shops: prev.shops.map((s) =>
+        s.id === shopId
+          ? {
+              ...s,
+              plan: plan.billingCycle,
+              planId: plan.id,
+              planExpiresAt: payment.periodEnd,
+              status: 'active',
+            }
+          : s
+      ),
+      subscriptionPayments: [payment, ...prev.subscriptionPayments],
+    }));
+
+    const target = db.shops.find((s) => s.id === shopId);
+    if (isSupabaseConfigured && target) {
+      const updatedShop: Shop = {
+        ...target,
+        plan: plan.billingCycle,
+        planId: plan.id,
+        planExpiresAt: payment.periodEnd,
+        status: 'active',
+      };
+      void Promise.allSettled([
+        updateShopProfileInSupabase(updatedShop),
+        recordSubscriptionPaymentInSupabase(payment),
+      ]);
+    }
+  };
+
   const handleIncomingOrder = useCallback((incoming: Order) => {
     setDb((prev) => {
       if (prev.orders.some((o) => o.id === incoming.id)) return prev;
@@ -803,6 +1009,7 @@ function AppContent() {
     tableNumber?: string;
     fulfillmentType: FulfillmentType;
     paymentMethod: PaymentMethod;
+    utrNumber?: string;
     items: CartItem[];
     subtotal: number;
     deliveryFee: number;
@@ -815,6 +1022,8 @@ function AppContent() {
     const shop = db.shops.find((s) => s.id === payload.shopId) || db.shops[0];
     const shopOrderCount = db.orders.filter((o) => o.shopId === shop.id).length;
     const normPhone = normalizePhone(payload.customerPhone);
+    const initialPaymentStatus: OrderPaymentStatus =
+      payload.paymentMethod === 'upi' ? 'pending_verification' : 'cod_pending';
 
     // Live Supabase path with server-side authoritative price, fee & loyalty recalculation
     if (isSupabaseConfigured) {
@@ -828,6 +1037,7 @@ function AppContent() {
         tableNumber: payload.tableNumber,
         fulfillmentType: payload.fulfillmentType,
         paymentMethod: payload.paymentMethod,
+        utrNumber: payload.utrNumber,
         requestedItems: payload.items.map(({ product, quantity }) => ({
           productId: product.id,
           quantity,
@@ -878,6 +1088,8 @@ function AppContent() {
       tableNumber: payload.tableNumber,
       fulfillmentType: payload.fulfillmentType,
       paymentMethod: payload.paymentMethod,
+      paymentStatus: initialPaymentStatus,
+      utrNumber: payload.paymentMethod === 'upi' ? payload.utrNumber : undefined,
       status: 'new',
       items: safeTotals.items,
       subtotal: safeTotals.subtotal,
@@ -955,6 +1167,35 @@ function AppContent() {
     return newOrder;
   };
 
+  const handleSaveSiteSettings = async (settings: SiteSettings) => {
+    if (isSupabaseConfigured) {
+      try {
+        const saved = await saveSiteSettingsInSupabase(settings);
+        setDb((prev) => ({ ...prev, siteSettings: saved }));
+        showToast({
+          title: 'Site & contact settings saved',
+          description: 'Live on /contact, legal pages, and the demo video popup.',
+          variant: 'success',
+        });
+        return;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to save site settings.';
+        showToast({
+          title: 'Could not save to Supabase',
+          description: msg,
+          variant: 'error',
+        });
+        throw err;
+      }
+    }
+    setDb((prev) => ({ ...prev, siteSettings: settings }));
+    showToast({
+      title: 'Site & contact settings saved',
+      description: 'Updated on /contact, legal pages, and the demo video popup.',
+      variant: 'success',
+    });
+  };
+
   const handleResetDemo = () => {
     setDb(resetDatabase());
     const freshUsers = resetUsers();
@@ -981,6 +1222,8 @@ function AppContent() {
           products={db.products}
           orders={db.orders}
           campaigns={db.campaigns}
+          subscriptionPlans={db.subscriptionPlans}
+          siteSettings={db.siteSettings}
           currentUser={currentUser}
           onSignOut={handleSignOut}
           onNavigate={navigate}
@@ -1001,8 +1244,16 @@ function AppContent() {
         />
       )}
 
-      {(route.view === 'developer' || route.view === 'privacy' || route.view === 'terms') && (
-        <LegalAndDeveloperPage page={route.view} onNavigate={navigate} />
+      {(route.view === 'developer' ||
+        route.view === 'privacy' ||
+        route.view === 'terms' ||
+        route.view === 'refund-policy' ||
+        route.view === 'contact') && (
+        <LegalAndDeveloperPage
+          page={route.view}
+          siteSettings={db.siteSettings}
+          onNavigate={navigate}
+        />
       )}
 
       {route.view === 'admin' && (
@@ -1011,6 +1262,8 @@ function AppContent() {
             shops={db.shops}
             orders={db.orders}
             campaigns={db.campaigns}
+            subscriptionPlans={db.subscriptionPlans}
+            subscriptionPayments={db.subscriptionPayments}
             users={users}
             currentUser={currentUser}
             initialTab={route.tab}
@@ -1023,12 +1276,14 @@ function AppContent() {
             onAddShop={handleAddShop}
             onUpdateShop={handleUpdateShop}
             onDeleteShop={handleDeleteShop}
-            onUpdateOrderStatus={handleUpdateOrderStatus}
+            onSaveSubscriptionPlan={handleSaveSubscriptionPlan}
             onUsersChange={setUsers}
             onCurrentUserChange={setCurrentUser}
             onAddCampaign={handleAddCampaign}
             onUpdateCampaign={handleUpdateCampaign}
             onDeleteCampaign={handleDeleteCampaign}
+            siteSettings={db.siteSettings}
+            onSaveSiteSettings={handleSaveSiteSettings}
             onResetDemoData={handleResetDemo}
             onNavigate={navigate}
           />
@@ -1051,15 +1306,16 @@ function AppContent() {
         const targetShop = db.shops.find((s) => s.slug === route.shopSlug);
         if (!targetShop) {
           return (
-            <div className="min-h-screen flex flex-col items-center justify-center bg-[#F7F8FA] p-6 text-center">
-              <h1 className="text-2xl font-bold text-slate-900">Store not found</h1>
-              <p className="mt-2 text-sm text-slate-600">
+            <div className="min-h-screen auth-peach-glow flex flex-col items-center justify-center p-6 text-center">
+              <SnapOrderLogo size="md" />
+              <h1 className="mt-6 text-2xl font-bold text-[#111827]">Store not found</h1>
+              <p className="mt-2 text-sm text-[#4B5563]">
                 No store is registered under <span className="font-mono">/{route.shopSlug}</span>.
               </p>
               <button
                 type="button"
                 onClick={() => navigate({ view: 'landing' })}
-                className="mt-5 rounded-lg bg-[#0B6E4F] px-5 py-2.5 text-sm font-semibold text-white cursor-pointer"
+                className="mt-6 rounded-full btn-brand-orange px-6 py-2.5 text-sm font-bold cursor-pointer"
               >
                 Back to SnapOrder
               </button>
@@ -1087,15 +1343,16 @@ function AppContent() {
         const activeShop = db.shops.find((s) => s.slug === requestedSlug);
         if (!activeShop) {
           return (
-            <div className="min-h-screen flex flex-col items-center justify-center bg-[#F7F8FA] p-6 text-center">
-              <h1 className="text-2xl font-bold text-slate-900">Store not found</h1>
-              <p className="mt-2 text-sm text-slate-600">
+            <div className="min-h-screen auth-peach-glow flex flex-col items-center justify-center p-6 text-center">
+              <SnapOrderLogo size="md" />
+              <h1 className="mt-6 text-2xl font-bold text-[#111827]">Store not found</h1>
+              <p className="mt-2 text-sm text-[#4B5563]">
                 No store is registered under <span className="font-mono">/{requestedSlug || ''}</span>.
               </p>
               <button
                 type="button"
                 onClick={() => navigate({ view: 'landing' })}
-                className="mt-5 rounded-lg bg-[#0B6E4F] px-5 py-2.5 text-sm font-semibold text-white cursor-pointer"
+                className="mt-6 rounded-full btn-brand-orange px-6 py-2.5 text-sm font-bold cursor-pointer"
               >
                 Back to SnapOrder
               </button>
@@ -1109,20 +1366,7 @@ function AppContent() {
               Boolean(activeShop.ownerId && activeShop.ownerId === currentUser.id)));
 
         if (!canAccess) {
-          return (
-            <ShopOwnerLogin
-              shop={activeShop}
-              users={users}
-              currentUser={currentUser}
-              onAuthSuccess={(user, nextUsers) => {
-                if (nextUsers) setUsers(nextUsers);
-                setCurrentUser(user);
-                navigate({ view: 'dashboard', shopSlug: activeShop.slug, tab: route.tab || 'orders' });
-              }}
-              onSignOut={handleSignOut}
-              onNavigate={navigate}
-            />
-          );
+          return <DashboardSkeleton label="Redirecting to store login..." />;
         }
 
         return (
@@ -1135,6 +1379,8 @@ function AppContent() {
             orders={db.orders.filter((o) => o.shopId === activeShop.id)}
             offers={db.offers.filter((o) => o.shopId === activeShop.id)}
             loyaltyAccounts={db.loyaltyAccounts.filter((a) => a.shopId === activeShop.id)}
+            subscriptionPlans={db.subscriptionPlans}
+            subscriptionPayments={db.subscriptionPayments}
             currentUser={currentUser}
             onSignOut={handleSignOut}
             onNavigate={navigate}
@@ -1143,6 +1389,8 @@ function AppContent() {
             onUpdateProduct={handleUpdateProduct}
             onDeleteProduct={handleDeleteProduct}
             onUpdateOrderStatus={handleUpdateOrderStatus}
+            onVerifyOrderPayment={handleVerifyOrderPayment}
+            onCompleteSubscription={handleCompleteSubscription}
             onIncomingOrder={handleIncomingOrder}
             onOrderUpdated={handleOrderUpdated}
             onSaveOffer={handleSaveOffer}
@@ -1154,15 +1402,16 @@ function AppContent() {
         const shop = db.shops.find((s) => s.slug === route.shopSlug);
         if (!shop) {
           return (
-            <div className="min-h-screen flex flex-col items-center justify-center bg-[#F7F8FA] p-6 text-center">
-              <h1 className="text-2xl font-bold text-slate-900">Store not found</h1>
-              <p className="mt-2 text-sm text-slate-600">
+            <div className="min-h-screen auth-peach-glow flex flex-col items-center justify-center p-6 text-center">
+              <SnapOrderLogo size="md" />
+              <h1 className="mt-6 text-2xl font-bold text-[#111827]">Store not found</h1>
+              <p className="mt-2 text-sm text-[#4B5563]">
                 No store is registered under <span className="font-mono">/{route.shopSlug}</span>.
               </p>
               <button
                 type="button"
                 onClick={() => navigate({ view: 'landing' })}
-                className="mt-5 rounded-lg bg-[#0B6E4F] px-5 py-2.5 text-sm font-semibold text-white cursor-pointer"
+                className="mt-6 rounded-full btn-brand-orange px-6 py-2.5 text-sm font-bold cursor-pointer"
               >
                 Back to SnapOrder
               </button>
@@ -1181,6 +1430,28 @@ function AppContent() {
           />
         );
       })()}
+
+      {route.view === 'not_found' && (
+        <div className="min-h-screen auth-peach-glow flex flex-col items-center justify-center p-6 text-center">
+          <SnapOrderLogo size="md" />
+          <p className="mt-6 font-mono text-5xl font-extrabold text-[#FF6B00] tracking-tight">
+            404
+          </p>
+          <h1 className="mt-3 text-2xl sm:text-3xl font-bold text-[#111827]">
+            Page not found
+          </h1>
+          <p className="mt-2 max-w-md text-sm text-[#4B5563] leading-relaxed">
+            The page you are looking for does not exist or may have been moved.
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate({ view: 'landing' })}
+            className="mt-7 rounded-full btn-brand-orange px-6 py-3 text-sm font-bold cursor-pointer"
+          >
+            Back to Home
+          </button>
+        </div>
+      )}
 
       <OfflineIndicator />
     </>

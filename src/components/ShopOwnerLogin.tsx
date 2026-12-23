@@ -7,6 +7,7 @@ import {
   Lock,
   LogOut,
   Mail,
+  ShieldCheck,
   Store,
 } from 'lucide-react';
 import type { AuthUser, PortalRoute, Shop } from '../types';
@@ -23,6 +24,7 @@ import {
   normalizeEmail,
   verifyAndResetPassword,
 } from '../utils/auth';
+import { resolveShopTheme } from '../utils/theme';
 
 interface ShopOwnerLoginProps {
   shop: Shop;
@@ -168,36 +170,61 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
   };
 
   const logoSrc = shop.qrDesign?.logoImageUrl;
+  const theme = resolveShopTheme(shop);
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] text-[#111827] flex flex-col">
-      <header className="bg-white border-b border-slate-200">
+    <div
+      className="min-h-screen auth-peach-glow text-[#111827] flex flex-col"
+    >
+      <header className="bg-white/90 backdrop-blur border-b border-[#E5E7EB]">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <button
             type="button"
             onClick={() => onNavigate({ view: 'storefront', shopSlug: shop.slug })}
-            className="inline-flex items-center gap-2 text-sm font-semibold text-slate-700 hover:text-slate-900 cursor-pointer"
+            className="inline-flex items-center gap-2 text-sm font-semibold text-[#4B5563] hover:text-[#111827] cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" aria-hidden="true" />
             <span>Back to {shop.name}</span>
           </button>
-          <span className="text-xs font-mono text-slate-500 hidden sm:inline">
-            /{shop.slug}/login
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] border border-emerald-200 px-3 py-1 text-[11px] font-semibold text-[#065F46] whitespace-nowrap">
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="hidden sm:inline">Tenant Isolated · Protected Session</span>
+            <span className="sm:hidden">Protected</span>
           </span>
         </div>
       </header>
 
       <main className="flex-1 flex items-center justify-center px-4 py-10 sm:py-14">
-        <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 rounded-2xl overflow-hidden border border-slate-200 bg-white shadow-lg">
+        <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 rounded-3xl overflow-hidden border border-[#E5E7EB] bg-white saas-shadow-lg">
           {/* Branded Store Side Panel */}
           <aside
-            className="lg:col-span-5 text-white p-7 sm:p-9 flex flex-col justify-between"
+            className="relative lg:col-span-5 text-white p-7 sm:p-9 flex flex-col justify-between overflow-hidden"
             style={{
-              background: `linear-gradient(155deg, ${shop.themeColor} 0%, #0F172A 100%)`,
+              background: `linear-gradient(155deg, ${theme.primaryColor} 0%, #0F172A 100%)`,
             }}
           >
-            <div>
-              <div className="w-14 h-14 rounded-2xl bg-white/15 border border-white/25 overflow-hidden flex items-center justify-center mb-5">
+            {theme.bannerUrl && (
+              <>
+                <img
+                  src={theme.bannerUrl}
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                  className="absolute inset-0 w-full h-full object-cover opacity-35"
+                />
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    background: `linear-gradient(160deg, ${theme.primaryColor}D9 0%, #0F172AE8 100%)`,
+                  }}
+                />
+              </>
+            )}
+            <div className="relative z-10">
+              <div
+                className="w-14 h-14 rounded-2xl border border-white/25 overflow-hidden flex items-center justify-center mb-5"
+                style={{ backgroundColor: `${theme.accentColor}40` }}
+              >
                 {logoSrc ? (
                   <img src={logoSrc} alt={`${shop.name} logo`} className="w-full h-full object-cover" />
                 ) : (
@@ -206,18 +233,23 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
                   </span>
                 )}
               </div>
-              <div className="text-xs font-semibold uppercase tracking-wider text-white/75">
+              <div
+                className="text-xs font-semibold uppercase tracking-wider"
+                style={{ color: 'rgba(255,255,255,0.82)' }}
+              >
                 {shop.businessType === 'restaurant' ? 'Restaurant Owner Portal' : 'Shop Owner Portal'}
               </div>
               <h1 className="mt-1 text-2xl sm:text-3xl font-bold leading-tight font-display">
                 {shop.name}
               </h1>
               <p className="mt-2.5 text-sm text-white/85 leading-relaxed">
-                {shop.tagline || 'Manage live orders, menu items, delivery charges, QR posters, offers, and customer loyalty rewards.'}
+                {theme.bannerHeadline ||
+                  shop.tagline ||
+                  'Manage live orders, menu items, delivery charges, QR posters, offers, and customer loyalty rewards.'}
               </p>
             </div>
 
-            <div className="mt-8 pt-4 border-t border-white/15 space-y-2 text-xs text-white/80">
+            <div className="relative z-10 mt-8 pt-4 border-t border-white/15 space-y-2 text-xs text-white/80">
               <div className="flex items-center gap-2 font-medium">
                 <Store className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Powered by SnapOrder</span>
@@ -296,7 +328,7 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
               <div role="status" className="mb-4 rounded-lg bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-medium text-emerald-800">
                 {statusMsg}
                 {issuedCode && mode === 'reset' && (
-                  <div className="mt-1.5 font-mono text-sm font-bold text-[#0B6E4F]">
+                  <div className="mt-1.5 font-mono text-sm font-bold text-[#0C831F]">
                     Verification Code: {issuedCode}
                   </div>
                 )}
@@ -319,7 +351,7 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="owner@yourstore.app"
-                      className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                      className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 bg-[#F9FAFB] focus:bg-white text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-[#FF6B00]"
                     />
                   </div>
                 </div>
@@ -332,7 +364,8 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
                     <button
                       type="button"
                       onClick={() => switchMode('forgot')}
-                      className="text-xs font-semibold text-[#0B6E4F] hover:underline cursor-pointer"
+                      className="text-xs font-semibold hover:underline cursor-pointer"
+                      style={{ color: theme.primaryColor }}
                     >
                       Forgot password?
                     </button>
@@ -347,7 +380,7 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="Enter password"
-                      className="w-full pl-9 pr-10 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                      className="w-full pl-9 pr-10 py-2.5 rounded-xl border border-slate-200 bg-[#F9FAFB] focus:bg-white text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-[#FF6B00]"
                     />
                     <button
                       type="button"
@@ -363,8 +396,8 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="w-full rounded-lg py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-95 disabled:opacity-60 cursor-pointer"
-                  style={{ backgroundColor: shop.themeColor }}
+                  className="w-full rounded-xl py-2.5 text-sm font-semibold text-white shadow-sm transition-opacity hover:opacity-95 disabled:opacity-60 cursor-pointer"
+                  style={{ backgroundColor: theme.primaryColor }}
                 >
                   {submitting ? 'Signing In...' : `Sign In to ${shop.name}`}
                 </button>
@@ -388,14 +421,14 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="owner@yourstore.app"
-                    className="w-full px-3 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-[#F9FAFB] focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-[#FF6B00]"
                   />
                 </div>
                 <button
                   type="submit"
                   disabled={submitting}
                   className="w-full rounded-lg py-2.5 text-sm font-semibold text-white disabled:opacity-60 cursor-pointer"
-                  style={{ backgroundColor: shop.themeColor }}
+                  style={{ backgroundColor: theme.primaryColor }}
                 >
                   {submitting
                     ? 'Sending...'
@@ -431,7 +464,7 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
                         value={resetCode}
                         onChange={(e) => setResetCode(e.target.value)}
                         placeholder="Enter 6-digit code"
-                        className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm font-mono focus:outline-none focus:border-[#0B6E4F]"
+                        className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 bg-[#F9FAFB] focus:bg-white text-sm font-mono focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-[#FF6B00]"
                       />
                     </div>
                   </div>
@@ -449,7 +482,7 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="At least 6 characters"
-                      className="w-full px-3 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                      className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-[#F9FAFB] focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-[#FF6B00]"
                     />
                   </div>
                   <div>
@@ -464,14 +497,14 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       placeholder="Repeat password"
-                      className="w-full px-3 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:border-[#0B6E4F]"
+                      className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-[#F9FAFB] focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-[#FF6B00]"
                     />
                   </div>
                 </div>
                 <button
                   type="submit"
                   className="w-full rounded-lg py-2.5 text-sm font-semibold text-white cursor-pointer"
-                  style={{ backgroundColor: shop.themeColor }}
+                  style={{ backgroundColor: theme.primaryColor }}
                 >
                   Update Password &amp; Sign In
                 </button>

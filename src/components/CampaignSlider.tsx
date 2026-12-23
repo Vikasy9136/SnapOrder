@@ -30,27 +30,27 @@ export const CampaignSlider: React.FC<CampaignSliderProps> = ({
     return () => window.clearInterval(timer);
   }, [campaigns.length, paused]);
 
-  // Graceful Empty State when Admin has no active campaigns
+  // Graceful Empty State when no active spotlight campaigns are running
   if (campaigns.length === 0) {
     return (
       <section
         aria-label="Featured shop spotlight"
         className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-6"
       >
-        <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
+        <div className="rounded-2xl border border-dashed border-[#FED7AA] bg-[#FFFBF7] p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="flex items-start gap-4 max-w-2xl">
-            <div className="w-11 h-11 rounded-xl bg-[#0B6E4F]/10 text-[#0B6E4F] flex items-center justify-center shrink-0">
+            <div className="w-11 h-11 rounded-xl bg-[#FFF7ED] border border-[#FED7AA] text-[#FF6B00] flex items-center justify-center shrink-0">
               <Megaphone className="w-5 h-5" aria-hidden="true" />
             </div>
             <div>
-              <p className="text-xs font-semibold text-[#0B6E4F]">
+              <p className="text-xs font-semibold text-[#FF6B00]">
                 Featured Placement · Open Slot
               </p>
-              <h2 className="mt-1 text-lg sm:text-xl font-bold text-slate-900">
+              <h2 className="mt-1 text-lg sm:text-xl font-bold text-[#111827]">
                 Promote your shop on the SnapOrder homepage
               </h2>
-              <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">
-                No active campaign banners are running right now. Merchants can book a paid spotlight slot or activate a subscription-included campaign directly from the Super Admin console.
+              <p className="mt-1.5 text-sm text-[#4B5563] leading-relaxed">
+                No active campaign banners are running right now. Merchants on eligible plans can request a featured homepage spotlight to drive direct store orders.
               </p>
             </div>
           </div>
@@ -58,19 +58,19 @@ export const CampaignSlider: React.FC<CampaignSliderProps> = ({
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={() => onNavigate({ view: 'admin' })}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#0B6E4F] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#095a40] transition-colors whitespace-nowrap cursor-pointer"
+              onClick={() => onNavigate({ view: 'contact' })}
+              className="inline-flex items-center gap-2 rounded-full btn-brand-orange px-5 py-2.5 text-xs font-semibold shadow-sm transition-colors whitespace-nowrap cursor-pointer"
             >
-              Manage Campaigns
+              Request Spotlight
               <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={() => onNavigate({ view: 'auth', mode: 'login' })}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E7EB] bg-white px-4 py-2.5 text-xs font-semibold text-[#111827] hover:bg-[#F9FAFB] transition-colors whitespace-nowrap cursor-pointer"
             >
               <Store className="w-3.5 h-3.5" aria-hidden="true" />
-              Owner Sign In
+              Store Owner Sign In
             </button>
           </div>
         </div>
@@ -165,7 +165,7 @@ export const CampaignSlider: React.FC<CampaignSliderProps> = ({
                 onNavigate({ view: 'storefront', shopSlug: current.shopSlug })
               }
               className="inline-flex items-center gap-2 rounded-xl px-5 py-3 text-sm font-bold text-white shadow-sm transition-opacity hover:opacity-95 whitespace-nowrap cursor-pointer"
-              style={{ backgroundColor: current.accentColor || '#0B6E4F' }}
+              style={{ backgroundColor: current.accentColor || '#FF6B00' }}
             >
               {current.ctaText || `Visit ${current.shopName}`}
               <ArrowRight className="w-4 h-4" aria-hidden="true" />

@@ -36,7 +36,7 @@ const VARIANT_STYLES: Record<
   success: {
     border: 'border-emerald-200 bg-white',
     iconBg: 'bg-emerald-50',
-    iconColor: 'text-[#0B6E4F]',
+    iconColor: 'text-[#0C831F]',
     Icon: CheckCircle2,
     role: 'status',
   },

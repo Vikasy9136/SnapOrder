@@ -50,8 +50,28 @@ export function normalizeSlug(input: string): string {
     .replace(/^-|-$/g, '');
 }
 
-export const RESERVED_SLUGS = [
+export function sanitizeAdminPath(raw?: string | null): string {
+  const cleaned = (raw || '').trim().replace(/^\/+|\/+$/g, '').toLowerCase();
+  if (!cleaned || !/^[a-z0-9-]+$/.test(cleaned)) {
+    return 'mai-hi-hun';
+  }
+  return cleaned;
+}
+
+export function getAdminPath(): string {
+  const viteEnv = (import.meta as { env?: Record<string, string | undefined> }).env;
+  const nodeEnv =
+    typeof globalThis !== 'undefined'
+      ? (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
+      : undefined;
+  return sanitizeAdminPath(viteEnv?.VITE_ADMIN_PATH ?? nodeEnv?.VITE_ADMIN_PATH);
+}
+
+export const ADMIN_PATH = getAdminPath();
+
+const BASE_RESERVED_SLUGS = [
   'admin',
+  'mai-hi-hun',
   'dashboard',
   'auth',
   'login',
@@ -59,14 +79,20 @@ export const RESERVED_SLUGS = [
   'developer',
   'privacy',
   'terms',
+  'refund-policy',
+  'contact',
   'pricing',
   'about',
   's',
   'app',
 ] as const;
 
+export const RESERVED_SLUGS: readonly string[] = Array.from(
+  new Set<string>([...BASE_RESERVED_SLUGS, ADMIN_PATH])
+);
+
 export function isReservedSlug(slug: string): boolean {
-  return (RESERVED_SLUGS as readonly string[]).includes(slug.toLowerCase());
+  return RESERVED_SLUGS.includes(slug.trim().toLowerCase());
 }
 
 export function isValidSlug(slug: string): boolean {
@@ -90,6 +116,31 @@ export function getSlugValidationError(slug: string): string | null {
 
 export function normalizePhone(phone: string): string {
   return phone.replace(/\D/g, '').slice(-10);
+}
+
+export function isValidPhone(phone: string): boolean {
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length === 10) return /^[6-9]\d{9}$/.test(digits) || /^\d{10}$/.test(digits);
+  if (digits.length === 12 && digits.startsWith('91')) return /^\d{12}$/.test(digits);
+  return false;
+}
+
+const UPI_VPA_REGEX = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$/;
+
+export function isValidUpiId(upiId: string): boolean {
+  const cleaned = upiId.trim();
+  return UPI_VPA_REGEX.test(cleaned);
+}
+
+export function getUpiValidationError(upiId: string, required = false): string | null {
+  const cleaned = upiId.trim();
+  if (!cleaned) {
+    return required ? 'Enter a valid UPI ID (e.g. storename@okaxis).' : null;
+  }
+  if (!UPI_VPA_REGEX.test(cleaned)) {
+    return 'Enter a valid UPI ID format like storename@okaxis or 9876543210@ybl.';
+  }
+  return null;
 }
 
 export function formatINR(amount: number): string {
@@ -291,7 +342,7 @@ export function generateOrderCode(shopSlug: string, existingCount: number): stri
     .map((w) => w[0] || '')
     .join('')
     .toUpperCase()
-    .slice(0, 3) || 'DQ';
+    .slice(0, 3) || 'SO';
   return `${prefix}-${1001 + existingCount}`;
 }
 

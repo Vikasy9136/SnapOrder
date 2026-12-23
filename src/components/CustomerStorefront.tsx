@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Gift,
   Loader2,
+  Lock,
   MapPin,
   MessageCircle,
   Minus,
@@ -14,6 +15,7 @@ import {
   ShoppingBag,
   Trash2,
   Truck,
+  UtensilsCrossed,
   X,
 } from 'lucide-react';
 import type {
@@ -36,6 +38,16 @@ import {
 } from '../utils/commerce';
 import { getLoyaltyAccount } from '../utils/storage';
 import { getPaymentStatusMeta, validateUtrNumber } from '../utils/subscriptions';
+import {
+  buildTableList,
+  clearStoredTableNumber,
+  formatTableBadgeLabel,
+  getStoredTableNumber,
+  isTableOrder,
+  resolveEnableTableOrdering,
+  sanitizeTableNumber,
+  setStoredTableNumber,
+} from '../utils/tableOrdering';
 import { buildNewOrderAlertMessage, buildWaMeUrl } from '../utils/whatsapp';
 import {
   getThemeButtonRadiusClass,
@@ -89,20 +101,73 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
   const [step, setStep] = useState<'cart' | 'checkout' | 'confirmed'>('cart');
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
 
-  const defaultFulfillment: FulfillmentType =
-    tableNumberFromUrl && shop.deliverySettings.dineInEnabled
-      ? 'dine_in'
-      : shop.deliverySettings.homeDeliveryEnabled
-        ? 'home_delivery'
-        : shop.deliverySettings.selfPickupEnabled
-          ? 'self_pickup'
-          : 'dine_in';
+  const tableOrderingEnabled = resolveEnableTableOrdering(shop);
+  const dineInAllowed = tableOrderingEnabled && shop.deliverySettings.dineInEnabled;
+  const sanitizedUrlTable = tableOrderingEnabled ? sanitizeTableNumber(tableNumberFromUrl) : '';
+  const tableOptions = useMemo(
+    () => (tableOrderingEnabled ? buildTableList(shop.tableCount, shop.tableLabels) : []),
+    [tableOrderingEnabled, shop.tableCount, shop.tableLabels]
+  );
 
-  const [fulfillmentType, setFulfillmentType] = useState<FulfillmentType>(defaultFulfillment);
+  const [activeTableFromQr, setActiveTableFromQr] = useState<string>(() => {
+    if (!tableOrderingEnabled) return '';
+    if (sanitizedUrlTable) return sanitizedUrlTable;
+    return getStoredTableNumber(shop.slug);
+  });
+
+  useEffect(() => {
+    if (!tableOrderingEnabled) {
+      clearStoredTableNumber(shop.slug);
+      setActiveTableFromQr('');
+      return;
+    }
+    if (sanitizedUrlTable) {
+      setStoredTableNumber(shop.slug, sanitizedUrlTable);
+      setActiveTableFromQr(sanitizedUrlTable);
+    } else {
+      const stored = getStoredTableNumber(shop.slug);
+      setActiveTableFromQr(stored);
+    }
+  }, [shop.slug, sanitizedUrlTable, tableOrderingEnabled]);
+
+  const computeDefaultFulfillment = (hasQrTable: boolean): FulfillmentType => {
+    if (hasQrTable && dineInAllowed) return 'dine_in';
+    if (shop.deliverySettings.homeDeliveryEnabled) return 'home_delivery';
+    if (shop.deliverySettings.selfPickupEnabled) return 'self_pickup';
+    return dineInAllowed ? 'dine_in' : 'self_pickup';
+  };
+
+  const [fulfillmentType, setFulfillmentType] = useState<FulfillmentType>(() =>
+    computeDefaultFulfillment(Boolean(activeTableFromQr))
+  );
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerAddress, setCustomerAddress] = useState('');
-  const [tableNumber, setTableNumber] = useState(tableNumberFromUrl || '');
+  const [tableNumber, setTableNumber] = useState(() =>
+    tableOrderingEnabled ? activeTableFromQr : ''
+  );
+
+  useEffect(() => {
+    if (!tableOrderingEnabled) {
+      setTableNumber('');
+      setFulfillmentType((prev) =>
+        prev === 'dine_in'
+          ? shop.deliverySettings.homeDeliveryEnabled
+            ? 'home_delivery'
+            : 'self_pickup'
+          : prev
+      );
+      return;
+    }
+    if (activeTableFromQr) {
+      setTableNumber(activeTableFromQr);
+      if (dineInAllowed) {
+        setFulfillmentType('dine_in');
+      }
+    }
+  }, [tableOrderingEnabled, activeTableFromQr, dineInAllowed, shop.deliverySettings.homeDeliveryEnabled]);
+
+  const isTableLocked = tableOrderingEnabled && Boolean(activeTableFromQr);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('upi');
   const [utrNumber, setUtrNumber] = useState('');
   const [utrError, setUtrError] = useState('');
@@ -250,12 +315,22 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
       setCheckoutError('Please enter a valid 10-digit phone number.');
       return;
     }
-    if (fulfillmentType === 'home_delivery' && !customerAddress.trim()) {
+    const effectiveFulfillment: FulfillmentType =
+      !tableOrderingEnabled && fulfillmentType === 'dine_in'
+        ? shop.deliverySettings.homeDeliveryEnabled
+          ? 'home_delivery'
+          : 'self_pickup'
+        : fulfillmentType;
+    const cleanTable = tableOrderingEnabled
+      ? sanitizeTableNumber(isTableLocked ? activeTableFromQr : tableNumber)
+      : '';
+
+    if (effectiveFulfillment === 'home_delivery' && !customerAddress.trim()) {
       setCheckoutError('Please enter your delivery address.');
       return;
     }
-    if (fulfillmentType === 'dine_in' && !tableNumber.trim()) {
-      setCheckoutError('Please enter your table number.');
+    if (effectiveFulfillment === 'dine_in' && !cleanTable) {
+      setCheckoutError('Please select or enter your table number.');
       return;
     }
     if (!deliveryCalc.meetsMinOrder) {
@@ -289,13 +364,13 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
         customerName: customerName.trim(),
         customerPhone: normalizePhone(customerPhone),
         customerAddress:
-          fulfillmentType === 'home_delivery'
+          effectiveFulfillment === 'home_delivery'
             ? customerAddress.trim()
-            : fulfillmentType === 'dine_in'
-              ? `Table ${tableNumber.trim()}`
+            : effectiveFulfillment === 'dine_in'
+              ? `Table #${cleanTable}`
               : 'Self-Pickup',
-        tableNumber: fulfillmentType === 'dine_in' ? tableNumber.trim() : undefined,
-        fulfillmentType,
+        tableNumber: effectiveFulfillment === 'dine_in' ? cleanTable : undefined,
+        fulfillmentType: effectiveFulfillment,
         paymentMethod,
         utrNumber: normalizedUtr,
         items: cart,
@@ -363,7 +438,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
               </div>
               <div className="text-[11px] text-slate-500 truncate">
                 {shop.isOpen ? 'Open' : 'Closed'} · {shop.deliverySettings.estimatedTimeMinutes} min
-                {tableNumberFromUrl ? ` · Table ${tableNumberFromUrl}` : ''}
+                {isTableLocked ? ` · ${formatTableBadgeLabel(activeTableFromQr)}` : ''}
               </div>
             </div>
           </div>
@@ -405,6 +480,18 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
       </header>
 
       <main className="max-w-6xl mx-auto px-4 pt-5 space-y-6">
+        {isTableLocked && (
+          <div
+            role="status"
+            className="inline-flex items-center gap-2 rounded-full border border-[#FED7AA] bg-[#FFF5EB] px-4 py-2 text-xs sm:text-sm font-bold text-[#111827] shadow-xs"
+          >
+            <UtensilsCrossed className="w-4 h-4 text-[#FF6B00] shrink-0" aria-hidden="true" />
+            <span>
+              Ordering for <span className="text-[#FF6B00]">{formatTableBadgeLabel(activeTableFromQr)}</span> (Dine-In)
+            </span>
+          </div>
+        )}
+
         {/* Storefront Hero Banner (Driven by active theme heroStyle) */}
         {theme.heroStyle === 'minimal' ? (
           <section
@@ -418,7 +505,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
             <div className="max-w-2xl">
               <div className="text-xs font-semibold" style={{ color: theme.primaryColor }}>
                 {shop.isOpen ? 'Accepting orders now' : 'Currently closed'}
-                {tableNumberFromUrl ? ` · Dine-In Table ${tableNumberFromUrl}` : ''}
+                {isTableLocked ? ` · Dine-In ${formatTableBadgeLabel(activeTableFromQr)}` : ''}
                 {shop.deliverySettings.freeDeliveryAbove > 0
                   ? ` · Free delivery above ${formatINR(shop.deliverySettings.freeDeliveryAbove)}`
                   : ''}
@@ -457,7 +544,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
             <div className="md:col-span-7 p-6 sm:p-8 flex flex-col justify-center text-white">
               <div className="text-xs font-medium text-white/85">
                 {shop.isOpen ? 'Accepting orders now' : 'Currently closed'}
-                {tableNumberFromUrl ? ` · Dine-In Table ${tableNumberFromUrl}` : ''}
+                {isTableLocked ? ` · Dine-In ${formatTableBadgeLabel(activeTableFromQr)}` : ''}
                 {shop.deliverySettings.freeDeliveryAbove > 0
                   ? ` · Free delivery above ${formatINR(shop.deliverySettings.freeDeliveryAbove)}`
                   : ''}
@@ -518,7 +605,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
               <div className="max-w-2xl">
                 <div className="text-xs font-medium text-white/90">
                   {shop.isOpen ? 'Accepting orders now' : 'Currently closed'}
-                  {tableNumberFromUrl ? ` · Dine-In Table ${tableNumberFromUrl}` : ''}
+                  {isTableLocked ? ` · Dine-In ${formatTableBadgeLabel(activeTableFromQr)}` : ''}
                   {shop.deliverySettings.freeDeliveryAbove > 0
                     ? ` · Free delivery above ${formatINR(shop.deliverySettings.freeDeliveryAbove)}`
                     : ''}
@@ -1001,7 +1088,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                             Pickup
                           </button>
                         )}
-                        {shop.deliverySettings.dineInEnabled && (
+                        {dineInAllowed && (
                           <button
                             type="button"
                             onClick={() => setFulfillmentType('dine_in')}
@@ -1101,6 +1188,61 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                     </div>
                   )}
 
+                  {isTableLocked && dineInAllowed && fulfillmentType === 'dine_in' ? (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-[#FED7AA] bg-[#FFF5EB] px-3.5 py-2.5 text-xs">
+                      <div className="flex items-center gap-2 font-bold text-[#111827]">
+                        <UtensilsCrossed className="w-3.5 h-3.5 text-[#FF6B00] shrink-0" aria-hidden="true" />
+                        <span>Ordering for {formatTableBadgeLabel(activeTableFromQr)} (Dine-In)</span>
+                      </div>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-white border border-[#FED7AA] px-2 py-0.5 text-[10px] font-semibold text-[#C2410C]">
+                        <Lock className="w-3 h-3" aria-hidden="true" />
+                        Locked
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="flex gap-1 p-1 bg-slate-100 rounded-lg">
+                      {shop.deliverySettings.homeDeliveryEnabled && (
+                        <button
+                          type="button"
+                          onClick={() => setFulfillmentType('home_delivery')}
+                          className={`flex-1 py-2 text-xs font-semibold rounded-md cursor-pointer ${
+                            fulfillmentType === 'home_delivery'
+                              ? 'bg-white text-slate-900 shadow-sm'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          Delivery
+                        </button>
+                      )}
+                      {shop.deliverySettings.selfPickupEnabled && (
+                        <button
+                          type="button"
+                          onClick={() => setFulfillmentType('self_pickup')}
+                          className={`flex-1 py-2 text-xs font-semibold rounded-md cursor-pointer ${
+                            fulfillmentType === 'self_pickup'
+                              ? 'bg-white text-slate-900 shadow-sm'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          Pickup
+                        </button>
+                      )}
+                      {dineInAllowed && (
+                        <button
+                          type="button"
+                          onClick={() => setFulfillmentType('dine_in')}
+                          className={`flex-1 py-2 text-xs font-semibold rounded-md cursor-pointer ${
+                            fulfillmentType === 'dine_in'
+                              ? 'bg-white text-slate-900 shadow-sm'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          Dine-In
+                        </button>
+                      )}
+                    </div>
+                  )}
+
                   <div>
                     <label htmlFor="chk-name" className="block text-xs font-semibold text-slate-700 mb-1">
                       Full Name *
@@ -1153,20 +1295,58 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                     </div>
                   )}
 
-                  {fulfillmentType === 'dine_in' && (
-                    <div>
-                      <label htmlFor="chk-table" className="block text-xs font-semibold text-slate-700 mb-1">
-                        Table Number *
+                  {dineInAllowed && fulfillmentType === 'dine_in' && (
+                    <div className="space-y-2">
+                      <label htmlFor="chk-table" className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                        <span>Table Number *</span>
+                        {isTableLocked && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0C831F]">
+                            <Lock className="w-3 h-3" aria-hidden="true" />
+                            Auto-filled from QR
+                          </span>
+                        )}
                       </label>
-                      <input
-                        id="chk-table"
-                        type="text"
-                        required
-                        value={tableNumber}
-                        onChange={(e) => setTableNumber(e.target.value)}
-                        placeholder="e.g. 4"
-                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-slate-500"
-                      />
+                      {isTableLocked ? (
+                        <input
+                          id="chk-table"
+                          type="text"
+                          required
+                          readOnly
+                          value={activeTableFromQr}
+                          className="w-full rounded-lg border border-[#FED7AA] bg-[#FFF5EB] px-3 py-2 text-sm font-mono font-bold text-[#111827] cursor-not-allowed focus:outline-none"
+                        />
+                      ) : tableOptions.length > 0 ? (
+                        <div className="space-y-2">
+                          <select
+                            id="chk-table"
+                            required
+                            value={tableOptions.includes(tableNumber) ? tableNumber : tableNumber ? '__custom__' : ''}
+                            onChange={(e) => {
+                              if (e.target.value !== '__custom__') {
+                                setTableNumber(e.target.value);
+                              }
+                            }}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
+                          >
+                            <option value="">Select your table...</option>
+                            {tableOptions.map((tbl) => (
+                              <option key={tbl} value={tbl}>
+                                Table #{tbl}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      ) : (
+                        <input
+                          id="chk-table"
+                          type="text"
+                          required
+                          value={tableNumber}
+                          onChange={(e) => setTableNumber(sanitizeTableNumber(e.target.value))}
+                          placeholder="e.g. 4 or AC-2"
+                          className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
+                        />
+                      )}
                     </div>
                   )}
 
@@ -1421,9 +1601,11 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                     <div className="flex justify-between">
                       <span className="text-slate-500">Mode</span>
                       <span className="font-semibold text-slate-900 capitalize">
-                        {confirmedOrder.fulfillmentType === 'dine_in'
-                          ? `Dine-In (Table ${confirmedOrder.tableNumber})`
-                          : confirmedOrder.fulfillmentType.replace('_', ' ')}
+                        {isTableOrder(confirmedOrder)
+                          ? `Dine-In (${formatTableBadgeLabel(confirmedOrder.tableNumber || '')})`
+                          : confirmedOrder.fulfillmentType === 'self_pickup'
+                            ? 'Store Pickup'
+                            : 'Home Delivery'}
                       </span>
                     </div>
                     <div className="flex justify-between">
@@ -1552,7 +1734,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                 <h2 className="text-base font-bold text-slate-900">Share Store QR</h2>
                 <p className="text-xs text-slate-500">
                   Scan or download to open {shop.name}
-                  {tableNumberFromUrl ? ` (Table ${tableNumberFromUrl})` : ''}
+                  {isTableLocked ? ` (${formatTableBadgeLabel(activeTableFromQr)})` : ''}
                 </p>
               </div>
               <button
@@ -1565,12 +1747,18 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
               </button>
             </div>
             <QRCodeCard
-              value={getStorefrontUrl(shop.slug, tableNumberFromUrl)}
-              label={tableNumberFromUrl ? `${shop.name} — Table ${tableNumberFromUrl}` : shop.name}
+              value={getStorefrontUrl(shop.slug, isTableLocked ? activeTableFromQr : undefined)}
+              label={
+                isTableLocked
+                  ? `TABLE #${activeTableFromQr} — Scan to Order`
+                  : shop.name
+              }
               sublabel={
-                tableNumberFromUrl
-                  ? 'Dine-In Menu · Auto-fills Table Number'
-                  : shop.tagline
+                isTableLocked
+                  ? `${shop.name} · Dine-In Auto-Fill`
+                  : tableOrderingEnabled
+                    ? shop.tagline
+                    : 'Scan to Order Online'
               }
               upiId={shop.upiId}
               design={
@@ -1579,7 +1767,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                   : getDefaultQRDesign(shop)
               }
               size={180}
-              downloadName={`${shop.slug}${tableNumberFromUrl ? `-table-${tableNumberFromUrl}` : ''}-qr.png`}
+              downloadName={`${shop.slug}${isTableLocked ? `-table-${activeTableFromQr}` : ''}-qr.png`}
             />
           </div>
         </div>

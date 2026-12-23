@@ -90,7 +90,9 @@ create table if not exists public.shops (
   plan public.subscription_plan not null default 'trial',
   plan_id uuid,
   plan_expires_at timestamptz,
+  enable_table_ordering boolean not null default false,
   table_count integer not null default 0 check (table_count >= 0 and table_count <= 200),
+  table_labels jsonb not null default '[]'::jsonb,
   qr_design jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -100,6 +102,20 @@ alter table public.shops add column if not exists theme_id text default 'retail-
 alter table public.shops add column if not exists theme_config jsonb not null default '{}'::jsonb;
 alter table public.shops add column if not exists plan_id uuid;
 alter table public.shops add column if not exists plan_expires_at timestamptz;
+do $$
+begin
+  if not exists (
+    select 1
+    from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'shops'
+      and column_name = 'enable_table_ordering'
+  ) then
+    alter table public.shops add column enable_table_ordering boolean not null default false;
+    update public.shops set enable_table_ordering = true where business_type = 'restaurant';
+  end if;
+end $$;
+alter table public.shops add column if not exists table_labels jsonb not null default '[]'::jsonb;
 
 create index if not exists idx_shops_slug on public.shops (slug);
 create index if not exists idx_shops_status on public.shops (status);

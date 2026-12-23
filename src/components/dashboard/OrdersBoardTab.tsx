@@ -9,6 +9,11 @@ import {
 } from '../../utils/commerce';
 import { getPaymentStatusMeta } from '../../utils/subscriptions';
 import {
+  formatTableBadgeLabel,
+  isTableOrder,
+  resolveEnableTableOrdering,
+} from '../../utils/tableOrdering';
+import {
   buildOrderStatusWhatsAppMessage,
   buildWaMeUrl,
   mapOrderStatusToWhatsAppUpdate,
@@ -57,7 +62,8 @@ export const OrdersBoardTab: React.FC<OrdersBoardTabProps> = ({
 
   const renderOrderCard = (order: Order) => {
     const nextStatus = getNextOrderStatus(order.status);
-    const isDineIn = order.fulfillmentType === 'dine_in';
+    const hasTable = isTableOrder(order);
+    const isDineIn = hasTable;
     const paymentMeta = getPaymentStatusMeta(
       order.paymentStatus || (order.paymentMethod === 'upi' ? 'pending_verification' : 'cod_pending')
     );
@@ -106,13 +112,21 @@ export const OrdersBoardTab: React.FC<OrdersBoardTabProps> = ({
               {order.orderCode}
             </div>
             <div className="text-sm font-bold text-[#111827] mt-0.5">{order.customerName}</div>
-            <div className="text-xs text-[#6B7280]">
-              {isDineIn
-                ? `Table ${order.tableNumber || 'N/A'} · Dine-In`
-                : order.fulfillmentType === 'self_pickup'
-                  ? 'Self-Pickup'
-                  : 'Home Delivery'}{' '}
-              · {timeLabel}
+            <div className="mt-1 flex items-center flex-wrap gap-1.5 text-xs text-[#6B7280]">
+              {hasTable ? (
+                <span className="inline-flex items-center rounded-md border border-[#FED7AA] bg-[#FFF5EB] px-2 py-0.5 text-[11px] font-bold text-[#C2410C]">
+                  🍽️ {formatTableBadgeLabel(order.tableNumber || '')}
+                </span>
+              ) : order.fulfillmentType === 'self_pickup' ? (
+                <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                  🏪 Pickup
+                </span>
+              ) : (
+                <span className="inline-flex items-center rounded-md border border-emerald-200 bg-[#ECFDF5] px-2 py-0.5 text-[11px] font-semibold text-[#065F46]">
+                  🛵 Delivery
+                </span>
+              )}
+              <span>· {timeLabel}</span>
             </div>
           </div>
           <div className="text-right shrink-0">
@@ -286,7 +300,7 @@ export const OrdersBoardTab: React.FC<OrdersBoardTabProps> = ({
           {BOARD_COLUMNS.map((colStatus) => {
             const colOrders = sortedOrders.filter((o) => o.status === colStatus);
             const colTitle =
-              colStatus === 'out_for_delivery' && shop.businessType === 'restaurant'
+              colStatus === 'out_for_delivery' && resolveEnableTableOrdering(shop)
                 ? 'Out / Ready'
                 : getOrderStatusLabel(colStatus, false);
             return (

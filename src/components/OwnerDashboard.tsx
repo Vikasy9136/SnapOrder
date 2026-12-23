@@ -33,6 +33,7 @@ import type {
 import { isSupabaseConfigured } from '../lib/supabase';
 import { subscribeToShopOrders } from '../services/api';
 import { playNewOrderChime } from '../utils/sound';
+import { resolveEnableTableOrdering } from '../utils/tableOrdering';
 import { useToast } from './Toast';
 import { AnalyticsTab } from './dashboard/AnalyticsTab';
 import { LoyaltyTab } from './dashboard/LoyaltyTab';
@@ -233,7 +234,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
                 onNavigate({
                   view: 'storefront',
                   shopSlug: activeShop.slug,
-                  tableNumber: activeShop.businessType === 'restaurant' ? '1' : undefined,
+                  tableNumber: resolveEnableTableOrdering(activeShop) ? '1' : undefined,
                 })
               }
               className="inline-flex items-center gap-1.5 rounded-full px-3.5 sm:px-4 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-95 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"

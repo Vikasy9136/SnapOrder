@@ -280,7 +280,9 @@ export function buildNewShopRecord(params: {
     planId: isTrialPlan ? params.selectedPlan?.id : undefined,
     billingCycle: params.billingCycle,
     planExpiresAt: trialEndsAt,
+    enableTableOrdering: category.dineInEnabled,
     tableCount: category.dineInEnabled ? 8 : 0,
+    tableLabels: [],
     deliverySettings: {
       minOrderAmount: 0,
       freeDeliveryAbove: category.freeDeliveryAbove,

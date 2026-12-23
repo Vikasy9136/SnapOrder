@@ -150,3 +150,26 @@ test('renders promo templates and validates safe promo image URLs', () => {
   assert.equal(isSafePromoImageUrl('https://cdn.example.com/banner.jpg'), true);
   assert.equal(isSafePromoImageUrl('javascript:alert(1)'), false);
 });
+
+test('includes Table #X in WhatsApp alerts only when order has a tableNumber', () => {
+  const retailAlert = buildNewOrderAlertMessage(sampleOrder, sampleShop);
+  assert.doesNotMatch(retailAlert, /Table #|Table No/i);
+  assert.match(retailAlert, /Delivery Address:/);
+
+  const tableOrder: Order = {
+    ...sampleOrder,
+    fulfillmentType: 'dine_in',
+    tableNumber: '5',
+    customerAddress: 'Table #5',
+  };
+  const tableAlert = buildNewOrderAlertMessage(tableOrder, { ...sampleShop, businessType: 'restaurant', enableTableOrdering: true });
+  assert.match(tableAlert, /Table #5/);
+
+  const readyTable = buildOrderStatusWhatsAppMessage(tableOrder, sampleShop, 'out_for_delivery', 'https://snaporder.app/spice-hub');
+  assert.match(readyTable, /Table #5/);
+
+  const missingTable: Order = { ...tableOrder, tableNumber: '  ' };
+  const missingTableAlert = buildNewOrderAlertMessage(missingTable, sampleShop);
+  assert.doesNotMatch(missingTableAlert, /Table #|Table No|N\/A/i);
+});
+

@@ -146,7 +146,9 @@ export interface Shop {
   planId?: string;
   billingCycle?: 'monthly' | 'yearly';
   planExpiresAt?: string;
+  enableTableOrdering?: boolean;
   tableCount: number;
+  tableLabels?: string[];
   deliverySettings: DeliverySettings;
   loyaltySettings: LoyaltySettings;
   qrDesign?: QRDesignConfig;

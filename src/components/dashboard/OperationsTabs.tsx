@@ -22,6 +22,13 @@ import {
   getUpiValidationError,
   isValidPhone,
 } from '../../utils/commerce';
+import {
+  buildTableList,
+  formatCustomTableLabels,
+  MAX_TABLES,
+  parseCustomTableLabels,
+  resolveEnableTableOrdering,
+} from '../../utils/tableOrdering';
 import { QR_ICON_OPTIONS, QR_STYLE_PRESETS, QRCodeCard, QRIconGlyph } from '../QRCodeCanvas';
 import { WhatsAppPromoSender } from './WhatsAppPromoSender';
 
@@ -32,11 +39,13 @@ export const DeliveryRulesTab: React.FC<{
 }> = ({ shop, onSaveDelivery }) => {
   const [form, setForm] = useState<DeliverySettings>(shop.deliverySettings);
   const [saved, setSaved] = useState(false);
+  const tableOrderingEnabled = resolveEnableTableOrdering(shop);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     onSaveDelivery({
       ...form,
+      dineInEnabled: tableOrderingEnabled ? form.dineInEnabled : false,
       minOrderAmount: Math.max(0, Number(form.minOrderAmount) || 0),
       freeDeliveryAbove: Math.max(0, Number(form.freeDeliveryAbove) || 0),
       deliveryFeeBelowThreshold: Math.max(0, Number(form.deliveryFeeBelowThreshold) || 0),
@@ -137,18 +146,20 @@ export const DeliveryRulesTab: React.FC<{
               className="w-4 h-4 accent-[#FF6B00]"
             />
           </label>
-          <label className="flex items-center justify-between p-3 rounded-lg border border-slate-200 cursor-pointer hover:bg-slate-50">
-            <div>
-              <div className="text-sm font-semibold text-slate-900">Dine-In (Table Ordering)</div>
-              <div className="text-xs text-slate-500">Reads ?table=X automatically from restaurant table QRs</div>
-            </div>
-            <input
-              type="checkbox"
-              checked={form.dineInEnabled}
-              onChange={(e) => setForm((p) => ({ ...p, dineInEnabled: e.target.checked }))}
-              className="w-4 h-4 accent-[#FF6B00]"
-            />
-          </label>
+          {tableOrderingEnabled && (
+            <label className="flex items-center justify-between p-3 rounded-lg border border-slate-200 cursor-pointer hover:bg-slate-50">
+              <div>
+                <div className="text-sm font-semibold text-slate-900">Dine-In (Table Ordering)</div>
+                <div className="text-xs text-slate-500">Reads ?table=X automatically from restaurant table QRs</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={form.dineInEnabled}
+                onChange={(e) => setForm((p) => ({ ...p, dineInEnabled: e.target.checked }))}
+                className="w-4 h-4 accent-[#FF6B00]"
+              />
+            </label>
+          )}
         </div>
 
         <div className="flex items-center gap-3 pt-2">
@@ -174,8 +185,12 @@ export const QRGeneratorTab: React.FC<{
   shop: Shop;
   onUpdateShop: (shop: Shop) => void;
 }> = ({ shop, onUpdateShop }) => {
+  const tableOrderingEnabled = resolveEnableTableOrdering(shop);
   const [tables, setTables] = useState(
-    shop.businessType === 'restaurant' ? Math.max(1, shop.tableCount || 6) : 0
+    tableOrderingEnabled ? Math.max(1, shop.tableCount || 6) : 0
+  );
+  const [customLabelsInput, setCustomLabelsInput] = useState(() =>
+    formatCustomTableLabels(shop.tableLabels)
   );
   const [design, setDesign] = useState<QRDesignConfig>(() => {
     const base = getDefaultQRDesign(shop);
@@ -186,10 +201,34 @@ export const QRGeneratorTab: React.FC<{
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const MAX_LOGO_BYTES = 500 * 1024;
 
+  const parsedCustomLabels = tableOrderingEnabled
+    ? parseCustomTableLabels(customLabelsInput)
+    : [];
+  const tableList = tableOrderingEnabled
+    ? buildTableList(tables, parsedCustomLabels)
+    : [];
+
   const handleTablesUpdate = (nextCount: number) => {
-    const safe = Math.min(24, Math.max(0, nextCount));
+    const safe = Math.min(MAX_TABLES, Math.max(0, Math.floor(Number.isFinite(nextCount) ? nextCount : 0)));
     setTables(safe);
     onUpdateShop({ ...shop, tableCount: safe });
+  };
+
+  const handleApplyCustomLabels = () => {
+    const cleaned = parseCustomTableLabels(customLabelsInput);
+    setCustomLabelsInput(formatCustomTableLabels(cleaned));
+    onUpdateShop({
+      ...shop,
+      tableLabels: cleaned,
+      tableCount: cleaned.length > 0 ? cleaned.length : Math.max(1, tables || 6),
+    });
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2000);
+  };
+
+  const handleClearCustomLabels = () => {
+    setCustomLabelsInput('');
+    onUpdateShop({ ...shop, tableLabels: [] });
   };
 
   const applyPreset = (presetId: string) => {
@@ -285,7 +324,7 @@ export const QRGeneratorTab: React.FC<{
     { id: 'clean', label: 'Clean' },
     { id: 'poster', label: 'Poster' },
     { id: 'badge', label: 'Bold Badge' },
-    { id: 'standee', label: 'Table Standee' },
+    { id: 'standee', label: tableOrderingEnabled ? 'Table Standee' : 'Counter Standee' },
   ];
 
   const logoModes: Array<{ id: QRLogoStyle; label: string }> = [
@@ -298,33 +337,23 @@ export const QRGeneratorTab: React.FC<{
     <div className="space-y-8">
       <div className="no-print flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-slate-900">Custom QR Code Studio</h2>
+          <h2 className="text-xl font-bold text-slate-900">
+            {tableOrderingEnabled ? 'Custom QR & Table Studio' : 'Store Counter QR Studio'}
+          </h2>
           <p className="text-sm text-slate-500 mt-0.5">
-            Design branded, interactive QR codes for your storefront and every table — saved per store and shared live with customers.
+            {tableOrderingEnabled
+              ? 'Design branded QR codes for your storefront counter and every dine-in table.'
+              : 'Design a clean counter QR standee so customers scan and order online instantly.'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
-          {shop.businessType === 'restaurant' && (
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-              <label htmlFor="qr-table-count">Tables:</label>
-              <input
-                id="qr-table-count"
-                type="number"
-                min={1}
-                max={24}
-                value={tables}
-                onChange={(e) => handleTablesUpdate(Number(e.target.value))}
-                className="w-16 rounded-md border border-slate-200 px-2 py-1.5 text-xs font-mono tabular-nums bg-white"
-              />
-            </div>
-          )}
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#FF6B00] px-4 py-2 text-xs font-semibold text-white hover:bg-[#E65A00] whitespace-nowrap cursor-pointer"
           >
             <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-            Print Posters
+            {tableOrderingEnabled ? 'Print All Tables' : 'Print Poster'}
           </button>
         </div>
       </div>
@@ -334,16 +363,16 @@ export const QRGeneratorTab: React.FC<{
         {/* Live Preview */}
         <div className="lg:col-span-5 bg-slate-100/80 border border-slate-200 rounded-2xl p-6 flex flex-col items-center">
           <div className="text-xs font-semibold text-slate-500 mb-3 self-start">
-            Live Preview · Storefront QR
+            {tableOrderingEnabled ? 'Live Preview · Storefront QR' : 'Live Preview · Counter QR Standee'}
           </div>
           <div className="w-full max-w-[330px]">
             <QRCodeCard
               value={getStorefrontUrl(shop.slug)}
               label={shop.name}
               sublabel={
-                shop.businessType === 'restaurant'
+                tableOrderingEnabled
                   ? 'Menu · Dine-In · Delivery'
-                  : 'Home Delivery · Self-Pickup'
+                  : 'Scan to Order Online'
               }
               upiId={shop.upiId}
               design={design}
@@ -709,48 +738,133 @@ export const QRGeneratorTab: React.FC<{
             </div>
             {saved && (
               <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0C831F]">
-                <Check className="w-4 h-4" /> Applied to storefront &amp; all tables
+                <Check className="w-4 h-4" />
+                {tableOrderingEnabled ? 'Applied to storefront & all tables' : 'Applied to your counter QR standee'}
               </span>
             )}
           </div>
         </div>
       </div>
 
-      {/* Storefront + Table QR Poster Gallery */}
+      {/* Storefront Counter QR + Conditional Table-Wise QR Generator */}
       <div className="space-y-4">
-        <div className="no-print">
-          <h3 className="text-base font-bold text-slate-900">
-            Ready-To-Print QR Posters ({tables > 0 ? tables + 1 : 1})
-          </h3>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Every counter poster and table QR automatically inherits your custom design above.
-          </p>
-        </div>
+        {tableOrderingEnabled ? (
+          <>
+            <div className="no-print rounded-2xl border border-[#FED7AA] bg-[#FFF5EB] p-4 sm:p-5 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-[#111827]">Table-Wise QR Generator</h3>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Generate unique QR cards that auto-fill the customer&apos;s table number at checkout.
+                  </p>
+                </div>
+                <div className="text-xs font-semibold text-[#0C831F] shrink-0">
+                  {tableList.length} {tableList.length === 1 ? 'Table' : 'Tables'} Ready
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                <div className="sm:col-span-3">
+                  <label htmlFor="qr-table-count" className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Number of Tables (1–{MAX_TABLES})
+                  </label>
+                  <input
+                    id="qr-table-count"
+                    type="number"
+                    min={1}
+                    max={MAX_TABLES}
+                    disabled={parsedCustomLabels.length > 0}
+                    value={tables}
+                    onChange={(e) => handleTablesUpdate(Number(e.target.value))}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-mono tabular-nums focus:outline-none focus:border-[#FF6B00] disabled:bg-slate-100 disabled:text-slate-400"
+                  />
+                </div>
+                <div className="sm:col-span-6">
+                  <label htmlFor="qr-custom-labels" className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Custom Table Labels (optional, comma-separated)
+                  </label>
+                  <input
+                    id="qr-custom-labels"
+                    type="text"
+                    value={customLabelsInput}
+                    onChange={(e) => setCustomLabelsInput(e.target.value)}
+                    placeholder="e.g. T1, AC-2, Roof-1"
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-mono focus:outline-none focus:border-[#FF6B00]"
+                  />
+                </div>
+                <div className="sm:col-span-3 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={handleApplyCustomLabels}
+                    className="flex-1 rounded-lg bg-[#111827] px-3 py-2 text-xs font-semibold text-white hover:bg-[#FF6B00] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Apply Labels
+                  </button>
+                  {customLabelsInput.trim() && (
+                    <button
+                      type="button"
+                      onClick={handleClearCustomLabels}
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-          <QRCodeCard
-            value={getStorefrontUrl(shop.slug)}
-            label={shop.name}
-            sublabel="Main Storefront · Home Delivery & Pickup"
-            upiId={shop.upiId}
-            design={design}
-            downloadName={`${shop.slug}-storefront-qr.png`}
-          />
-          {Array.from({ length: tables }).map((_, idx) => {
-            const tableNum = String(idx + 1);
-            return (
+            <div className="no-print flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Printable QR Posters ({tableList.length + 1})
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Includes your single store QR plus one auto-filling QR card per table.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
               <QRCodeCard
-                key={tableNum}
-                value={getStorefrontUrl(shop.slug, tableNum)}
-                label={`${shop.name} — Table ${tableNum}`}
-                sublabel="Dine-In Menu · Auto-fills Table Number"
+                value={getStorefrontUrl(shop.slug)}
+                label={shop.name}
+                sublabel="Single Store QR · Scan to Order Online"
                 upiId={shop.upiId}
                 design={design}
-                downloadName={`${shop.slug}-table-${tableNum}-qr.png`}
+                downloadName={`${shop.slug}-storefront-qr.png`}
               />
-            );
-          })}
-        </div>
+              {tableList.map((tableLabel) => (
+                <QRCodeCard
+                  key={tableLabel}
+                  value={getStorefrontUrl(shop.slug, tableLabel)}
+                  label={`TABLE #${tableLabel} — Scan to Order`}
+                  sublabel={`${shop.name} · Dine-In Auto-Fill`}
+                  upiId={shop.upiId}
+                  design={design}
+                  downloadName={`${shop.slug}-table-${tableLabel}-qr.png`}
+                />
+              ))}
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="no-print">
+              <h3 className="text-base font-bold text-slate-900">Store Counter QR Standee</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Place this at your billing counter or storefront window so customers scan and order online.
+              </p>
+            </div>
+            <div className="max-w-sm">
+              <QRCodeCard
+                value={getStorefrontUrl(shop.slug)}
+                label={shop.name}
+                sublabel="Scan to Order Online"
+                upiId={shop.upiId}
+                design={design}
+                downloadName={`${shop.slug}-counter-qr.png`}
+              />
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
@@ -962,8 +1076,25 @@ export const StoreSettingsTab: React.FC<{
   const [upiId, setUpiId] = useState(shop.upiId);
   const [address, setAddress] = useState(shop.address);
   const [isOpen, setIsOpen] = useState(shop.isOpen);
+  const [enableTableOrdering, setEnableTableOrdering] = useState(() =>
+    resolveEnableTableOrdering(shop)
+  );
   const [saved, setSaved] = useState(false);
   const [formError, setFormError] = useState('');
+
+  const handleToggleTableOrdering = () => {
+    const next = !enableTableOrdering;
+    setEnableTableOrdering(next);
+    onUpdateShop({
+      ...shop,
+      enableTableOrdering: next,
+      tableCount: next ? Math.max(1, shop.tableCount || 6) : shop.tableCount,
+      deliverySettings: {
+        ...shop.deliverySettings,
+        dineInEnabled: next,
+      },
+    });
+  };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -986,6 +1117,12 @@ export const StoreSettingsTab: React.FC<{
       upiId: upiId.trim(),
       address: address.trim(),
       isOpen,
+      enableTableOrdering,
+      tableCount: enableTableOrdering ? Math.max(1, shop.tableCount || 6) : shop.tableCount,
+      deliverySettings: {
+        ...shop.deliverySettings,
+        dineInEnabled: enableTableOrdering ? shop.deliverySettings.dineInEnabled : false,
+      },
     });
     setSaved(true);
     setTimeout(() => setSaved(false), 2500);
@@ -996,7 +1133,7 @@ export const StoreSettingsTab: React.FC<{
       <div>
         <h2 className="text-xl font-bold text-slate-900">Store Settings</h2>
         <p className="text-sm text-slate-500 mt-0.5">
-          Branding, WhatsApp order alerts, direct UPI ID, and live store Open/Closed status.
+          Branding, WhatsApp order alerts, direct UPI ID, ordering mode, and live store Open/Closed status.
         </p>
       </div>
 
@@ -1009,7 +1146,7 @@ export const StoreSettingsTab: React.FC<{
             {formError}
           </div>
         )}
-        <div className="flex items-center justify-between p-3.5 rounded-lg border border-slate-200 bg-slate-50">
+        <div className="flex items-center justify-between gap-3 p-3.5 rounded-lg border border-slate-200 bg-slate-50">
           <div>
             <div className="text-sm font-bold text-slate-900">
               Store is currently {isOpen ? 'Open' : 'Closed'}
@@ -1025,13 +1162,37 @@ export const StoreSettingsTab: React.FC<{
               setIsOpen(next);
               onUpdateShop({ ...shop, isOpen: next });
             }}
-            className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+            className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
               isOpen
                 ? 'bg-[#FF6B00] text-white hover:bg-[#E65A00]'
                 : 'bg-slate-800 text-white hover:bg-slate-700'
             }`}
           >
             {isOpen ? 'Mark Closed' : 'Mark Open'}
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between gap-3 p-3.5 rounded-lg border border-[#FED7AA] bg-[#FFF5EB]">
+          <div>
+            <div className="text-sm font-bold text-[#111827]">
+              Table / Dine-In QR Ordering
+            </div>
+            <div className="text-xs text-slate-600">
+              ON for Restaurants &amp; Cafes (enables table-wise QRs &amp; <span className="font-mono">?table=</span> auto-fill). Keep OFF for Retail, Kirana, Bakery, Dairy &amp; Pharmacy stores.
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={enableTableOrdering}
+            onClick={handleToggleTableOrdering}
+            className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors shrink-0 cursor-pointer ${
+              enableTableOrdering
+                ? 'bg-[#0C831F] text-white hover:bg-[#0a6b19]'
+                : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            {enableTableOrdering ? 'Enabled' : 'Disabled'}
           </button>
         </div>
 

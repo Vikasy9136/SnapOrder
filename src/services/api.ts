@@ -26,6 +26,16 @@ import {
   normalizePhone,
 } from '../utils/commerce';
 import { computeAdminOverview, type AdminOverviewMetrics } from '../utils/adminMetrics';
+import { sanitizeTableNumber } from '../utils/tableOrdering';
+
+function isMissingTableOrderingColumnError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  const msg = (error.message || '').toLowerCase();
+  return (
+    (error.code === '42703' || error.code === 'PGRST204' || msg.includes('column')) &&
+    (msg.includes('enable_table_ordering') || msg.includes('table_labels'))
+  );
+}
 
 const DEFAULT_DELIVERY_SETTINGS: DeliverySettings = {
   minOrderAmount: 0,
@@ -136,7 +146,14 @@ export function mapShopRow(
       row.plan === 'monthly' || row.plan === 'yearly' ? row.plan : 'trial',
     planId: row.plan_id ? String(row.plan_id) : undefined,
     planExpiresAt: row.plan_expires_at ? String(row.plan_expires_at) : undefined,
+    enableTableOrdering:
+      typeof row.enable_table_ordering === 'boolean'
+        ? row.enable_table_ordering
+        : row.business_type === 'restaurant',
     tableCount: Math.max(0, Math.floor(toNum(row.table_count, 0))),
+    tableLabels: Array.isArray(row.table_labels)
+      ? row.table_labels.map((label) => sanitizeTableNumber(String(label || ''))).filter(Boolean)
+      : [],
     deliverySettings: mapDeliverySettingsRow(deliveryRow ?? joinedDelivery),
     loyaltySettings: mapLoyaltySettingsRow(loyaltyRow ?? joinedLoyalty),
     qrDesign:
@@ -804,32 +821,50 @@ export async function saveOfferInSupabase(offer: OfferTemplate): Promise<OfferTe
 
 export async function updateShopProfileInSupabase(shop: Shop): Promise<Shop> {
   if (!isSupabaseConfigured || !supabase) return shop;
-  const { data, error } = await supabase
+  const basePayload: Record<string, unknown> = {
+    slug: shop.slug,
+    name: shop.name,
+    tagline: shop.tagline,
+    business_type: shop.businessType,
+    theme_color: shop.themeColor,
+    theme_id: shop.themeId || null,
+    theme_config: shop.themeConfig || {},
+    hero_image_url: shop.heroImageUrl || null,
+    phone_whatsapp: shop.phoneWhatsApp,
+    upi_id: shop.upiId,
+    address: shop.address,
+    is_open: shop.isOpen,
+    status: shop.status,
+    plan: shop.plan,
+    plan_id: shop.planId && isUuid(shop.planId) ? shop.planId : null,
+    plan_expires_at: shop.planExpiresAt || null,
+    table_count: shop.tableCount,
+    qr_design: shop.qrDesign || {},
+    updated_at: new Date().toISOString(),
+  };
+  const extendedPayload: Record<string, unknown> = {
+    ...basePayload,
+    enable_table_ordering:
+      typeof shop.enableTableOrdering === 'boolean'
+        ? shop.enableTableOrdering
+        : shop.businessType === 'restaurant',
+    table_labels: (shop.tableLabels || []).map((l) => sanitizeTableNumber(l)).filter(Boolean),
+  };
+
+  let { data, error } = await supabase
     .from('shops')
-    .update({
-      slug: shop.slug,
-      name: shop.name,
-      tagline: shop.tagline,
-      business_type: shop.businessType,
-      theme_color: shop.themeColor,
-      theme_id: shop.themeId || null,
-      theme_config: shop.themeConfig || {},
-      hero_image_url: shop.heroImageUrl || null,
-      phone_whatsapp: shop.phoneWhatsApp,
-      upi_id: shop.upiId,
-      address: shop.address,
-      is_open: shop.isOpen,
-      status: shop.status,
-      plan: shop.plan,
-      plan_id: shop.planId && isUuid(shop.planId) ? shop.planId : null,
-      plan_expires_at: shop.planExpiresAt || null,
-      table_count: shop.tableCount,
-      qr_design: shop.qrDesign || {},
-      updated_at: new Date().toISOString(),
-    })
+    .update(extendedPayload)
     .eq('id', shop.id)
     .select('*')
     .single();
+  if (error && isMissingTableOrderingColumnError(error)) {
+    ({ data, error } = await supabase
+      .from('shops')
+      .update(basePayload)
+      .eq('id', shop.id)
+      .select('*')
+      .single());
+  }
   if (error || !data) throw new Error(error?.message || 'Failed to save store profile.');
 
   await Promise.all([
@@ -896,7 +931,7 @@ export async function fetchAdminSnapshot(): Promise<AdminSnapshot> {
 
 export async function createShopInSupabase(shop: Shop): Promise<Shop> {
   if (!isSupabaseConfigured || !supabase) return shop;
-  const payload: Record<string, unknown> = {
+  const basePayload: Record<string, unknown> = {
     slug: shop.slug,
     name: shop.name,
     tagline: shop.tagline,
@@ -916,14 +951,30 @@ export async function createShopInSupabase(shop: Shop): Promise<Shop> {
     table_count: shop.tableCount,
     qr_design: shop.qrDesign || {},
   };
-  if (isUuid(shop.id)) payload.id = shop.id;
-  if (shop.ownerId && isUuid(shop.ownerId)) payload.owner_id = shop.ownerId;
+  if (isUuid(shop.id)) basePayload.id = shop.id;
+  if (shop.ownerId && isUuid(shop.ownerId)) basePayload.owner_id = shop.ownerId;
 
-  const { data, error } = await supabase
+  const extendedPayload: Record<string, unknown> = {
+    ...basePayload,
+    enable_table_ordering:
+      typeof shop.enableTableOrdering === 'boolean'
+        ? shop.enableTableOrdering
+        : shop.businessType === 'restaurant',
+    table_labels: (shop.tableLabels || []).map((l) => sanitizeTableNumber(l)).filter(Boolean),
+  };
+
+  let { data, error } = await supabase
     .from('shops')
-    .insert(payload)
+    .insert(extendedPayload)
     .select('*')
     .single();
+  if (error && isMissingTableOrderingColumnError(error)) {
+    ({ data, error } = await supabase
+      .from('shops')
+      .insert(basePayload)
+      .select('*')
+      .single());
+  }
   if (error || !data) throw new Error(error?.message || 'Failed to create store.');
 
   const created = mapShopRow(data as Row);

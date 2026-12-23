@@ -43,6 +43,7 @@ import {
   resolveDefaultTrialPlan,
   type PricingBillingCycle,
 } from '../utils/subscriptions';
+import { resolveEnableTableOrdering } from '../utils/tableOrdering';
 import { CampaignSlider } from './CampaignSlider';
 import { DemoVideoPlayer } from './DemoVideoPlayer';
 import { PWAInstallButton } from './PWAControls';
@@ -745,6 +746,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               filteredStores.map((shop) => {
                 const counts = metricsByShop.get(shop.id) || { products: 0, orders: 0 };
                 const isRestaurant = shop.businessType === 'restaurant';
+                const hasTableOrdering = resolveEnableTableOrdering(shop);
                 return (
                   <article
                     key={shop.id}
@@ -790,13 +792,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                           go({
                             view: 'storefront',
                             shopSlug: shop.slug,
-                            tableNumber: isRestaurant ? '1' : undefined,
+                            tableNumber: hasTableOrdering ? '1' : undefined,
                           })
                         }
                         className="inline-flex items-center justify-center rounded-full px-3 py-2 text-xs font-semibold text-white hover:opacity-90 whitespace-nowrap cursor-pointer"
                         style={{ backgroundColor: shop.themeColor }}
                       >
-                        {isRestaurant ? 'Table Menu' : 'Open Store'}
+                        {hasTableOrdering ? 'Table Menu' : 'Open Store'}
                       </button>
                     </div>
                   </article>

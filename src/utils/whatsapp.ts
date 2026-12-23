@@ -1,4 +1,5 @@
 import type { Order, Shop } from '../types';
+import { isTableOrder, sanitizeTableNumber } from './tableOrdering';
 
 export type OrderWhatsAppUpdateType =
   | 'preparing'
@@ -150,12 +151,14 @@ export function buildNewOrderAlertMessage(
     (item) => `• ${item.quantity}x ${item.name} — ${formatInrPlain(item.price * item.quantity)}`
   );
 
-  const fulfillmentLine =
-    order.fulfillmentType === 'dine_in'
-      ? `🍽️ *Table No:* ${order.tableNumber || 'N/A'} (Dine-In)`
+  const tableClean = isTableOrder(order) ? sanitizeTableNumber(order.tableNumber) : '';
+  const fulfillmentLine = tableClean
+    ? `🍽️ *Table #${tableClean}* (Dine-In)`
+    : order.fulfillmentType === 'dine_in'
+      ? `🍽️ *Mode:* Dine-In`
       : order.fulfillmentType === 'self_pickup'
-        ? `🏃 *Mode:* Self-Pickup`
-        : `📍 *Address:* ${order.customerAddress}`;
+        ? `🏪 *Mode:* Self-Pickup`
+        : `🛵 *Delivery Address:* ${order.customerAddress}`;
 
   const paymentLine =
     order.paymentMethod === 'upi'
@@ -209,7 +212,6 @@ export function buildOrderStatusWhatsAppMessage(
   updateType: OrderWhatsAppUpdateType,
   storeUrl: string
 ): string {
-  const isDineIn = order.fulfillmentType === 'dine_in';
   const codHint =
     order.paymentMethod === 'cod'
       ? ` Please keep *${formatInrPlain(order.totalAmount)}* ready.`
@@ -227,11 +229,12 @@ export function buildOrderStatusWhatsAppMessage(
       ].join('\n');
 
     case 'out_for_delivery':
-      if (isDineIn) {
+      if (isTableOrder(order)) {
+        const tableClean = sanitizeTableNumber(order.tableNumber);
         return [
           `🍽️ *Ready to Serve!*`,
           '',
-          `Hi ${order.customerName}, your order *#${order.orderCode}* at *${shop.name}* (Table ${order.tableNumber || 'N/A'}) is ready and coming to your table!`,
+          `Hi ${order.customerName}, your order *#${order.orderCode}* at *${shop.name}* (Table #${tableClean}) is ready and coming to your table!`,
         ].join('\n');
       }
       if (order.fulfillmentType === 'self_pickup') {

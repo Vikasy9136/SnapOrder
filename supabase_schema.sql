@@ -53,6 +53,20 @@ do $$ begin
 exception when duplicate_object then null; end $$;
 
 -- ----------------------------------------------------------------------------
+-- 0B. HELPER FUNCTION: Super Admin Check (Server-Managed app_metadata.role)
+-- ----------------------------------------------------------------------------
+create or replace function public.is_super_admin()
+returns boolean
+language sql
+stable
+set search_path = public
+as $$
+  select coalesce((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin', false);
+$$;
+
+grant execute on function public.is_super_admin() to anon, authenticated;
+
+-- ----------------------------------------------------------------------------
 -- 1. SHOPS (Tenants: retail shops & restaurants/cafes)
 -- ----------------------------------------------------------------------------
 create table if not exists public.shops (
@@ -541,6 +555,9 @@ create table if not exists public.site_settings (
   updated_at timestamptz not null default now()
 );
 
+grant select on table public.site_settings to anon, authenticated;
+grant select, insert, update, delete on table public.site_settings to authenticated;
+
 alter table public.site_settings enable row level security;
 
 drop policy if exists "Public can read site settings" on public.site_settings;
@@ -565,6 +582,9 @@ create table if not exists public.email_preferences (
   unsubscribe_token text,
   updated_at timestamptz not null default now()
 );
+
+grant insert, update on table public.email_preferences to anon, authenticated;
+grant select, insert, update, delete on table public.email_preferences to authenticated;
 
 alter table public.email_preferences enable row level security;
 
@@ -600,6 +620,9 @@ create table if not exists public.data_deletion_requests (
 
 create index if not exists idx_deletion_requests_status_requested
   on public.data_deletion_requests (status, requested_at desc);
+
+grant insert on table public.data_deletion_requests to anon, authenticated;
+grant select, insert, update, delete on table public.data_deletion_requests to authenticated;
 
 alter table public.data_deletion_requests enable row level security;
 

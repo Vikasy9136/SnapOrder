@@ -783,3 +783,52 @@ create policy "Super admins insert email audit logs"
 
 
 
+
+-- ============================================================================
+-- 15. Dynamic Store Timings, Holiday Closures, Order Queue & Scale Indexes
+-- ============================================================================
+
+-- Dynamic weekly schedule, temporary pause & holiday closure columns on public.shops
+alter table public.shops
+  add column if not exists operating_hours jsonb,
+  add column if not exists is_temporarily_closed boolean not null default false,
+  add column if not exists closure_start_date date,
+  add column if not exists closure_end_date date,
+  add column if not exists closure_reason text not null default '',
+  add column if not exists reopen_time_note text not null default '',
+  add column if not exists busy_mode_extra_mins integer not null default 0;
+
+-- Order idempotency & daily sequential queue token columns on public.orders
+alter table public.orders
+  add column if not exists idempotency_key text,
+  add column if not exists queue_position integer,
+  add column if not exists estimated_wait_mins integer,
+  add column if not exists queue_date date;
+
+-- Duplicate-proof bulk ordering constraint
+create unique index if not exists idx_orders_idempotency_key_unique
+  on public.orders (idempotency_key)
+  where idempotency_key is not null;
+
+-- High-traffic read/write separation indexes for scale
+create index if not exists idx_shops_slug
+  on public.shops (slug);
+
+create index if not exists idx_shops_status_open
+  on public.shops (status, is_open);
+
+create index if not exists idx_orders_shop_created_desc
+  on public.orders (shop_id, created_at desc);
+
+create index if not exists idx_orders_status
+  on public.orders (status);
+
+create index if not exists idx_orders_group_order_id
+  on public.orders (group_order_id)
+  where group_order_id is not null;
+
+create index if not exists idx_orders_shop_queue_date
+  on public.orders (shop_id, queue_date, queue_position);
+
+create index if not exists idx_products_shop_in_stock
+  on public.products (shop_id, in_stock);

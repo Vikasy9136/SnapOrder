@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
-import { AlertCircle, Check, Loader2, LocateFixed, MapPin, MessageCircle, Printer, RotateCcw, Share2, Upload } from 'lucide-react';
+import { AlertCircle, CalendarClock, Check, Clock, Copy, Loader2, LocateFixed, MapPin, MessageCircle, Printer, RotateCcw, Share2, Upload } from 'lucide-react';
 import { uploadMediaFile } from '../../lib/mediaUpload';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import type {
+  DayKey,
   DeliverySettings,
   OfferTemplate,
   OfferTemplateType,
+  OperatingHours,
   Order,
   QRDesignConfig,
   QRFrameStyle,
@@ -26,6 +28,15 @@ import {
   DEFAULT_DELIVERY_RADIUS_KM,
   isValidIndianPincode,
 } from '../../utils/geo';
+import {
+  addDaysToDateStr,
+  copyMondayHoursToAll,
+  DAY_KEYS,
+  DAY_LABELS,
+  getIstDateParts,
+  getStoreOpenStatus,
+  normalizeOperatingHours,
+} from '../../utils/storeHours';
 import {
   buildTableList,
   formatCustomTableLabels,
@@ -1094,11 +1105,71 @@ export const StoreSettingsTab: React.FC<{
   const [gpsStatus, setGpsStatus] = useState<'idle' | 'loading' | 'ok' | 'error'>('idle');
   const [gpsMessage, setGpsMessage] = useState('');
   const [isOpen, setIsOpen] = useState(shop.isOpen);
+  const [operatingHours, setOperatingHours] = useState<OperatingHours>(() =>
+    normalizeOperatingHours(shop.operatingHours)
+  );
+  const [isTemporarilyClosed, setIsTemporarilyClosed] = useState(
+    Boolean(shop.isTemporarilyClosed)
+  );
+  const [closureStartDate, setClosureStartDate] = useState(shop.closureStartDate || '');
+  const [closureEndDate, setClosureEndDate] = useState(shop.closureEndDate || '');
+  const [closureReason, setClosureReason] = useState(shop.closureReason || '');
+  const [reopenTimeNote, setReopenTimeNote] = useState(shop.reopenTimeNote || '');
   const [enableTableOrdering, setEnableTableOrdering] = useState(() =>
     resolveEnableTableOrdering(shop)
   );
   const [saved, setSaved] = useState(false);
   const [formError, setFormError] = useState('');
+
+  const liveStatusPreview = getStoreOpenStatus({
+    status: shop.status,
+    isOpen,
+    operatingHours,
+    isTemporarilyClosed,
+    closureStartDate: closureStartDate || undefined,
+    closureEndDate: closureEndDate || undefined,
+    closureReason: closureReason || undefined,
+    reopenTimeNote: reopenTimeNote || undefined,
+  });
+
+  const updateDayHours = (
+    day: DayKey,
+    patch: Partial<{ open: string; close: string; isClosed: boolean }>
+  ) => {
+    setOperatingHours((prev) => ({
+      ...prev,
+      [day]: { ...prev[day], ...patch },
+    }));
+  };
+
+  const handleScheduleClosedTomorrow = () => {
+    const todayIst = getIstDateParts().dateStr;
+    const tomorrow = addDaysToDateStr(todayIst, 1);
+    setClosureStartDate(tomorrow);
+    setClosureEndDate(tomorrow);
+    if (!closureReason.trim()) {
+      setClosureReason('Closed tomorrow');
+    }
+  };
+
+  const handleReopenNow = () => {
+    setIsOpen(true);
+    setIsTemporarilyClosed(false);
+    setClosureStartDate('');
+    setClosureEndDate('');
+    setClosureReason('');
+    setReopenTimeNote('');
+    onUpdateShop({
+      ...shop,
+      isOpen: true,
+      isTemporarilyClosed: false,
+      closureStartDate: undefined,
+      closureEndDate: undefined,
+      closureReason: '',
+      reopenTimeNote: '',
+      operatingHours,
+    });
+  };
 
   const handleUseCurrentGps = () => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
@@ -1181,6 +1252,12 @@ export const StoreSettingsTab: React.FC<{
       longitude: parsedLng,
       deliveryRadiusKm: Math.max(0.5, Number(deliveryRadiusKm) || DEFAULT_DELIVERY_RADIUS_KM),
       isOpen,
+      operatingHours,
+      isTemporarilyClosed,
+      closureStartDate: closureStartDate || undefined,
+      closureEndDate: closureEndDate || undefined,
+      closureReason: closureReason.trim(),
+      reopenTimeNote: reopenTimeNote.trim(),
       enableTableOrdering,
       tableCount: enableTableOrdering ? Math.max(1, shop.tableCount || 6) : shop.tableCount,
       deliverySettings: {
@@ -1469,6 +1546,182 @@ export const StoreSettingsTab: React.FC<{
                 placeholder="77.594600"
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-mono focus:outline-none focus:border-[#FF6B00]"
               />
+            </div>
+          </div>
+        </div>
+
+        {/* Store Timings & Holidays Card */}
+        <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-start gap-2">
+              <Clock className="w-4 h-4 text-[#FF6B00] mt-0.5 shrink-0" aria-hidden="true" />
+              <div>
+                <h3 className="text-sm font-bold text-[#111827]">Store Timings &amp; Holidays</h3>
+                <p className="text-xs text-slate-500">
+                  Evaluated automatically in IST time on customer devices — zero extra database writes.
+                </p>
+              </div>
+            </div>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap ${liveStatusPreview.badgeClasses}`}
+            >
+              <span className={`w-2 h-2 rounded-full ${liveStatusPreview.dotClass}`} aria-hidden="true" />
+              {liveStatusPreview.shortLabel}
+            </span>
+          </div>
+
+          {/* Quick Closure Controls */}
+          <div className="rounded-xl border border-[#FED7AA] bg-[#FFF5EB]/70 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !isTemporarilyClosed;
+                  setIsTemporarilyClosed(next);
+                  onUpdateShop({ ...shop, isTemporarilyClosed: next, isOpen: next ? false : true });
+                  setIsOpen(!next);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                  isTemporarilyClosed
+                    ? 'bg-red-600 text-white hover:bg-red-700'
+                    : 'bg-white border border-slate-300 text-slate-800 hover:bg-slate-50'
+                }`}
+              >
+                {isTemporarilyClosed ? 'Paused Today (Tap to Resume)' : 'Close Store Today'}
+              </button>
+              <button
+                type="button"
+                onClick={handleScheduleClosedTomorrow}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-[#FED7AA] px-3 py-2 text-xs font-semibold text-[#C2410C] hover:bg-[#FFEDD5] cursor-pointer"
+              >
+                <CalendarClock className="w-3.5 h-3.5" aria-hidden="true" />
+                Closed Tomorrow
+              </button>
+              {(isTemporarilyClosed || closureStartDate || closureEndDate || !isOpen) && (
+                <button
+                  type="button"
+                  onClick={handleReopenNow}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0C831F] px-3 py-2 text-xs font-bold text-white hover:bg-[#096918] cursor-pointer"
+                >
+                  Reopen Store Now
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="st-close-start" className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Holiday / Closure From Date
+                </label>
+                <input
+                  id="st-close-start"
+                  type="date"
+                  value={closureStartDate}
+                  onChange={(e) => setClosureStartDate(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:border-[#FF6B00]"
+                />
+              </div>
+              <div>
+                <label htmlFor="st-close-end" className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  To Date
+                </label>
+                <input
+                  id="st-close-end"
+                  type="date"
+                  value={closureEndDate}
+                  min={closureStartDate || undefined}
+                  onChange={(e) => setClosureEndDate(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:border-[#FF6B00]"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="st-close-reason" className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Closure Reason (optional)
+                </label>
+                <input
+                  id="st-close-reason"
+                  type="text"
+                  value={closureReason}
+                  onChange={(e) => setClosureReason(e.target.value)}
+                  placeholder="e.g. Closed for Diwali / Maintenance"
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:border-[#FF6B00]"
+                />
+              </div>
+              <div>
+                <label htmlFor="st-reopen-note" className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Reopen Time Note (optional)
+                </label>
+                <input
+                  id="st-reopen-note"
+                  type="text"
+                  value={reopenTimeNote}
+                  onChange={(e) => setReopenTimeNote(e.target.value)}
+                  placeholder="e.g. Back tomorrow at 11 AM"
+                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:border-[#FF6B00]"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Weekly Mon–Sun Schedule Editor */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-800">Weekly Schedule (Mon–Sun)</span>
+              <button
+                type="button"
+                onClick={() => setOperatingHours((prev) => copyMondayHoursToAll(prev))}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <Copy className="w-3 h-3" aria-hidden="true" />
+                Copy Monday to all days
+              </button>
+            </div>
+
+            <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+              {DAY_KEYS.map((day) => {
+                const cfg = operatingHours[day];
+                return (
+                  <div
+                    key={day}
+                    className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3 py-2 bg-white hover:bg-slate-50/70"
+                  >
+                    <label className="inline-flex items-center gap-2 min-w-[110px] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={!cfg.isClosed}
+                        onChange={(e) => updateDayHours(day, { isClosed: !e.target.checked })}
+                        className="h-4 w-4 accent-[#0C831F] rounded"
+                      />
+                      <span className="text-xs font-semibold text-slate-800">{DAY_LABELS[day]}</span>
+                    </label>
+
+                    {cfg.isClosed ? (
+                      <span className="text-[11px] font-semibold text-red-600">Closed</span>
+                    ) : (
+                      <div className="flex items-center gap-1.5 text-xs">
+                        <input
+                          type="time"
+                          aria-label={`${DAY_LABELS[day]} open time`}
+                          value={cfg.open}
+                          onChange={(e) => updateDayHours(day, { open: e.target.value })}
+                          className="rounded-md border border-slate-200 px-2 py-1 text-xs font-mono focus:outline-none focus:border-[#FF6B00]"
+                        />
+                        <span className="text-slate-400">to</span>
+                        <input
+                          type="time"
+                          aria-label={`${DAY_LABELS[day]} close time`}
+                          value={cfg.close}
+                          onChange={(e) => updateDayHours(day, { close: e.target.value })}
+                          className="rounded-md border border-slate-200 px-2 py-1 text-xs font-mono focus:outline-none focus:border-[#FF6B00]"
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

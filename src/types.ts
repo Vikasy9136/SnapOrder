@@ -150,6 +150,13 @@ export interface Shop {
   deliveryRadiusKm?: number;
   mustChangePassword?: boolean;
   isOpen: boolean;
+  operatingHours?: OperatingHours;
+  isTemporarilyClosed?: boolean;
+  closureStartDate?: string;
+  closureEndDate?: string;
+  closureReason?: string;
+  reopenTimeNote?: string;
+  busyModeExtraMins?: number;
   status: ShopStatus;
   plan: SubscriptionPlan;
   planId?: string;
@@ -163,6 +170,22 @@ export interface Shop {
   qrDesign?: QRDesignConfig;
   createdAt: string;
 }
+
+export type DayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+
+export interface OperatingShift {
+  open: string;
+  close: string;
+}
+
+export interface DayOperatingHours {
+  open: string;
+  close: string;
+  isClosed: boolean;
+  shifts?: OperatingShift[];
+}
+
+export type OperatingHours = Record<DayKey, DayOperatingHours>;
 
 export interface Product {
   id: string;
@@ -219,6 +242,10 @@ export interface Order {
   loyaltyPointsEarned: number;
   totalAmount: number;
   notes?: string;
+  idempotencyKey?: string;
+  queuePosition?: number;
+  estimatedWaitMins?: number;
+  queueDate?: string;
   createdAt: string;
 }
 

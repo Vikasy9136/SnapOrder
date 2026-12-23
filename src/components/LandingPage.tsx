@@ -50,6 +50,7 @@ import {
   type CustomerLocation,
 } from '../utils/geo';
 import { parseDemoVideoEmbed, resolveSiteSettings } from '../utils/siteSettings';
+import { getStoreOpenStatus } from '../utils/storeHours';
 import {
   computePricingDisplay,
   resolveDefaultTrialPlan,
@@ -257,11 +258,27 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     })();
 
     const withDistance = sortShopsByDistance(byCategory, activeLocation);
-    if (radiusFilterKm === 'all' || !activeLocation) return withDistance;
-    return withDistance.filter((entry) => {
-      if (entry.distanceKm !== null) return entry.distanceKm <= radiusFilterKm;
-      return entry.deliversHere === true;
-    });
+    const filtered =
+      radiusFilterKm === 'all' || !activeLocation
+        ? withDistance
+        : withDistance.filter((entry) => {
+            if (entry.distanceKm !== null) return entry.distanceKm <= radiusFilterKm;
+            return entry.deliversHere === true;
+          });
+
+    // Always surface open nearby stores first (zero DB writes — evaluated client-side in IST)
+    const now = new Date();
+    return filtered
+      .map((entry) => ({
+        ...entry,
+        openStatus: getStoreOpenStatus(entry.shop, now),
+      }))
+      .sort((a, b) => {
+        if (a.openStatus.isOpenNow !== b.openStatus.isOpenNow) {
+          return a.openStatus.isOpenNow ? -1 : 1;
+        }
+        return 0;
+      });
   }, [activeShops, categoryFilter, activeLocation, radiusFilterKm]);
 
   const metricsByShop = useMemo(() => {
@@ -930,7 +947,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 )}
               </div>
             ) : (
-              sortedAndFilteredStores.map(({ shop, distanceKm, deliversHere }) => {
+              sortedAndFilteredStores.map(({ shop, distanceKm, deliversHere, openStatus }) => {
                 const counts = metricsByShop.get(shop.id) || { products: 0, orders: 0 };
                 const isRestaurant = shop.businessType === 'restaurant';
                 const hasTableOrdering = resolveEnableTableOrdering(shop);
@@ -972,13 +989,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         </span>
                       ) : null}
                     </div>
-                    <div className="mt-4 text-xs font-medium text-[#6B7280] truncate">
-                      {isRestaurant ? 'Restaurant' : 'Retail'} · /{shop.slug} ·{' '}
-                      <span className={shop.isOpen ? 'text-[#0C831F] font-semibold' : ''}>
-                        {shop.isOpen ? 'Open' : 'Closed'}
+                    <div className="mt-4 flex flex-wrap items-center gap-2 text-xs font-medium text-[#6B7280]">
+                      <span className="truncate">
+                        {isRestaurant ? 'Restaurant' : 'Retail'} · /{shop.slug}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${openStatus.badgeClasses}`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${openStatus.dotClass}`} aria-hidden="true" />
+                        {openStatus.badgeLabel}
                       </span>
                     </div>
-                    <h3 className="mt-1 text-lg font-bold text-[#111827] truncate">{shop.name}</h3>
+                    <h3 className="mt-1.5 text-lg font-bold text-[#111827] truncate">{shop.name}</h3>
                     <p className="mt-1.5 text-sm text-[#4B5563] leading-relaxed flex-1 line-clamp-2">
                       {shop.tagline}
                     </p>

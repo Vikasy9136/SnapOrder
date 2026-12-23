@@ -48,6 +48,11 @@ import {
   type CustomerLocation,
 } from '../utils/geo';
 import {
+  formatQueueCode,
+  generateIdempotencyKey,
+  orderSubmissionQueue,
+} from '../utils/orderQueue';
+import {
   buildStoreUpiUri,
   groupCartByStore,
   isCombinedMultiStoreCart,
@@ -56,6 +61,7 @@ import {
   tagCartItemWithStore,
 } from '../utils/splitOrders';
 import { getLoyaltyAccount } from '../utils/storage';
+import { getStoreOpenStatus } from '../utils/storeHours';
 import { getPaymentStatusMeta, validateUtrNumber } from '../utils/subscriptions';
 import {
   buildTableList,
@@ -235,6 +241,7 @@ interface CustomerStorefrontProps {
     loyaltyPointsEarned: number;
     totalAmount: number;
     notes?: string;
+    idempotencyKey?: string;
   }) => Order | Promise<Order>;
   onPlaceSplitOrder?: (input: SplitOrderSubmitInput) => Promise<Order[]>;
   onSubmitOrderUtr?: (orderId: string, utrNumber: string) => Promise<Order | void>;
@@ -257,8 +264,36 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
   onNavigate,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
+  const [idempotencyKey, setIdempotencyKey] = useState(() => generateIdempotencyKey());
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [vegOnly, setVegOnly] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearchQuery(searchQuery);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  const openStatus = useMemo(() => getStoreOpenStatus(shop), [shop]);
+  const openNearbyAlternatives = useMemo(() => {
+    if (openStatus.isOpenNow || allShops.length <= 1) return [];
+    const now = new Date();
+    return allShops
+      .filter((s) => s.id !== shop.id && getStoreOpenStatus(s, now).isOpenNow)
+      .map((s) => ({
+        shop: s,
+        distanceKm: getShopDistanceKm(s, customerLocation),
+      }))
+      .sort((a, b) => {
+        if (a.distanceKm !== null && b.distanceKm !== null) return a.distanceKm - b.distanceKm;
+        if (a.distanceKm !== null) return -1;
+        if (b.distanceKm !== null) return 1;
+        return 0;
+      })
+      .slice(0, 3);
+  }, [openStatus.isOpenNow, allShops, shop.id, customerLocation]);
   const [localCart, setLocalCart] = useState<CartItem[]>([]);
   const cart = sharedCart !== undefined ? sharedCart : localCart;
   const setCart = (updater: CartItem[] | ((prev: CartItem[]) => CartItem[])) => {
@@ -402,15 +437,15 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
     return products.filter((p) => {
       if (selectedCategory !== 'All' && p.category !== selectedCategory) return false;
       if (vegOnly && p.dietary !== 'veg') return false;
-      if (!searchQuery.trim()) return true;
-      const q = searchQuery.toLowerCase();
+      if (!debouncedSearchQuery.trim()) return true;
+      const q = debouncedSearchQuery.toLowerCase();
       return (
         p.name.toLowerCase().includes(q) ||
         p.description.toLowerCase().includes(q) ||
         p.category.toLowerCase().includes(q)
       );
     });
-  }, [products, selectedCategory, vegOnly, searchQuery]);
+  }, [products, selectedCategory, vegOnly, debouncedSearchQuery]);
 
   const cartItemCount = useMemo(
     () => cart.reduce((sum, item) => sum + item.quantity, 0),
@@ -507,7 +542,9 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
     cart.find((item) => item.product.id === productId)?.quantity || 0;
 
   const addItemFromShop = (targetShop: Shop, product: Product, showNotice = false) => {
-    if (!product.inStock || !targetShop.isOpen || targetShop.status !== 'active') return;
+    const targetOpen = targetShop.id === shop.id ? openStatus.isOpenNow : getStoreOpenStatus(targetShop).isOpenNow;
+    if (!product.inStock || !targetOpen) return;
+    setIdempotencyKey(generateIdempotencyKey());
     setCart((prev) => {
       const existing = prev.find((i) => i.product.id === product.id);
       if (existing) {
@@ -647,28 +684,31 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
     try {
       const cleanPhone = normalizePhone(customerPhone);
       saveLastCustomerPhone(cleanPhone);
-      const order = await onPlaceOrder({
-        shopId: primaryCartShop.id,
-        customerName: customerName.trim(),
-        customerPhone: cleanPhone,
-        customerAddress:
-          effectiveFulfillment === 'home_delivery'
-            ? customerAddress.trim()
-            : effectiveFulfillment === 'dine_in'
-              ? `Table #${cleanTable}`
-              : 'Self-Pickup',
-        tableNumber: effectiveFulfillment === 'dine_in' ? cleanTable : undefined,
-        fulfillmentType: effectiveFulfillment,
-        paymentMethod,
-        utrNumber: normalizedUtr,
-        items: cart,
-        subtotal,
-        deliveryFee: deliveryCalc.deliveryFee,
-        loyaltyPointsRedeemed: loyaltyCalc.redeemedPoints,
-        loyaltyDiscount: loyaltyCalc.discountInr,
-        loyaltyPointsEarned: loyaltyCalc.pointsToEarn,
-        totalAmount: loyaltyCalc.finalPayable,
-      });
+      const order = await orderSubmissionQueue.enqueue(async () =>
+        onPlaceOrder({
+          shopId: primaryCartShop.id,
+          customerName: customerName.trim(),
+          customerPhone: cleanPhone,
+          customerAddress:
+            effectiveFulfillment === 'home_delivery'
+              ? customerAddress.trim()
+              : effectiveFulfillment === 'dine_in'
+                ? `Table #${cleanTable}`
+                : 'Self-Pickup',
+          tableNumber: effectiveFulfillment === 'dine_in' ? cleanTable : undefined,
+          fulfillmentType: effectiveFulfillment,
+          paymentMethod,
+          utrNumber: normalizedUtr,
+          items: cart,
+          subtotal,
+          deliveryFee: deliveryCalc.deliveryFee,
+          loyaltyPointsRedeemed: loyaltyCalc.redeemedPoints,
+          loyaltyDiscount: loyaltyCalc.discountInr,
+          loyaltyPointsEarned: loyaltyCalc.pointsToEarn,
+          totalAmount: loyaltyCalc.finalPayable,
+          idempotencyKey,
+        })
+      );
 
       setConfirmedSplitOrders([]);
       setConfirmedOrder(order);
@@ -677,6 +717,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
       setUtrError('');
       setRedeemEnabled(false);
       setRequestedPoints(0);
+      setIdempotencyKey(generateIdempotencyKey());
       setStep('confirmed');
     } catch (err) {
       setCheckoutError(
@@ -770,7 +811,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                 {shop.name}
               </div>
               <div className="text-[11px] text-slate-500 truncate">
-                {shop.isOpen ? 'Open' : 'Closed'} · {shop.deliverySettings.estimatedTimeMinutes} min
+                {openStatus.shortLabel} · {shop.deliverySettings.estimatedTimeMinutes + (shop.busyModeExtraMins || 0)} min
                 {shopDistanceKm !== null ? ` · ${formatDistanceLabel(shopDistanceKm)}` : ''}
                 {isTableLocked ? ` · ${formatTableBadgeLabel(activeTableFromQr)}` : ''}
               </div>
@@ -851,8 +892,8 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
             }}
           >
             <div className="max-w-2xl">
-              <div className="text-xs font-semibold" style={{ color: theme.primaryColor }}>
-                {shop.isOpen ? 'Accepting orders now' : 'Currently closed'}
+              <div className="text-xs font-semibold" style={{ color: openStatus.isOpenNow ? '#0C831F' : '#B91C1C' }}>
+                {openStatus.badgeLabel}
                 {isTableLocked ? ` · Dine-In ${formatTableBadgeLabel(activeTableFromQr)}` : ''}
                 {shop.deliverySettings.freeDeliveryAbove > 0
                   ? ` · Free delivery above ${formatINR(shop.deliverySettings.freeDeliveryAbove)}`
@@ -890,8 +931,8 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
             style={{ backgroundColor: theme.primaryColor }}
           >
             <div className="md:col-span-7 p-6 sm:p-8 flex flex-col justify-center text-white">
-              <div className="text-xs font-medium text-white/85">
-                {shop.isOpen ? 'Accepting orders now' : 'Currently closed'}
+              <div className="text-xs font-medium text-white/90">
+                {openStatus.badgeLabel}
                 {isTableLocked ? ` · Dine-In ${formatTableBadgeLabel(activeTableFromQr)}` : ''}
                 {shop.deliverySettings.freeDeliveryAbove > 0
                   ? ` · Free delivery above ${formatINR(shop.deliverySettings.freeDeliveryAbove)}`
@@ -952,7 +993,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
             <div className="relative p-5 sm:p-7 w-full flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div className="max-w-2xl">
                 <div className="text-xs font-medium text-white/90">
-                  {shop.isOpen ? 'Accepting orders now' : 'Currently closed'}
+                  {openStatus.badgeLabel}
                   {isTableLocked ? ` · Dine-In ${formatTableBadgeLabel(activeTableFromQr)}` : ''}
                   {shop.deliverySettings.freeDeliveryAbove > 0
                     ? ` · Free delivery above ${formatINR(shop.deliverySettings.freeDeliveryAbove)}`
@@ -981,9 +1022,43 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
           </section>
         )}
 
-        {shop.status === 'paused' && (
-          <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900 font-medium">
-            This store is currently paused by the platform administrator. You can browse items, and ordering will resume shortly.
+        {!openStatus.isOpenNow && (
+          <div
+            role="status"
+            className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3.5 text-sm text-red-900 space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center gap-2 font-bold">
+              <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${openStatus.dotClass}`} aria-hidden="true" />
+              <span>{openStatus.badgeLabel}</span>
+            </div>
+            <p className="text-xs text-red-800 leading-relaxed">
+              {openStatus.bannerText} You can still browse the full menu below — live ordering is paused until the store reopens.
+            </p>
+            {openNearbyAlternatives.length > 0 && (
+              <div className="pt-2 border-t border-red-200/70 space-y-1.5">
+                <div className="text-[11px] font-bold uppercase tracking-wide text-[#065F46]">
+                  Open Nearby Alternatives:
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {openNearbyAlternatives.map(({ shop: alt, distanceKm }) => (
+                    <button
+                      key={alt.id}
+                      type="button"
+                      onClick={() => onNavigate({ view: 'storefront', shopSlug: alt.slug })}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#065F46] hover:bg-[#ECFDF5] cursor-pointer"
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#0C831F]" aria-hidden="true" />
+                      {alt.name}
+                      {distanceKm !== null && (
+                        <span className="font-mono text-[10px] text-slate-500">
+                          · {formatDistanceLabel(distanceKm)}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -1078,9 +1153,9 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
               >
                 Reset filters
               </button>
-              {searchQuery.trim() && allShops.length > 1 && (
+              {debouncedSearchQuery.trim() && allShops.length > 1 && (
                 <NearbyAlternativesBox
-                  searchQuery={searchQuery}
+                  searchQuery={debouncedSearchQuery}
                   currentShopId={shop.id}
                   allShops={allShops}
                   allProducts={allProducts}
@@ -1094,7 +1169,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
               {filteredProducts.map((product) => {
                 const qty = getQty(product.id);
-                const disabled = !product.inStock || !shop.isOpen || shop.status !== 'active';
+                const disabled = !product.inStock || !openStatus.isOpenNow;
                 return (
                   <article
                     key={product.id}
@@ -1205,7 +1280,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
               {filteredProducts.map((product) => {
                 const qty = getQty(product.id);
-                const disabled = !product.inStock || !shop.isOpen || shop.status !== 'active';
+                const disabled = !product.inStock || !openStatus.isOpenNow;
                 return (
                   <article
                     key={product.id}
@@ -2511,6 +2586,19 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                         {confirmedOrder.orderCode}
                       </span>
                     </p>
+                    {confirmedOrder.queuePosition && (
+                      <div className="mt-3 inline-flex items-center gap-2 rounded-full border border-[#FED7AA] bg-[#FFF5EB] px-4 py-1.5 text-xs font-bold text-[#C2410C]">
+                        <span className="font-mono bg-[#FF6B00] text-white px-2 py-0.5 rounded-full">
+                          {formatQueueCode(confirmedOrder.queuePosition)}
+                        </span>
+                        <span>
+                          You&apos;re #{confirmedOrder.queuePosition} in queue · Est. wait ~
+                          {confirmedOrder.estimatedWaitMins ||
+                            shop.deliverySettings.estimatedTimeMinutes}{' '}
+                          mins
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   <div className="text-left rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2 text-xs">
@@ -2649,7 +2737,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                   {placingOrder ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                      Placing Order...
+                      Adding your order to the store queue...
                     </>
                   ) : isMultiStore ? (
                     <>Place Combined Order · {formatINR(combinedGrandTotal)}</>

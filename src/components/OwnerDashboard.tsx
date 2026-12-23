@@ -500,6 +500,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
               realtimeActive={isSupabaseConfigured}
               onUpdateOrderStatus={onUpdateOrderStatus}
               onVerifyOrderPayment={onVerifyOrderPayment}
+              onUpdateShop={onUpdateShop}
             />
           )}
           {activeTab === 'analytics' && <AnalyticsTab shop={activeShop} orders={orders} />}

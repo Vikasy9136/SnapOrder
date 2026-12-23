@@ -26,7 +26,25 @@ import {
   normalizePhone,
 } from '../utils/commerce';
 import { computeAdminOverview, type AdminOverviewMetrics } from '../utils/adminMetrics';
+import {
+  getOrFetchCached,
+  invalidateCache,
+  invalidateCachePrefix,
+  MENU_CACHE_TTL_MS,
+  STORES_LIST_TTL_MS,
+} from '../utils/cache';
+import { estimateWaitMinutes, getIstQueueDate } from '../utils/orderQueue';
+import { getStoreOpenStatus, normalizeOperatingHours } from '../utils/storeHours';
 import { sanitizeTableNumber } from '../utils/tableOrdering';
+
+const PUBLIC_PRODUCT_SELECT =
+  'id, shop_id, category, name, description, price, unit, image_url, dietary, in_stock, is_bestseller, sort_order, created_at';
+const PUBLIC_CAMPAIGN_SELECT =
+  'id, shop_id, shop_slug, shop_name, title, subtitle, label, cta_text, accent_color, image_url, billing_type, amount_charged, payment_status, duration_days, start_date, end_date, is_active, sort_order, created_at';
+const PUBLIC_OFFER_SELECT =
+  'id, shop_id, template_type, title, discount_percent, promo_code, message_body, is_active';
+const PUBLIC_SHOP_SELECT =
+  'id, owner_id, slug, name, tagline, business_type, theme_color, theme_id, theme_config, hero_image_url, owner_email, owner_phone, phone_whatsapp, upi_id, address, area, city, pincode, latitude, longitude, delivery_radius_km, must_change_password, is_open, operating_hours, is_temporarily_closed, closure_start_date, closure_end_date, closure_reason, reopen_time_note, busy_mode_extra_mins, status, plan, plan_id, plan_expires_at, enable_table_ordering, table_count, table_labels, qr_design, created_at, delivery_settings(min_order_amount, free_delivery_above, delivery_fee_below_threshold, home_delivery_enabled, self_pickup_enabled, dine_in_enabled, estimated_time_minutes), loyalty_settings(enabled, points_per_100, point_value_inr, min_points_to_redeem, max_redeem_percent)';
 
 function isMissingOptionalShopColumnError(error: { code?: string; message?: string } | null): boolean {
   if (!error) return false;
@@ -43,17 +61,32 @@ function isMissingOptionalShopColumnError(error: { code?: string; message?: stri
       msg.includes('delivery_radius_km') ||
       msg.includes('owner_email') ||
       msg.includes('owner_phone') ||
-      msg.includes('must_change_password'))
+      msg.includes('must_change_password') ||
+      msg.includes('operating_hours') ||
+      msg.includes('is_temporarily_closed') ||
+      msg.includes('closure_start_date') ||
+      msg.includes('closure_end_date') ||
+      msg.includes('closure_reason') ||
+      msg.includes('reopen_time_note') ||
+      msg.includes('busy_mode_extra_mins'))
   );
 }
 
-function isMissingGroupOrderColumnError(error: { code?: string; message?: string } | null): boolean {
+function isMissingOptionalOrderColumnError(error: { code?: string; message?: string } | null): boolean {
   if (!error) return false;
   const msg = (error.message || '').toLowerCase();
   return (
     (error.code === '42703' || error.code === 'PGRST204' || msg.includes('column')) &&
-    msg.includes('group_order_id')
+    (msg.includes('group_order_id') ||
+      msg.includes('idempotency_key') ||
+      msg.includes('queue_position') ||
+      msg.includes('estimated_wait_mins') ||
+      msg.includes('queue_date'))
   );
+}
+
+function isMissingGroupOrderColumnError(error: { code?: string; message?: string } | null): boolean {
+  return isMissingOptionalOrderColumnError(error);
 }
 
 const DEFAULT_DELIVERY_SETTINGS: DeliverySettings = {
@@ -182,6 +215,20 @@ export function mapShopRow(
     mustChangePassword:
       typeof row.must_change_password === 'boolean' ? row.must_change_password : false,
     isOpen: Boolean(row.is_open),
+    operatingHours:
+      row.operating_hours && typeof row.operating_hours === 'object'
+        ? normalizeOperatingHours(row.operating_hours as Shop['operatingHours'])
+        : undefined,
+    isTemporarilyClosed:
+      typeof row.is_temporarily_closed === 'boolean' ? row.is_temporarily_closed : false,
+    closureStartDate: row.closure_start_date ? String(row.closure_start_date) : undefined,
+    closureEndDate: row.closure_end_date ? String(row.closure_end_date) : undefined,
+    closureReason: row.closure_reason ? String(row.closure_reason) : undefined,
+    reopenTimeNote: row.reopen_time_note ? String(row.reopen_time_note) : undefined,
+    busyModeExtraMins:
+      row.busy_mode_extra_mins !== null && row.busy_mode_extra_mins !== undefined
+        ? Math.max(0, Math.floor(toNum(row.busy_mode_extra_mins, 0)))
+        : 0,
     status: row.status === 'paused' ? 'paused' : 'active',
     plan:
       row.plan === 'monthly' || row.plan === 'yearly' ? row.plan : 'trial',
@@ -292,6 +339,16 @@ export function mapOrderRow(row: Row): Order {
     loyaltyPointsEarned: Math.max(0, Math.floor(toNum(row.loyalty_points_earned, 0))),
     totalAmount: toNum(row.total_amount, 0),
     notes: row.notes ? String(row.notes) : undefined,
+    idempotencyKey: row.idempotency_key ? String(row.idempotency_key) : undefined,
+    queuePosition:
+      row.queue_position !== null && row.queue_position !== undefined
+        ? Math.max(1, Math.floor(toNum(row.queue_position, 1)))
+        : undefined,
+    estimatedWaitMins:
+      row.estimated_wait_mins !== null && row.estimated_wait_mins !== undefined
+        ? Math.max(1, Math.floor(toNum(row.estimated_wait_mins, 15)))
+        : undefined,
+    queueDate: row.queue_date ? String(row.queue_date) : undefined,
     createdAt: String(row.created_at || new Date().toISOString()),
   };
 }
@@ -478,70 +535,103 @@ export interface StorefrontPayload {
   offers: OfferTemplate[];
 }
 
-export async function fetchStorefrontBySlug(slug: string): Promise<StorefrontPayload | null> {
-  if (!isSupabaseConfigured || !supabase) return null;
+export async function fetchStorefrontBySlug(
+  slug: string,
+  options?: { bypassCache?: boolean }
+): Promise<StorefrontPayload | null> {
+  const sb = supabase;
+  if (!isSupabaseConfigured || !sb) return null;
+  const cleanSlug = slug.toLowerCase();
+  const cacheKey = `menu:${cleanSlug}`;
+  if (options?.bypassCache) {
+    invalidateCache(cacheKey);
+  }
 
-  const { data: shopRow, error: shopError } = await supabase
-    .from('shops')
-    .select('*, delivery_settings(*), loyalty_settings(*)')
-    .eq('slug', slug.toLowerCase())
-    .maybeSingle();
+  return getOrFetchCached<StorefrontPayload | null>(cacheKey, MENU_CACHE_TTL_MS, async () => {
+    let { data: shopRow, error: shopError } = await sb
+      .from('shops')
+      .select(PUBLIC_SHOP_SELECT)
+      .eq('slug', cleanSlug)
+      .maybeSingle();
 
-  if (shopError) throw new Error(shopError.message);
-  if (!shopRow) return null;
+    if (shopError && isMissingOptionalShopColumnError(shopError)) {
+      ({ data: shopRow, error: shopError } = await sb
+        .from('shops')
+        .select('*, delivery_settings(*), loyalty_settings(*)')
+        .eq('slug', cleanSlug)
+        .maybeSingle());
+    }
 
-  const shop = mapShopRow(shopRow as Row);
-  const [productsRes, offersRes] = await Promise.all([
-    supabase
-      .from('products')
-      .select('*')
-      .eq('shop_id', shop.id)
-      .order('sort_order', { ascending: true })
-      .order('created_at', { ascending: false }),
-    supabase
-      .from('offers')
-      .select('*')
-      .eq('shop_id', shop.id)
-      .eq('is_active', true),
-  ]);
+    if (shopError) throw new Error(shopError.message);
+    if (!shopRow) return null;
 
-  if (productsRes.error) throw new Error(productsRes.error.message);
-  if (offersRes.error) throw new Error(offersRes.error.message);
+    const shop = mapShopRow(shopRow as Row);
+    const [productsRes, offersRes] = await Promise.all([
+      sb
+        .from('products')
+        .select(PUBLIC_PRODUCT_SELECT)
+        .eq('shop_id', shop.id)
+        .order('sort_order', { ascending: true })
+        .order('created_at', { ascending: false }),
+      sb
+        .from('offers')
+        .select(PUBLIC_OFFER_SELECT)
+        .eq('shop_id', shop.id)
+        .eq('is_active', true),
+    ]);
 
-  return {
-    shop,
-    products: (productsRes.data || []).map((r) => mapProductRow(r as Row)),
-    offers: (offersRes.data || []).map((r) => mapOfferRow(r as Row)),
-  };
+    if (productsRes.error) throw new Error(productsRes.error.message);
+    if (offersRes.error) throw new Error(offersRes.error.message);
+
+    return {
+      shop,
+      products: (productsRes.data || []).map((r) => mapProductRow(r as Row)),
+      offers: (offersRes.data || []).map((r) => mapOfferRow(r as Row)),
+    };
+  });
 }
 
-export async function fetchPublicDirectory(): Promise<{
+export async function fetchPublicDirectory(options?: { bypassCache?: boolean }): Promise<{
   shops: Shop[];
   products: Product[];
   campaigns: Campaign[];
 }> {
-  if (!isSupabaseConfigured || !supabase) {
+  const sb = supabase;
+  if (!isSupabaseConfigured || !sb) {
     return { shops: [], products: [], campaigns: [] };
   }
+  const cacheKey = 'stores:directory';
+  if (options?.bypassCache) {
+    invalidateCache(cacheKey);
+  }
 
-  const [shopsRes, productsRes, campaignsRes] = await Promise.all([
-    supabase
+  return getOrFetchCached(cacheKey, STORES_LIST_TTL_MS, async () => {
+    let shopsRes = await sb
       .from('shops')
-      .select('*, delivery_settings(*), loyalty_settings(*)')
-      .order('created_at', { ascending: false }),
-    supabase.from('products').select('*').order('sort_order', { ascending: true }),
-    supabase.from('campaigns').select('*').order('sort_order', { ascending: true }),
-  ]);
+      .select(PUBLIC_SHOP_SELECT)
+      .order('created_at', { ascending: false });
+    if (shopsRes.error && isMissingOptionalShopColumnError(shopsRes.error)) {
+      shopsRes = await sb
+        .from('shops')
+        .select('*, delivery_settings(*), loyalty_settings(*)')
+        .order('created_at', { ascending: false });
+    }
 
-  if (shopsRes.error) throw new Error(shopsRes.error.message);
-  if (productsRes.error) throw new Error(productsRes.error.message);
-  if (campaignsRes.error) throw new Error(campaignsRes.error.message);
+    const [productsRes, campaignsRes] = await Promise.all([
+      sb.from('products').select(PUBLIC_PRODUCT_SELECT).order('sort_order', { ascending: true }),
+      sb.from('campaigns').select(PUBLIC_CAMPAIGN_SELECT).order('sort_order', { ascending: true }),
+    ]);
 
-  return {
-    shops: (shopsRes.data || []).map((r) => mapShopRow(r as Row)),
-    products: (productsRes.data || []).map((r) => mapProductRow(r as Row)),
-    campaigns: (campaignsRes.data || []).map((r) => mapCampaignRow(r as Row)),
-  };
+    if (shopsRes.error) throw new Error(shopsRes.error.message);
+    if (productsRes.error) throw new Error(productsRes.error.message);
+    if (campaignsRes.error) throw new Error(campaignsRes.error.message);
+
+    return {
+      shops: (shopsRes.data || []).map((r) => mapShopRow(r as Row)),
+      products: (productsRes.data || []).map((r) => mapProductRow(r as Row)),
+      campaigns: (campaignsRes.data || []).map((r) => mapCampaignRow(r as Row)),
+    };
+  });
 }
 
 /* ------------------ 2. Order Placement (with Safety Check) ------------------ */
@@ -552,6 +642,7 @@ export interface PlaceOrderApiInput {
   existingOrderCount: number;
   customOrderCode?: string;
   groupOrderId?: string;
+  idempotencyKey?: string;
   customerName: string;
   customerPhone: string;
   customerAddress: string;
@@ -574,16 +665,26 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
     throw new Error('Please enter a valid 10-digit mobile number.');
   }
 
-  // Re-fetch authoritative shop rules, active products, and loyalty balance before writing
-  const [shopRes, productsRes, loyaltyRes] = await Promise.all([
-    supabase
+  const queueDate = getIstQueueDate();
+
+  // Re-fetch authoritative shop rules, active products, loyalty balance, and today's queue count
+  let shopRes = await supabase
+    .from('shops')
+    .select(PUBLIC_SHOP_SELECT)
+    .eq('id', input.shopId)
+    .single();
+  if (shopRes.error && isMissingOptionalShopColumnError(shopRes.error)) {
+    shopRes = await supabase
       .from('shops')
       .select('*, delivery_settings(*), loyalty_settings(*)')
       .eq('id', input.shopId)
-      .single(),
+      .single();
+  }
+
+  const [productsRes, loyaltyRes, todayQueueRes] = await Promise.all([
     supabase
       .from('products')
-      .select('*')
+      .select(PUBLIC_PRODUCT_SELECT)
       .eq('shop_id', input.shopId),
     supabase
       .from('loyalty_accounts')
@@ -591,19 +692,35 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
       .eq('shop_id', input.shopId)
       .eq('customer_phone', normPhone)
       .maybeSingle(),
+    supabase
+      .from('orders')
+      .select('id', { count: 'exact', head: true })
+      .eq('shop_id', input.shopId)
+      .eq('queue_date', queueDate),
   ]);
 
   if (shopRes.error || !shopRes.data) {
     throw new Error(shopRes.error?.message || 'Store not found.');
   }
   const shop = mapShopRow(shopRes.data as Row);
-  if (shop.status !== 'active' || !shop.isOpen) {
-    throw new Error('This store is not accepting new orders right now.');
+  const openStatus = getStoreOpenStatus(shop);
+  if (!openStatus.isOpenNow) {
+    throw new Error(openStatus.bannerText || 'This store is not accepting new orders right now.');
   }
   if (productsRes.error) throw new Error(productsRes.error.message);
 
   const authoritativeProducts = (productsRes.data || []).map((r) => mapProductRow(r as Row));
   const availablePoints = loyaltyRes.data ? toNum((loyaltyRes.data as Row).points_balance, 0) : 0;
+  const activeTodayAhead =
+    !todayQueueRes.error && typeof todayQueueRes.count === 'number'
+      ? todayQueueRes.count
+      : 0;
+  const queuePosition = activeTodayAhead + 1;
+  const estimatedWaitMins = estimateWaitMinutes(
+    activeTodayAhead,
+    shop.deliverySettings.estimatedTimeMinutes,
+    shop.busyModeExtraMins || 0
+  );
 
   const safeTotals = computeSafeOrderTotals({
     authoritativeProducts,
@@ -645,9 +762,14 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
     total_amount: safeTotals.totalAmount,
     notes: input.notes?.trim() || '',
   };
-  const extendedOrderPayload: Record<string, unknown> = input.groupOrderId
-    ? { ...baseOrderPayload, group_order_id: input.groupOrderId }
-    : baseOrderPayload;
+  const extendedOrderPayload: Record<string, unknown> = {
+    ...baseOrderPayload,
+    ...(input.groupOrderId ? { group_order_id: input.groupOrderId } : {}),
+    ...(input.idempotencyKey ? { idempotency_key: input.idempotencyKey } : {}),
+    queue_position: queuePosition,
+    estimated_wait_mins: estimatedWaitMins,
+    queue_date: queueDate,
+  };
 
   let { data: inserted, error: insertError } = await supabase
     .from('orders')
@@ -655,7 +777,19 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
     .select('*')
     .single();
 
-  if (insertError && isMissingGroupOrderColumnError(insertError)) {
+  // Duplicate idempotency key hit — fetch and return the already-created order instead of duplicating
+  if (insertError && insertError.code === '23505' && input.idempotencyKey) {
+    const existingRes = await supabase
+      .from('orders')
+      .select('*')
+      .eq('idempotency_key', input.idempotencyKey)
+      .maybeSingle();
+    if (existingRes.data) {
+      return mapOrderRow(existingRes.data as Row);
+    }
+  }
+
+  if (insertError && isMissingOptionalOrderColumnError(insertError)) {
     ({ data: inserted, error: insertError } = await supabase
       .from('orders')
       .insert(baseOrderPayload)
@@ -671,6 +805,10 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
   return {
     ...mapped,
     groupOrderId: mapped.groupOrderId || input.groupOrderId,
+    idempotencyKey: mapped.idempotencyKey || input.idempotencyKey,
+    queuePosition: mapped.queuePosition || queuePosition,
+    estimatedWaitMins: mapped.estimatedWaitMins || estimatedWaitMins,
+    queueDate: mapped.queueDate || queueDate,
   };
 }
 
@@ -745,6 +883,8 @@ export async function createProductInSupabase(product: Product): Promise<Product
     .select('*')
     .single();
   if (error || !data) throw new Error(error?.message || 'Failed to add product.');
+  invalidateCachePrefix('stores:');
+  invalidateCachePrefix('menu:');
   return mapProductRow(data as Row);
 }
 
@@ -768,6 +908,8 @@ export async function updateProductInSupabase(product: Product): Promise<Product
     .select('*')
     .single();
   if (error || !data) throw new Error(error?.message || 'Failed to update product.');
+  invalidateCachePrefix('stores:');
+  invalidateCachePrefix('menu:');
   return mapProductRow(data as Row);
 }
 
@@ -783,6 +925,8 @@ export async function toggleProductStockInSupabase(
     .select('*')
     .single();
   if (error || !data) throw new Error(error?.message || 'Failed to update stock status.');
+  invalidateCachePrefix('stores:');
+  invalidateCachePrefix('menu:');
   return mapProductRow(data as Row);
 }
 
@@ -790,6 +934,8 @@ export async function deleteProductInSupabase(productId: string): Promise<void> 
   if (!isSupabaseConfigured || !supabase) return;
   const { error } = await supabase.from('products').delete().eq('id', productId);
   if (error) throw new Error(error.message);
+  invalidateCachePrefix('stores:');
+  invalidateCachePrefix('menu:');
 }
 
 export async function updateOrderStatusInSupabase(
@@ -988,6 +1134,13 @@ export async function updateShopProfileInSupabase(shop: Shop): Promise<Shop> {
         ? shop.enableTableOrdering
         : shop.businessType === 'restaurant',
     table_labels: (shop.tableLabels || []).map((l) => sanitizeTableNumber(l)).filter(Boolean),
+    operating_hours: shop.operatingHours || null,
+    is_temporarily_closed: Boolean(shop.isTemporarilyClosed),
+    closure_start_date: shop.closureStartDate || null,
+    closure_end_date: shop.closureEndDate || null,
+    closure_reason: shop.closureReason?.trim() || '',
+    reopen_time_note: shop.reopenTimeNote?.trim() || '',
+    busy_mode_extra_mins: Math.max(0, Math.floor(shop.busyModeExtraMins || 0)),
   };
 
   let { data, error } = await supabase
@@ -1010,9 +1163,25 @@ export async function updateShopProfileInSupabase(shop: Shop): Promise<Shop> {
     updateDeliverySettingsInSupabase(shop.id, shop.deliverySettings),
     updateLoyaltySettingsInSupabase(shop.id, shop.loyaltySettings),
   ]);
+  invalidateCachePrefix('stores:');
+  invalidateCache(`menu:${shop.slug.toLowerCase()}`);
 
+  const mapped = mapShopRow(data as Row);
   return {
-    ...mapShopRow(data as Row),
+    ...mapped,
+    operatingHours: mapped.operatingHours || shop.operatingHours,
+    isTemporarilyClosed:
+      typeof mapped.isTemporarilyClosed === 'boolean'
+        ? mapped.isTemporarilyClosed
+        : shop.isTemporarilyClosed,
+    closureStartDate: mapped.closureStartDate || shop.closureStartDate,
+    closureEndDate: mapped.closureEndDate || shop.closureEndDate,
+    closureReason: mapped.closureReason ?? shop.closureReason,
+    reopenTimeNote: mapped.reopenTimeNote ?? shop.reopenTimeNote,
+    busyModeExtraMins:
+      typeof mapped.busyModeExtraMins === 'number'
+        ? mapped.busyModeExtraMins
+        : shop.busyModeExtraMins,
     deliverySettings: shop.deliverySettings,
     loyaltySettings: shop.loyaltySettings,
   };
@@ -1142,6 +1311,8 @@ export async function createShopInSupabase(shop: Shop): Promise<Shop> {
     updateLoyaltySettingsInSupabase(created.id, shop.loyaltySettings),
   ]);
 
+  invalidateCachePrefix('stores:');
+  invalidateCachePrefix('menu:');
   return {
     ...created,
     deliverySettings: shop.deliverySettings,
@@ -1164,6 +1335,8 @@ export async function deleteShopInSupabase(shopId: string): Promise<void> {
   if (!isSupabaseConfigured || !supabase) return;
   const { error } = await supabase.from('shops').delete().eq('id', shopId);
   if (error) throw new Error(error.message);
+  invalidateCachePrefix('stores:');
+  invalidateCachePrefix('menu:');
 }
 
 export async function createCampaignInSupabase(campaign: Campaign): Promise<Campaign> {

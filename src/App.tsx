@@ -119,6 +119,12 @@ import {
 } from './utils/geo';
 import { resolveSiteSettings } from './utils/siteSettings';
 import {
+  computeNextQueuePosition,
+  estimateWaitMinutes,
+  generateIdempotencyKey,
+  getIstQueueDate,
+} from './utils/orderQueue';
+import {
   buildSubOrderCode,
   generateGroupOrderId,
   groupCartByStore,
@@ -1615,12 +1621,22 @@ function AppContent() {
     loyaltyPointsEarned: number;
     totalAmount: number;
     notes?: string;
+    idempotencyKey?: string;
   }): Promise<Order> => {
     const shop = db.shops.find((s) => s.id === payload.shopId) || db.shops[0];
     const shopOrderCount = db.orders.filter((o) => o.shopId === shop.id).length;
     const normPhone = normalizePhone(payload.customerPhone);
     const initialPaymentStatus: OrderPaymentStatus =
       payload.paymentMethod === 'upi' ? 'pending_verification' : 'cod_pending';
+    const idempotencyKey = payload.idempotencyKey || generateIdempotencyKey();
+
+    // Prevent duplicate local/in-flight orders matching the same idempotency key
+    const existingDuplicate = db.orders.find(
+      (o) => o.idempotencyKey && o.idempotencyKey === idempotencyKey
+    );
+    if (existingDuplicate) {
+      return existingDuplicate;
+    }
 
     // Live Supabase path with server-side authoritative price, fee & loyalty recalculation
     if (isSupabaseConfigured) {
@@ -1628,6 +1644,7 @@ function AppContent() {
         shopId: shop.id,
         shopSlug: shop.slug,
         existingOrderCount: shopOrderCount,
+        idempotencyKey,
         customerName: payload.customerName,
         customerPhone: normPhone,
         customerAddress: payload.customerAddress,
@@ -1651,6 +1668,9 @@ function AppContent() {
       }));
       showToast({
         title: `Order ${savedOrder.orderCode} placed`,
+        description: savedOrder.queuePosition
+          ? `Queue #Q-${String(savedOrder.queuePosition).padStart(2, '0')} · Est. ~${savedOrder.estimatedWaitMins || 20} mins`
+          : undefined,
         variant: 'success',
       });
       return savedOrder;
@@ -1673,8 +1693,16 @@ function AppContent() {
       requestedRedeemPoints: payload.loyaltyPointsRedeemed,
     });
 
-    const nowIso = new Date().toISOString();
+    const now = new Date();
+    const nowIso = now.toISOString();
     const orderCode = generateOrderCode(shop.slug, shopOrderCount);
+    const queueDate = getIstQueueDate(now);
+    const queuePosition = computeNextQueuePosition(db.orders, shop.id, now);
+    const estimatedWaitMins = estimateWaitMinutes(
+      queuePosition - 1,
+      shop.deliverySettings.estimatedTimeMinutes,
+      shop.busyModeExtraMins || 0
+    );
     const newOrder: Order = {
       id: `ord-${Date.now()}`,
       orderCode,
@@ -1696,6 +1724,10 @@ function AppContent() {
       loyaltyPointsEarned: safeTotals.loyaltyPointsEarned,
       totalAmount: safeTotals.totalAmount,
       notes: payload.notes,
+      idempotencyKey,
+      queuePosition,
+      estimatedWaitMins,
+      queueDate,
       createdAt: nowIso,
     };
 
@@ -1796,6 +1828,7 @@ function AppContent() {
           existingOrderCount: db.orders.filter((o) => o.shopId === shop.id).length,
           customOrderCode: subOrderCode,
           groupOrderId,
+          idempotencyKey: generateIdempotencyKey(),
           customerName: input.customerName,
           customerPhone: normPhone,
           customerAddress: input.customerAddress,

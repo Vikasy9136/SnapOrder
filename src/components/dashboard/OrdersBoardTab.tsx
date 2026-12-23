@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, CheckCircle2, MessageCircle, ShieldCheck } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Clock, Flame, MessageCircle, ShieldCheck } from 'lucide-react';
 import type { Order, OrderStatus, Shop } from '../../types';
 import {
   formatINR,
@@ -7,6 +7,7 @@ import {
   getOrderStatusLabel,
   getStorefrontUrl,
 } from '../../utils/commerce';
+import { formatQueueCode, sortOrdersByQueueAndTime } from '../../utils/orderQueue';
 import { getPaymentStatusMeta } from '../../utils/subscriptions';
 import {
   formatTableBadgeLabel,
@@ -25,6 +26,7 @@ interface OrdersBoardTabProps {
   realtimeActive?: boolean;
   onUpdateOrderStatus: (orderId: string, status: OrderStatus) => void;
   onVerifyOrderPayment?: (orderId: string) => void;
+  onUpdateShop?: (shop: Shop) => void;
 }
 
 const BOARD_COLUMNS: OrderStatus[] = ['new', 'preparing', 'out_for_delivery', 'delivered'];
@@ -43,14 +45,13 @@ export const OrdersBoardTab: React.FC<OrdersBoardTabProps> = ({
   realtimeActive = false,
   onUpdateOrderStatus,
   onVerifyOrderPayment,
+  onUpdateShop,
 }) => {
   const [statusFilter, setStatusFilter] = useState<'all' | OrderStatus>('all');
   const [viewMode, setViewMode] = useState<'kanban' | 'list'>('kanban');
+  const busyModeOn = (shop.busyModeExtraMins || 0) > 0;
 
-  const sortedOrders = useMemo(
-    () => [...orders].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
-    [orders]
-  );
+  const sortedOrders = useMemo(() => sortOrdersByQueueAndTime(orders), [orders]);
 
   const visibleOrders = useMemo(
     () =>
@@ -109,9 +110,19 @@ export const OrdersBoardTab: React.FC<OrdersBoardTabProps> = ({
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex items-center flex-wrap gap-1.5">
+              {order.queuePosition && (
+                <span className="inline-flex items-center rounded-md bg-[#111827] px-1.5 py-0.5 font-mono text-[10px] font-bold text-white tabular-nums">
+                  {formatQueueCode(order.queuePosition)}
+                </span>
+              )}
               <span className="font-mono text-xs font-bold text-[#111827] tracking-tight">
                 {order.orderCode}
               </span>
+              {order.estimatedWaitMins && (
+                <span className="inline-flex items-center gap-0.5 rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 tabular-nums">
+                  <Clock className="w-2.5 h-2.5" aria-hidden="true" />~{order.estimatedWaitMins}m
+                </span>
+              )}
               {order.groupOrderId && (
                 <span className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
                   Split · #{order.groupOrderId}
@@ -278,7 +289,28 @@ export const OrdersBoardTab: React.FC<OrdersBoardTabProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {onUpdateShop && (
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateShop({
+                  ...shop,
+                  busyModeExtraMins: busyModeOn ? 0 : 15,
+                })
+              }
+              aria-pressed={busyModeOn}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                busyModeOn
+                  ? 'bg-[#FF6B00] border-[#FF6B00] text-white hover:bg-[#E65A00]'
+                  : 'bg-white border-slate-200 text-slate-700 hover:border-[#FED7AA] hover:text-[#FF6B00]'
+              }`}
+              title="Add 15 minutes to new customer wait-time estimates during peak rush"
+            >
+              <Flame className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              {busyModeOn ? 'Busy Mode ON (+15m)' : 'Busy Mode (+15 min)'}
+            </button>
+          )}
           <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
             <button
               type="button"

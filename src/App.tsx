@@ -55,6 +55,7 @@ import {
   updateShopProfileInSupabase,
   upsertSubscriptionPlanInSupabase,
 } from './services/api';
+import { deductOrRestoreOrderStock } from './services/stockService';
 import {
   assignShopOwnerByEmail,
   fetchSupabasePortalUsers,
@@ -1796,6 +1797,13 @@ function AppContent() {
     }
   };
 
+  const handleSyncProduct = (synced: Product) => {
+    setDb((prev) => ({
+      ...prev,
+      products: prev.products.map((p) => (p.id === synced.id ? synced : p)),
+    }));
+  };
+
   const handleDeleteProduct = (productId: string) => {
     const prevProducts = db.products;
     setDb((prev) => ({
@@ -1820,23 +1828,58 @@ function AppContent() {
 
   const handleUpdateOrderStatus = (orderId: string, status: OrderStatus) => {
     const prevOrders = db.orders;
-    setDb((prev) => ({
-      ...prev,
-      orders: prev.orders.map((o) => (o.id === orderId ? { ...o, status } : o)),
-    }));
+    const prevProducts = db.products;
+    const targetOrder = db.orders.find((o) => o.id === orderId);
+    const shouldRestoreStock =
+      status === 'cancelled' && targetOrder && targetOrder.status !== 'cancelled';
+
+    setDb((prev) => {
+      const nextOrders = prev.orders.map((o) => (o.id === orderId ? { ...o, status } : o));
+      if (!shouldRestoreStock || !targetOrder) {
+        return { ...prev, orders: nextOrders };
+      }
+      const restoreMap = new Map<string, number>();
+      for (const item of targetOrder.items) {
+        restoreMap.set(item.productId, (restoreMap.get(item.productId) || 0) + item.quantity);
+      }
+      const nextProducts = prev.products.map((p) => {
+        const addQty = restoreMap.get(p.id);
+        if (!addQty || !p.trackStock) return p;
+        const nextQty = Math.max(0, Math.floor(Number(p.stockQty ?? 0))) + addQty;
+        return {
+          ...p,
+          stockQty: nextQty,
+          isAvailable: nextQty > 0,
+          inStock: nextQty > 0,
+        };
+      });
+      return { ...prev, orders: nextOrders, products: nextProducts };
+    });
+
     if (isSupabaseConfigured) {
       void updateOrderStatusInSupabase(orderId, status)
-        .then(() => {
-          showToast({ title: 'Order status updated', variant: 'success' });
+        .then(async () => {
+          if (shouldRestoreStock) {
+            await deductOrRestoreOrderStock(orderId, true);
+            showToast({
+              title: 'Order cancelled & stock restored',
+              description: 'Tracked item quantities have been added back to inventory.',
+              variant: 'info',
+            });
+          } else {
+            showToast({ title: 'Order status updated', variant: 'success' });
+          }
         })
         .catch((err) => {
-          setDb((prev) => ({ ...prev, orders: prevOrders }));
+          setDb((prev) => ({ ...prev, orders: prevOrders, products: prevProducts }));
           showToast({
             title: 'Could not update order',
             description: err instanceof Error ? err.message : 'Please try again.',
             variant: 'error',
           });
         });
+    } else if (shouldRestoreStock) {
+      showToast({ title: 'Order cancelled & stock restored', variant: 'info' });
     }
   };
 
@@ -2136,11 +2179,26 @@ function AppContent() {
         notes: payload.notes,
       });
 
+      const deductMap = new Map<string, number>();
+      for (const item of savedOrder.items) {
+        deductMap.set(item.productId, (deductMap.get(item.productId) || 0) + item.quantity);
+      }
       setDb((prev) => ({
         ...prev,
         orders: prev.orders.some((o) => o.id === savedOrder.id)
           ? prev.orders
           : [savedOrder, ...prev.orders],
+        products: prev.products.map((p) => {
+          const subQty = deductMap.get(p.id);
+          if (!subQty || !p.trackStock) return p;
+          const nextQty = Math.max(0, Math.floor(Number(p.stockQty ?? 0)) - subQty);
+          return {
+            ...p,
+            stockQty: nextQty,
+            isAvailable: nextQty === 0 ? false : p.isAvailable ?? p.inStock,
+            inStock: nextQty === 0 ? false : p.inStock,
+          };
+        }),
       }));
       showToast({
         title: `Order ${savedOrder.orderCode} placed`,
@@ -2724,6 +2782,7 @@ function AppContent() {
             onUpdateShop={handleUpdateShop}
             onAddProduct={handleAddProduct}
             onUpdateProduct={handleUpdateProduct}
+            onSyncProduct={handleSyncProduct}
             onDeleteProduct={handleDeleteProduct}
             onUpdateOrderStatus={handleUpdateOrderStatus}
             onVerifyOrderPayment={handleVerifyOrderPayment}

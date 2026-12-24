@@ -38,7 +38,21 @@ import { getStoreOpenStatus, normalizeOperatingHours } from '../utils/storeHours
 import { sanitizeTableNumber } from '../utils/tableOrdering';
 
 const PUBLIC_PRODUCT_SELECT =
+  'id, shop_id, category, name, description, price, unit, image_url, dietary, in_stock, is_available, track_stock, stock_qty, low_stock_threshold, is_bestseller, sort_order, created_at';
+const PUBLIC_PRODUCT_SELECT_LEGACY =
   'id, shop_id, category, name, description, price, unit, image_url, dietary, in_stock, is_bestseller, sort_order, created_at';
+
+function isMissingOptionalProductColumnError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  const msg = (error.message || '').toLowerCase();
+  return (
+    (error.code === '42703' || error.code === 'PGRST204' || msg.includes('column')) &&
+    (msg.includes('track_stock') ||
+      msg.includes('stock_qty') ||
+      msg.includes('low_stock_threshold') ||
+      msg.includes('is_available'))
+  );
+}
 const PUBLIC_CAMPAIGN_SELECT =
   'id, shop_id, shop_slug, shop_name, title, subtitle, label, cta_text, accent_color, image_url, billing_type, amount_charged, payment_status, duration_days, start_date, end_date, is_active, sort_order, created_at';
 const PUBLIC_OFFER_SELECT =
@@ -274,6 +288,19 @@ export function mapShopRow(
 }
 
 export function mapProductRow(row: Row): Product {
+  const hasStockCols =
+    row.track_stock !== undefined ||
+    row.stock_qty !== undefined ||
+    row.is_available !== undefined;
+  const trackStock = Boolean(row.track_stock);
+  const stockQty = Math.max(0, Math.floor(toNum(row.stock_qty, 0)));
+  const lowStockThreshold = Math.max(0, Math.floor(toNum(row.low_stock_threshold, 5)));
+  const baseInStock = Boolean(row.in_stock);
+  const isAvailable =
+    row.is_available !== undefined ? Boolean(row.is_available) : baseInStock;
+  const effectiveInStock =
+    hasStockCols && trackStock ? isAvailable && stockQty > 0 : isAvailable && baseInStock;
+
   return {
     id: String(row.id || ''),
     shopId: String(row.shop_id || ''),
@@ -285,7 +312,11 @@ export function mapProductRow(row: Row): Product {
     imageUrl: row.image_url ? String(row.image_url) : undefined,
     dietary:
       row.dietary === 'veg' || row.dietary === 'non_veg' ? row.dietary : 'na',
-    inStock: Boolean(row.in_stock),
+    inStock: effectiveInStock,
+    isAvailable: effectiveInStock,
+    trackStock: hasStockCols ? trackStock : false,
+    stockQty: hasStockCols ? stockQty : 0,
+    lowStockThreshold,
     isBestseller: Boolean(row.is_bestseller),
   };
 }
@@ -513,6 +544,15 @@ export function computeSafeOrderTotals(input: SafeOrderInput): SafeOrderTotals {
     if (!product.inStock) {
       throw new Error(`"${product.name}" is currently out of stock.`);
     }
+    if (product.trackStock) {
+      const avail = Math.max(0, Math.floor(Number(product.stockQty ?? 0)));
+      if (avail <= 0) {
+        throw new Error(`"${product.name}" is currently out of stock.`);
+      }
+      if (qty > avail) {
+        throw new Error(`Only ${avail} left in stock for "${product.name}".`);
+      }
+    }
     const unitPrice = Math.max(0, product.price);
     subtotal += unitPrice * qty;
     items.push({
@@ -612,12 +652,25 @@ export async function fetchStorefrontBySlug(
         .eq('is_active', true),
     ]);
 
-    if (productsRes.error) throw new Error(productsRes.error.message);
+    let productsData: unknown[] | null = productsRes.data;
+    let productsError = productsRes.error;
+    if (productsError && isMissingOptionalProductColumnError(productsError)) {
+      const legacyRes = await sb
+        .from('products')
+        .select(PUBLIC_PRODUCT_SELECT_LEGACY)
+        .eq('shop_id', shop.id)
+        .order('sort_order', { ascending: true })
+        .order('created_at', { ascending: false });
+      productsData = legacyRes.data;
+      productsError = legacyRes.error;
+    }
+
+    if (productsError) throw new Error(productsError.message);
     if (offersRes.error) throw new Error(offersRes.error.message);
 
     return {
       shop,
-      products: (productsRes.data || []).map((r) => mapProductRow(r as Row)),
+      products: (productsData || []).map((r) => mapProductRow(r as Row)),
       offers: (offersRes.data || []).map((r) => mapOfferRow(r as Row)),
     };
   });
@@ -653,14 +706,24 @@ export async function fetchPublicDirectory(options?: { bypassCache?: boolean }):
       sb.from('products').select(PUBLIC_PRODUCT_SELECT).order('sort_order', { ascending: true }),
       sb.from('campaigns').select(PUBLIC_CAMPAIGN_SELECT).order('sort_order', { ascending: true }),
     ]);
+    let productsData: unknown[] | null = productsRes.data;
+    let productsError = productsRes.error;
+    if (productsError && isMissingOptionalProductColumnError(productsError)) {
+      const legacyRes = await sb
+        .from('products')
+        .select(PUBLIC_PRODUCT_SELECT_LEGACY)
+        .order('sort_order', { ascending: true });
+      productsData = legacyRes.data;
+      productsError = legacyRes.error;
+    }
 
     if (shopsRes.error) throw new Error(shopsRes.error.message);
-    if (productsRes.error) throw new Error(productsRes.error.message);
+    if (productsError) throw new Error(productsError.message);
     if (campaignsRes.error) throw new Error(campaignsRes.error.message);
 
     return {
       shops: (shopsRes.data || []).map((r) => mapShopRow(r as Row)),
-      products: (productsRes.data || []).map((r) => mapProductRow(r as Row)),
+      products: (productsData || []).map((r) => mapProductRow(r as Row)),
       campaigns: (campaignsRes.data || []).map((r) => mapCampaignRow(r as Row)),
     };
   });
@@ -731,6 +794,17 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
       .eq('queue_date', queueDate),
   ]);
 
+  let productsData: unknown[] | null = productsRes.data;
+  let productsError = productsRes.error;
+  if (productsError && isMissingOptionalProductColumnError(productsError)) {
+    const legacyRes = await supabase
+      .from('products')
+      .select(PUBLIC_PRODUCT_SELECT_LEGACY)
+      .eq('shop_id', input.shopId);
+    productsData = legacyRes.data;
+    productsError = legacyRes.error;
+  }
+
   if (shopRes.error || !shopRes.data) {
     throw new Error(shopRes.error?.message || 'Store not found.');
   }
@@ -739,9 +813,9 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
   if (!openStatus.isOpenNow) {
     throw new Error(openStatus.bannerText || 'This store is not accepting new orders right now.');
   }
-  if (productsRes.error) throw new Error(productsRes.error.message);
+  if (productsError) throw new Error(productsError.message);
 
-  const authoritativeProducts = (productsRes.data || []).map((r) => mapProductRow(r as Row));
+  const authoritativeProducts = (productsData || []).map((r) => mapProductRow(r as Row));
   const availablePoints = loyaltyRes.data ? toNum((loyaltyRes.data as Row).points_balance, 0) : 0;
   const activeTodayAhead =
     !todayQueueRes.error && typeof todayQueueRes.count === 'number'
@@ -834,6 +908,12 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
   }
 
   const mapped = mapOrderRow(inserted as Row);
+  // Atomically deduct stock via Postgres RPC (safe & non-blocking if migration not run yet)
+  if (isUuid(mapped.id)) {
+    void supabase.rpc('deduct_order_stock', { p_order_id: mapped.id, p_restore: false });
+  }
+  invalidateCachePrefix('stores:');
+  invalidateCachePrefix('menu:');
   return {
     ...mapped,
     groupOrderId: mapped.groupOrderId || input.groupOrderId,
@@ -895,7 +975,12 @@ export async function fetchOwnerShopData(shopId: string): Promise<{
 
 export async function createProductInSupabase(product: Product): Promise<Product> {
   if (!isSupabaseConfigured || !supabase) return product;
-  const payload: Record<string, unknown> = {
+  const trackStock = Boolean(product.trackStock);
+  const stockQty = Math.max(0, Math.floor(Number(product.stockQty ?? 0)));
+  const lowStockThreshold = Math.max(0, Math.floor(Number(product.lowStockThreshold ?? 5)));
+  const effectiveAvailable = trackStock ? stockQty > 0 && product.inStock : product.inStock;
+
+  const basePayload: Record<string, unknown> = {
     shop_id: product.shopId,
     category: product.category,
     name: product.name,
@@ -904,16 +989,31 @@ export async function createProductInSupabase(product: Product): Promise<Product
     unit: product.unit,
     image_url: product.imageUrl || null,
     dietary: product.dietary,
-    in_stock: product.inStock,
+    in_stock: effectiveAvailable,
     is_bestseller: Boolean(product.isBestseller),
   };
-  if (isUuid(product.id)) payload.id = product.id;
+  if (isUuid(product.id)) basePayload.id = product.id;
 
-  const { data, error } = await supabase
+  const extendedPayload: Record<string, unknown> = {
+    ...basePayload,
+    track_stock: trackStock,
+    stock_qty: stockQty,
+    low_stock_threshold: lowStockThreshold,
+    is_available: effectiveAvailable,
+  };
+
+  let { data, error } = await supabase
     .from('products')
-    .insert(payload)
+    .insert(extendedPayload)
     .select('*')
     .single();
+  if (error && isMissingOptionalProductColumnError(error)) {
+    ({ data, error } = await supabase
+      .from('products')
+      .insert(basePayload)
+      .select('*')
+      .single());
+  }
   if (error || !data) throw new Error(error?.message || 'Failed to add product.');
   invalidateCachePrefix('stores:');
   invalidateCachePrefix('menu:');
@@ -922,23 +1022,46 @@ export async function createProductInSupabase(product: Product): Promise<Product
 
 export async function updateProductInSupabase(product: Product): Promise<Product> {
   if (!isSupabaseConfigured || !supabase) return product;
-  const { data, error } = await supabase
+  const trackStock = Boolean(product.trackStock);
+  const stockQty = Math.max(0, Math.floor(Number(product.stockQty ?? 0)));
+  const lowStockThreshold = Math.max(0, Math.floor(Number(product.lowStockThreshold ?? 5)));
+  const effectiveAvailable = trackStock ? stockQty > 0 && product.inStock : product.inStock;
+
+  const baseUpdate: Record<string, unknown> = {
+    category: product.category,
+    name: product.name,
+    description: product.description,
+    price: product.price,
+    unit: product.unit,
+    image_url: product.imageUrl || null,
+    dietary: product.dietary,
+    in_stock: effectiveAvailable,
+    is_bestseller: Boolean(product.isBestseller),
+    updated_at: new Date().toISOString(),
+  };
+
+  const extendedUpdate: Record<string, unknown> = {
+    ...baseUpdate,
+    track_stock: trackStock,
+    stock_qty: stockQty,
+    low_stock_threshold: lowStockThreshold,
+    is_available: effectiveAvailable,
+  };
+
+  let { data, error } = await supabase
     .from('products')
-    .update({
-      category: product.category,
-      name: product.name,
-      description: product.description,
-      price: product.price,
-      unit: product.unit,
-      image_url: product.imageUrl || null,
-      dietary: product.dietary,
-      in_stock: product.inStock,
-      is_bestseller: Boolean(product.isBestseller),
-      updated_at: new Date().toISOString(),
-    })
+    .update(extendedUpdate)
     .eq('id', product.id)
     .select('*')
     .single();
+  if (error && isMissingOptionalProductColumnError(error)) {
+    ({ data, error } = await supabase
+      .from('products')
+      .update(baseUpdate)
+      .eq('id', product.id)
+      .select('*')
+      .single());
+  }
   if (error || !data) throw new Error(error?.message || 'Failed to update product.');
   invalidateCachePrefix('stores:');
   invalidateCachePrefix('menu:');
@@ -950,12 +1073,20 @@ export async function toggleProductStockInSupabase(
   inStock: boolean
 ): Promise<Product | null> {
   if (!isSupabaseConfigured || !supabase) return null;
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from('products')
-    .update({ in_stock: inStock, updated_at: new Date().toISOString() })
+    .update({ in_stock: inStock, is_available: inStock, updated_at: new Date().toISOString() })
     .eq('id', productId)
     .select('*')
     .single();
+  if (error && isMissingOptionalProductColumnError(error)) {
+    ({ data, error } = await supabase
+      .from('products')
+      .update({ in_stock: inStock, updated_at: new Date().toISOString() })
+      .eq('id', productId)
+      .select('*')
+      .single());
+  }
   if (error || !data) throw new Error(error?.message || 'Failed to update stock status.');
   invalidateCachePrefix('stores:');
   invalidateCachePrefix('menu:');

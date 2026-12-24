@@ -1,26 +1,27 @@
-// Supabase Edge Function: find-product-image
-// Shared Master Product Image Library backed by Open Food Facts + Supabase Storage.
+// Supabase Edge Function: find-product-image (deployed as `bright-worker`)
+// 4-Tier Free Multi-Source Product Image Matcher + Permanent Supabase Storage Cache
 //
-// FLOW:
-//   1. Check `public.master_product_images` cache first by `normalized_key`.
-//      On hit: increment `usage_count` and return immediately (zero external calls).
-//   2. On cache miss: query free Open Food Facts search API with strict brand matching.
-//      Download winning image server-side (allowlisted HTTPS Open Food Facts hosts only),
-//      upload permanently to Supabase Storage (`product-images/master/{slug}.{ext}`),
-//      insert row into `master_product_images`, and return permanent public URL.
-//   3. Graceful fallback if no exact brand-matched image is found.
+// PIPELINE:
+//   Tier 1 — Local Cache First (`public.master_product_images`, zero external calls)
+//   Tier 2 — Open Food Facts India (`in.openfoodfacts.org`) + Global (`world.openfoodfacts.org`)
+//            with automatic simplified-keyword retry & strict brand matching.
+//   Tier 3 — Wikimedia Commons / Wikipedia Free PageImages API fallback
+//            (fresh food, dishes, vegetables, fruits).
+//   Tier 4 — Server-side download (allowlisted HTTPS hosts only), permanent upload to
+//            `product-images/master/{slugified-key}.{ext}`, DB row insert.
 //
 // SECURITY:
 //   - SUPABASE_SERVICE_ROLE_KEY & ALLOWED_ORIGINS read from Deno.env secrets only.
-//   - Caller MUST present a valid authenticated Supabase JWT (store owner or admin).
-//   - Strict HTTPS host allowlist (`openfoodfacts.org` / `openfoodfacts.net`) on downloads,
-//     no cross-host redirects, MIME allowlist (`image/jpeg|png|webp`), 5 MB max size.
+//   - Requires authenticated Supabase user JWT (store owner or admin).
+//   - Strict HTTPS allowlist on remote downloads (openfoodfacts.org/.net & wikimedia.org/wikipedia.org),
+//     manual redirect host check, MIME allowlist (jpeg/png/webp), 5 MB limit.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const BUCKET_NAME = 'product-images';
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 const FALLBACK_MESSAGE = 'No exact free match found. Please upload a photo.';
+const USER_AGENT = 'SnapOrder/1.0 (+https://snaporder.ai.studio)';
 
 const NOISE_WORDS = new Set([
   'the',
@@ -41,7 +42,13 @@ interface OpenFoodFactsCandidate {
   product_name?: string;
   brands?: string;
   image_front_url?: string;
+  image_front_small_url?: string;
   image_url?: string;
+}
+
+interface WikiPage {
+  title?: string;
+  thumbnail?: { source?: string; width?: number; height?: number };
 }
 
 function safeUrl(raw: unknown, fallback: string): string {
@@ -138,7 +145,7 @@ function slugifyProductKey(normalizedKey: string): string {
   return stem || 'product-image';
 }
 
-function isAllowedOpenFoodFactsImageUrl(rawUrl: string): boolean {
+function isAllowedRemoteImageUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl.trim());
     if (parsed.protocol !== 'https:') return false;
@@ -147,7 +154,9 @@ function isAllowedOpenFoodFactsImageUrl(rawUrl: string): boolean {
       host === 'openfoodfacts.org' ||
       host.endsWith('.openfoodfacts.org') ||
       host === 'openfoodfacts.net' ||
-      host.endsWith('.openfoodfacts.net')
+      host.endsWith('.openfoodfacts.net') ||
+      host === 'upload.wikimedia.org' ||
+      host === 'commons.wikimedia.org'
     );
   } catch {
     return false;
@@ -165,7 +174,19 @@ function extractSizeTokens(input: string): string[] {
   return normalized.match(/\b\d+(?:ml|l|g|kg)\b/g) || [];
 }
 
-function pickBestCandidate(
+/**
+ * Strips pack sizes & extra modifiers to form a concise retry query (brand + core noun).
+ */
+function buildSimplifiedQuery(productName: string, brand?: string | null): string {
+  const stripped = buildNormalizedProductKey(productName, brand)
+    .replace(/\b\d+(?:ml|l|g|kg|pcs?|pack|tab|tabs|cap|caps)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const tokens = stripped.split(' ').filter((t) => t.length >= 2 && !NOISE_WORDS.has(t));
+  return tokens.slice(0, 3).join(' ');
+}
+
+function pickBestOffCandidate(
   candidates: OpenFoodFactsCandidate[],
   params: { productName: string; brand?: string | null }
 ): { imageUrl: string; candidate: OpenFoodFactsCandidate; score: number } | null {
@@ -180,8 +201,13 @@ function pickBestCandidate(
   if (queryTokens.length === 0) return null;
 
   for (const candidate of candidates) {
-    const rawImage = (candidate.image_front_url || candidate.image_url || '').trim();
-    if (!rawImage || !isAllowedOpenFoodFactsImageUrl(rawImage)) continue;
+    const rawImage = (
+      candidate.image_front_url ||
+      candidate.image_front_small_url ||
+      candidate.image_url ||
+      ''
+    ).trim();
+    if (!rawImage || !isAllowedRemoteImageUrl(rawImage)) continue;
 
     const candidateName = String(candidate.product_name || '').trim();
     const candidateBrands = String(candidate.brands || '').trim();
@@ -199,6 +225,7 @@ function pickBestCandidate(
         (tok) => candidateBrandTokens.has(tok) || candidateTokens.has(tok)
       );
 
+    // Strictly reject conflicting company/brand when brand is specified
     if (explicitBrandTokens.length > 0 && !brandMatched) continue;
 
     let score = brandMatched ? 50 : 0;
@@ -218,21 +245,26 @@ function pickBestCandidate(
     if (explicitBrandTokens.length === 0) {
       const firstToken = queryTokens[0];
       if (queryTokens.length >= 2 && firstToken && !candidateTokens.has(firstToken)) continue;
-      if (overlapRatio < 0.6) continue;
-    } else if (overlapRatio < 0.5) {
+      if (overlapRatio < 0.5) continue;
+    } else if (overlapRatio < 0.45) {
       continue;
     }
 
     const candSizes = extractSizeTokens(candidateCombined);
     if (querySizes.length > 0 && candSizes.length > 0) {
-      score += querySizes.some((s) => candSizes.includes(s)) ? 15 : -8;
+      score += querySizes.some((s) => candSizes.includes(s)) ? 15 : -6;
     }
 
-    if (candidate.image_front_url && isAllowedOpenFoodFactsImageUrl(candidate.image_front_url)) {
-      score += 10;
+    if (candidate.image_front_url && isAllowedRemoteImageUrl(candidate.image_front_url)) {
+      score += 12;
+    } else if (
+      candidate.image_front_small_url &&
+      isAllowedRemoteImageUrl(candidate.image_front_small_url)
+    ) {
+      score += 6;
     }
 
-    const minThreshold = explicitBrandTokens.length > 0 ? 68 : 45;
+    const minThreshold = explicitBrandTokens.length > 0 ? 64 : 42;
     if (score < minThreshold) continue;
 
     if (!best || score > best.score) {
@@ -243,6 +275,111 @@ function pickBestCandidate(
   return best;
 }
 
+async function queryOpenFoodFacts(
+  host: 'in.openfoodfacts.org' | 'world.openfoodfacts.org',
+  searchTerms: string
+): Promise<OpenFoodFactsCandidate[]> {
+  if (!searchTerms.trim()) return [];
+  const offUrl = new URL(`https://${host}/cgi/search.pl`);
+  offUrl.searchParams.set('search_terms', searchTerms);
+  offUrl.searchParams.set('search_simple', '1');
+  offUrl.searchParams.set('action', 'process');
+  offUrl.searchParams.set('json', '1');
+  offUrl.searchParams.set('page_size', '12');
+  offUrl.searchParams.set(
+    'fields',
+    'product_name,brands,image_front_url,image_front_small_url,image_url'
+  );
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9000);
+  try {
+    const res = await fetch(offUrl.toString(), {
+      method: 'GET',
+      signal: controller.signal,
+      headers: {
+        'User-Agent': USER_AGENT,
+        Accept: 'application/json',
+      },
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { products?: OpenFoodFactsCandidate[] };
+    return Array.isArray(data?.products) ? data.products : [];
+  } catch (err) {
+    console.error(`[OFF_${host.toUpperCase()}_ERROR]`, err instanceof Error ? err.message : String(err));
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function queryWikipediaImage(searchTerms: string): Promise<{ imageUrl: string; title: string } | null> {
+  const cleanQuery = searchTerms
+    .replace(/\b\d+(?:ml|l|g|kg|pcs?|pack|tab|tabs|cap|caps)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleanQuery) return null;
+
+  const wikiUrl = new URL('https://en.wikipedia.org/w/api.php');
+  wikiUrl.searchParams.set('action', 'query');
+  wikiUrl.searchParams.set('generator', 'search');
+  wikiUrl.searchParams.set('gsrsearch', cleanQuery);
+  wikiUrl.searchParams.set('gsrlimit', '5');
+  wikiUrl.searchParams.set('prop', 'pageimages');
+  wikiUrl.searchParams.set('pithumbsize', '500');
+  wikiUrl.searchParams.set('format', 'json');
+  wikiUrl.searchParams.set('origin', '*');
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(wikiUrl.toString(), {
+      method: 'GET',
+      signal: controller.signal,
+      headers: {
+        'User-Agent': USER_AGENT,
+        Accept: 'application/json',
+      },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { query?: { pages?: Record<string, WikiPage> } };
+    const pages = Object.values(data?.query?.pages || {});
+    const queryTokens = tokenizeSignificant(cleanQuery);
+
+    let best: { imageUrl: string; title: string; score: number } | null = null;
+    for (const page of pages) {
+      const thumbUrl = String(page.thumbnail?.source || '').trim();
+      const title = String(page.title || '').trim();
+      if (!thumbUrl || !title || !isAllowedRemoteImageUrl(thumbUrl)) continue;
+      // Avoid vector/SVG logos or tiny icons
+      if (/\.svg(\?|$)/i.test(thumbUrl) || /logo|flag|icon|map|seal/i.test(thumbUrl)) continue;
+
+      const titleTokens = new Set(tokenizeSignificant(title));
+      let matches = 0;
+      for (const tok of queryTokens) {
+        if (titleTokens.has(tok)) matches += 1;
+      }
+      if (queryTokens.length > 0 && matches === 0) continue;
+
+      const w = Number(page.thumbnail?.width || 0);
+      const h = Number(page.thumbnail?.height || 0);
+      const sizeBonus = w >= 200 && h >= 150 ? 15 : 0;
+      const score = matches * 25 + sizeBonus;
+
+      if (!best || score > best.score) {
+        best = { imageUrl: thumbUrl, title, score };
+      }
+    }
+
+    return best ? { imageUrl: best.imageUrl, title: best.title } : null;
+  } catch (err) {
+    console.error('[WIKIPEDIA_FETCH_ERROR]', err instanceof Error ? err.message : String(err));
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchAllowlistedImage(url: string): Promise<{
   bytes: Uint8Array;
   contentType: string;
@@ -250,7 +387,7 @@ async function fetchAllowlistedImage(url: string): Promise<{
 }> {
   let currentUrl = url;
   for (let hop = 0; hop < 3; hop += 1) {
-    if (!isAllowedOpenFoodFactsImageUrl(currentUrl)) {
+    if (!isAllowedRemoteImageUrl(currentUrl)) {
       throw new Error('Blocked non-allowlisted image host.');
     }
 
@@ -263,7 +400,7 @@ async function fetchAllowlistedImage(url: string): Promise<{
         redirect: 'manual',
         signal: controller.signal,
         headers: {
-          'User-Agent': 'SnapOrder-ImageCache/1.0 (+https://snaporder.ai.studio)',
+          'User-Agent': USER_AGENT,
           Accept: 'image/jpeg,image/png,image/webp',
         },
       });
@@ -342,7 +479,11 @@ Deno.serve(async (req: Request) => {
     return new Response('ok', { status: 200, headers: corsHeaders });
   }
   if (req.method !== 'POST') {
-    return jsonResponse({ found: false, cached: false, imageUrl: null, message: 'Method not allowed.' }, 405, corsHeaders);
+    return jsonResponse(
+      { found: false, cached: false, imageUrl: null, message: 'Method not allowed.' },
+      405,
+      corsHeaders
+    );
   }
 
   try {
@@ -363,7 +504,6 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Require an authenticated caller (store owner or admin) so external lookup & storage stay protected
     const authHeader = req.headers.get('Authorization') || '';
     if (!authHeader.toLowerCase().startsWith('bearer ')) {
       return jsonResponse(
@@ -415,20 +555,15 @@ Deno.serve(async (req: Request) => {
     });
 
     // ------------------------------------------------------------------
-    // STEP 1: Local Shared Cache First (Zero External Calls)
+    // TIER 1: Local Shared Cache First (Zero External Calls)
     // ------------------------------------------------------------------
-    const { data: cachedRow, error: cacheErr } = await admin
+    const { data: cachedRow } = await admin
       .from('master_product_images')
-      .select('id, image_url, source, usage_count, is_verified, brand, product_name')
+      .select('id, image_url, source, usage_count, is_verified')
       .eq('normalized_key', normalizedKey)
       .maybeSingle();
 
-    if (cacheErr) {
-      console.error('[PRODUCT_IMAGE_CACHE_ERROR]', cacheErr.message);
-    }
-
     if (cachedRow?.image_url) {
-      // Increment usage_count atomically via RPC (fallback to direct update)
       try {
         const { error: rpcErr } = await admin.rpc('increment_master_product_image_usage', {
           p_id: cachedRow.id,
@@ -440,7 +575,7 @@ Deno.serve(async (req: Request) => {
             .eq('id', cachedRow.id);
         }
       } catch {
-        // Non-fatal counter increment
+        // non-fatal counter update
       }
 
       return jsonResponse(
@@ -457,118 +592,78 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Optional cache-only probe (used on blur so typing never spams external APIs)
     if (body.cacheOnly) {
       return jsonResponse(
-        {
-          found: false,
-          cached: false,
-          imageUrl: null,
-          normalizedKey,
-          message: FALLBACK_MESSAGE,
-        },
+        { found: false, cached: false, imageUrl: null, normalizedKey, message: FALLBACK_MESSAGE },
         200,
         corsHeaders
       );
     }
 
     // ------------------------------------------------------------------
-    // STEP 2: Free Open Food Facts Search (Cache Miss Only)
+    // TIER 2: Open Food Facts India + Global (with simplified keyword retry)
     // ------------------------------------------------------------------
-    const searchTerms = normalizedKey;
-    const offUrl = new URL('https://world.openfoodfacts.org/cgi/search.pl');
-    offUrl.searchParams.set('search_terms', searchTerms);
-    offUrl.searchParams.set('search_simple', '1');
-    offUrl.searchParams.set('action', 'process');
-    offUrl.searchParams.set('json', '1');
-    offUrl.searchParams.set('page_size', '8');
-    offUrl.searchParams.set('fields', 'product_name,brands,image_front_url,image_url');
+    const simplified = buildSimplifiedQuery(productName, brand);
+    let winningUrl: string | null = null;
+    let winningSource: 'open_food_facts' | 'wikimedia' = 'open_food_facts';
+    let resolvedBrand: string | null = brand;
 
-    const offController = new AbortController();
-    const offTimer = setTimeout(() => offController.abort(), 12000);
-    let products: OpenFoodFactsCandidate[] = [];
-    try {
-      const offRes = await fetch(offUrl.toString(), {
-        method: 'GET',
-        signal: offController.signal,
-        headers: {
-          'User-Agent': 'SnapOrder-ImageFinder/1.0 (+https://snaporder.ai.studio)',
-          Accept: 'application/json',
-        },
-      });
-      if (!offRes.ok) {
-        console.error('[OPEN_FOOD_FACTS_HTTP_ERROR]', offRes.status);
-        return jsonResponse(
-          {
-            found: false,
-            cached: false,
-            imageUrl: null,
-            normalizedKey,
-            message: FALLBACK_MESSAGE,
-          },
-          200,
-          corsHeaders
-        );
+    const searchQueries = Array.from(new Set([normalizedKey, simplified].filter((q) => q.length >= 2)));
+
+    for (const query of searchQueries) {
+      // Try India catalog first, then Global
+      for (const host of ['in.openfoodfacts.org', 'world.openfoodfacts.org'] as const) {
+        const candidates = await queryOpenFoodFacts(host, query);
+        const winner = pickBestOffCandidate(candidates, { productName, brand });
+        if (winner) {
+          winningUrl = winner.imageUrl;
+          winningSource = 'open_food_facts';
+          resolvedBrand =
+            brand || String(winner.candidate.brands || '').split(',')[0]?.trim() || null;
+          break;
+        }
       }
-      const offJson = (await offRes.json()) as { products?: OpenFoodFactsCandidate[] };
-      products = Array.isArray(offJson?.products) ? offJson.products : [];
-    } catch (err) {
-      console.error(
-        '[OPEN_FOOD_FACTS_FETCH_ERROR]',
-        err instanceof Error ? err.message : String(err)
-      );
-      return jsonResponse(
-        {
-          found: false,
-          cached: false,
-          imageUrl: null,
-          normalizedKey,
-          message: FALLBACK_MESSAGE,
-        },
-        200,
-        corsHeaders
-      );
-    } finally {
-      clearTimeout(offTimer);
+      if (winningUrl) break;
     }
 
-    const winner = pickBestCandidate(products, { productName, brand });
-    if (!winner) {
+    // ------------------------------------------------------------------
+    // TIER 3: Wikimedia Commons / Wikipedia Free Fallback (Fresh Food & Dishes)
+    // ------------------------------------------------------------------
+    if (!winningUrl) {
+      // For branded packaged items, prefer exact name without forcing wrong-brand Wiki pages
+      const wikiCandidate = await queryWikipediaImage(simplified || normalizedKey);
+      if (wikiCandidate) {
+        winningUrl = wikiCandidate.imageUrl;
+        winningSource = 'wikimedia';
+      }
+    }
+
+    if (!winningUrl) {
       return jsonResponse(
-        {
-          found: false,
-          cached: false,
-          imageUrl: null,
-          normalizedKey,
-          message: FALLBACK_MESSAGE,
-        },
+        { found: false, cached: false, imageUrl: null, normalizedKey, message: FALLBACK_MESSAGE },
         200,
         corsHeaders
       );
     }
 
-    // Download winning image bytes server-side & upload permanently to Supabase Storage
-    const downloaded = await fetchAllowlistedImage(winner.imageUrl);
+    // ------------------------------------------------------------------
+    // TIER 4: Permanent Supabase Storage Caching
+    // ------------------------------------------------------------------
+    const downloaded = await fetchAllowlistedImage(winningUrl);
     const storagePath = `master/${slugifyProductKey(normalizedKey)}.${downloaded.ext}`;
 
     const { error: uploadErr } = await admin.storage
       .from(BUCKET_NAME)
       .upload(storagePath, downloaded.bytes, {
         contentType: downloaded.contentType,
-        cacheControl: '31536000', // 1 year immutable cache
+        cacheControl: '31536000',
         upsert: true,
       });
 
     if (uploadErr) {
       console.error('[PRODUCT_IMAGE_UPLOAD_ERROR]', uploadErr.message);
       return jsonResponse(
-        {
-          found: false,
-          cached: false,
-          imageUrl: null,
-          normalizedKey,
-          message: FALLBACK_MESSAGE,
-        },
+        { found: false, cached: false, imageUrl: null, normalizedKey, message: FALLBACK_MESSAGE },
         200,
         corsHeaders
       );
@@ -578,20 +673,11 @@ Deno.serve(async (req: Request) => {
     const permanentUrl = pubData?.publicUrl || '';
     if (!permanentUrl) {
       return jsonResponse(
-        {
-          found: false,
-          cached: false,
-          imageUrl: null,
-          normalizedKey,
-          message: FALLBACK_MESSAGE,
-        },
+        { found: false, cached: false, imageUrl: null, normalizedKey, message: FALLBACK_MESSAGE },
         200,
         corsHeaders
       );
     }
-
-    const resolvedBrand =
-      brand || String(winner.candidate.brands || '').split(',')[0]?.trim() || null;
 
     const { data: inserted, error: insertErr } = await admin
       .from('master_product_images')
@@ -600,18 +686,18 @@ Deno.serve(async (req: Request) => {
         brand: resolvedBrand,
         product_name: productName,
         image_url: permanentUrl,
-        source: 'open_food_facts',
+        source: winningSource,
         is_verified: false,
         usage_count: 1,
       })
-      .select('image_url, source, normalized_key')
+      .select('image_url, source')
       .maybeSingle();
 
     if (insertErr) {
-      // Handle race condition where another store cached the exact same key moments earlier
+      // Handle race condition cleanly
       const { data: raced } = await admin
         .from('master_product_images')
-        .select('image_url, source, normalized_key')
+        .select('image_url, source')
         .eq('normalized_key', normalizedKey)
         .maybeSingle();
       if (raced?.image_url) {
@@ -620,7 +706,7 @@ Deno.serve(async (req: Request) => {
             found: true,
             cached: true,
             imageUrl: String(raced.image_url),
-            source: String(raced.source || 'open_food_facts'),
+            source: String(raced.source || winningSource),
             normalizedKey,
           },
           200,
@@ -635,22 +721,16 @@ Deno.serve(async (req: Request) => {
         found: true,
         cached: false,
         imageUrl: String(inserted?.image_url || permanentUrl),
-        source: 'open_food_facts',
+        source: String(inserted?.source || winningSource),
         normalizedKey,
       },
       200,
       corsHeaders
     );
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Unexpected server error.';
-    console.error('[FIND_PRODUCT_IMAGE_ERROR]', msg);
+    console.error('[FIND_PRODUCT_IMAGE_ERROR]', err instanceof Error ? err.message : String(err));
     return jsonResponse(
-      {
-        found: false,
-        cached: false,
-        imageUrl: null,
-        message: FALLBACK_MESSAGE,
-      },
+      { found: false, cached: false, imageUrl: null, message: FALLBACK_MESSAGE },
       200,
       corsHeaders
     );

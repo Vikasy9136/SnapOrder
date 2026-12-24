@@ -77,6 +77,7 @@ interface OwnerDashboardProps {
   onUpdateShop: (shop: Shop) => void;
   onAddProduct: (product: Product) => void;
   onUpdateProduct: (product: Product) => void;
+  onSyncProduct?: (product: Product) => void;
   onDeleteProduct: (productId: string) => void;
   onUpdateOrderStatus: (orderId: string, status: OrderStatus) => void;
   onVerifyOrderPayment: (orderId: string) => void;
@@ -139,6 +140,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
   onUpdateShop,
   onAddProduct,
   onUpdateProduct,
+  onSyncProduct,
   onDeleteProduct,
   onUpdateOrderStatus,
   onVerifyOrderPayment,
@@ -529,6 +531,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
               products={products}
               onAddProduct={onAddProduct}
               onUpdateProduct={onUpdateProduct}
+              onSyncProduct={onSyncProduct}
               onDeleteProduct={onDeleteProduct}
             />
           )}

@@ -1,5 +1,18 @@
-import React, { useMemo, useState } from 'react';
-import { CheckCircle2, Loader2, Pencil, Plus, Sparkles, Trash2, Upload, X, Zap } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  History,
+  Loader2,
+  Minus,
+  Pencil,
+  Plus,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+  Zap,
+} from 'lucide-react';
 import { uploadMediaFile } from '../../lib/mediaUpload';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import {
@@ -7,16 +20,30 @@ import {
   findProductImage,
   lookupCachedMasterImage,
 } from '../../services/productImageService';
+import { adjustProductStockInSupabase } from '../../services/stockService';
 import type { DietaryType, Product, Shop } from '../../types';
 import { formatINR } from '../../utils/commerce';
+import {
+  detectProductCategory,
+  extractUnitFromProductName,
+  filterAndSortInventoryProducts,
+  generateProductDescription,
+  getCategoryPresets,
+  getStockStatus,
+  UNIT_PRESETS,
+  type StockFilterOption,
+  type StockSortOption,
+} from '../../utils/productHelpers';
 import { DietaryMark, ProductImage } from '../ProductImage';
 import { useToast } from '../Toast';
+import { StockHistoryModal } from './StockHistoryModal';
 
 interface ProductsTabProps {
   shop: Shop;
   products: Product[];
   onAddProduct: (product: Product) => void;
   onUpdateProduct: (product: Product) => void;
+  onSyncProduct?: (product: Product) => void;
   onDeleteProduct: (productId: string) => void;
 }
 
@@ -31,6 +58,9 @@ interface ProductFormState {
   imageUrl: string;
   dietary: DietaryType;
   inStock: boolean;
+  trackStock: boolean;
+  stockQty: string;
+  lowStockThreshold: string;
   isBestseller: boolean;
 }
 
@@ -39,56 +69,206 @@ interface AutoImageStatus {
   message: string;
 }
 
+interface BulkStockModalState {
+  product: Product;
+  mode: 'offline_sale' | 'restock';
+  qty: string;
+  note: string;
+}
+
 export const ProductsTab: React.FC<ProductsTabProps> = ({
   shop,
   products,
   onAddProduct,
   onUpdateProduct,
+  onSyncProduct,
   onDeleteProduct,
 }) => {
   const [categoryFilter, setCategoryFilter] = useState('All');
+  const [stockFilter, setStockFilter] = useState<StockFilterOption>('all');
+  const [sortBy, setSortBy] = useState<StockSortOption>('low_first');
   const [modalOpen, setModalOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [bulkModal, setBulkModal] = useState<BulkStockModalState | null>(null);
+  const [busyStockId, setBusyStockId] = useState<string | null>(null);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [findingImage, setFindingImage] = useState(false);
   const [autoImageStatus, setAutoImageStatus] = useState<AutoImageStatus | null>(null);
+
+  // Manual override flags so 400ms auto-detection never fights user choices
+  const manualCategoryRef = useRef(false);
+  const manualUnitRef = useRef(false);
+  const manualDescRef = useRef(false);
+
   const { showToast } = useToast();
+
+  const defaultCategory =
+    shop.businessType === 'restaurant' ? 'Main Course' : 'Staples & Grains';
+
   const [form, setForm] = useState<ProductFormState>({
     name: '',
     brand: '',
-    category: shop.businessType === 'restaurant' ? 'Signature Curries' : 'Staples & Rice',
+    category: defaultCategory,
     description: '',
     price: '',
-    unit: shop.businessType === 'restaurant' ? 'Serves 1' : '1 kg',
+    unit: shop.businessType === 'restaurant' ? 'Full Plate' : '1 pc',
     imageUrl: '',
     dietary: shop.businessType === 'restaurant' ? 'veg' : 'na',
     inStock: true,
+    trackStock: true,
+    stockQty: '10',
+    lowStockThreshold: '5',
     isBestseller: false,
   });
 
-  const categories = useMemo(() => {
+  const existingCategories = useMemo(() => {
     const set = new Set(products.map((p) => p.category));
-    return ['All', ...Array.from(set)];
+    return Array.from(set);
+  }, [products]);
+
+  const categoryFilterTabs = useMemo(
+    () => ['All', ...existingCategories],
+    [existingCategories]
+  );
+
+  const categoryOptions = useMemo(
+    () => getCategoryPresets(shop.businessType, existingCategories),
+    [shop.businessType, existingCategories]
+  );
+
+  const stockCounts = useMemo(() => {
+    let low = 0;
+    let out = 0;
+    let inStock = 0;
+    for (const p of products) {
+      const s = getStockStatus(p);
+      if (s.kind === 'low_stock') low += 1;
+      else if (s.kind === 'out_of_stock') out += 1;
+      else inStock += 1;
+    }
+    return { all: products.length, low, out, inStock };
   }, [products]);
 
   const filtered = useMemo(
     () =>
-      categoryFilter === 'All'
-        ? products
-        : products.filter((p) => p.category === categoryFilter),
-    [products, categoryFilter]
+      filterAndSortInventoryProducts(products, {
+        categoryFilter,
+        stockFilter,
+        sortBy,
+      }),
+    [products, categoryFilter, stockFilter, sortBy]
   );
 
+  // Debounced (400ms) auto-category, auto-unit extraction, and auto-description
+  useEffect(() => {
+    if (!modalOpen || form.id) return;
+    const name = form.name.trim();
+    if (name.length < 3) return;
+
+    const timer = window.setTimeout(() => {
+      const detectedCat = !manualCategoryRef.current
+        ? detectProductCategory(name, form.brand, shop.businessType)
+        : null;
+      const extractedUnit = !manualUnitRef.current
+        ? extractUnitFromProductName(name)
+        : null;
+
+      setForm((prev) => {
+        const nextCat = detectedCat || prev.category;
+        const nextUnit = extractedUnit || prev.unit;
+        const nextDesc =
+          !manualDescRef.current && nextCat
+            ? generateProductDescription({
+                name: prev.name,
+                brand: prev.brand,
+                category: nextCat,
+                unit: nextUnit,
+                businessType: shop.businessType,
+              })
+            : prev.description;
+
+        if (
+          nextCat === prev.category &&
+          nextUnit === prev.unit &&
+          nextDesc === prev.description
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          category: nextCat,
+          unit: nextUnit,
+          description: nextDesc,
+        };
+      });
+    }, 400);
+
+    return () => window.clearTimeout(timer);
+  }, [form.name, form.brand, form.id, modalOpen, shop.businessType]);
+
+  const applyStockProductUpdate = (updated: Product) => {
+    if (onSyncProduct) {
+      onSyncProduct(updated);
+    } else {
+      onUpdateProduct(updated);
+    }
+  };
+
+  const handleQuickStockChange = async (
+    product: Product,
+    changeQty: number,
+    reason: 'offline_sale' | 'restock',
+    note?: string
+  ) => {
+    setBusyStockId(product.id);
+    try {
+      const res = await adjustProductStockInSupabase({
+        product,
+        changeQty,
+        reason,
+        note,
+      });
+      applyStockProductUpdate(res.product);
+      const status = getStockStatus(res.product);
+      showToast({
+        title:
+          reason === 'offline_sale'
+            ? `${product.name}: ${Math.abs(changeQty)} sold offline`
+            : `${product.name}: +${changeQty} restocked`,
+        description:
+          status.kind === 'out_of_stock'
+            ? 'Marked Out of Stock automatically on storefront.'
+            : `Live stock is now ${res.product.stockQty ?? 0}.`,
+        variant: status.kind === 'out_of_stock' ? 'info' : 'success',
+      });
+    } catch (err) {
+      showToast({
+        title: 'Stock update failed',
+        description: err instanceof Error ? err.message : 'Please try again.',
+        variant: 'error',
+      });
+    } finally {
+      setBusyStockId(null);
+    }
+  };
+
   const openNew = () => {
+    manualCategoryRef.current = false;
+    manualUnitRef.current = false;
+    manualDescRef.current = false;
     setForm({
       name: '',
       brand: '',
-      category: categories[1] || (shop.businessType === 'restaurant' ? 'Mains' : 'Groceries'),
+      category: categoryOptions[0] || defaultCategory,
       description: '',
       price: '',
-      unit: shop.businessType === 'restaurant' ? 'Serves 1' : '1 pc',
+      unit: shop.businessType === 'restaurant' ? 'Full Plate' : '1 pc',
       imageUrl: '',
       dietary: shop.businessType === 'restaurant' ? 'veg' : 'na',
       inStock: true,
+      trackStock: true,
+      stockQty: '10',
+      lowStockThreshold: '5',
       isBestseller: false,
     });
     setAutoImageStatus(null);
@@ -96,10 +276,13 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
   };
 
   const openEdit = (product: Product) => {
+    manualCategoryRef.current = true;
+    manualUnitRef.current = true;
+    manualDescRef.current = Boolean(product.description?.trim());
     setForm({
       id: product.id,
       name: product.name,
-      brand: '',
+      brand: product.brand || '',
       category: product.category,
       description: product.description,
       price: String(product.price),
@@ -107,10 +290,33 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
       imageUrl: product.imageUrl || '',
       dietary: product.dietary,
       inStock: product.inStock,
+      trackStock: Boolean(product.trackStock),
+      stockQty: String(Math.max(0, Math.floor(Number(product.stockQty ?? 0)))),
+      lowStockThreshold: String(Math.max(0, Math.floor(Number(product.lowStockThreshold ?? 5)))),
       isBestseller: !!product.isBestseller,
     });
     setAutoImageStatus(null);
     setModalOpen(true);
+  };
+
+  const handleAutoWriteDescription = () => {
+    if (!form.name.trim()) {
+      showToast({
+        title: 'Enter product name first',
+        description: 'Type an item name to generate a description automatically.',
+        variant: 'info',
+      });
+      return;
+    }
+    manualDescRef.current = false;
+    const desc = generateProductDescription({
+      name: form.name,
+      brand: form.brand,
+      category: form.category,
+      unit: form.unit,
+      businessType: shop.businessType,
+    });
+    setForm((prev) => ({ ...prev, description: desc }));
   };
 
   const handleCacheCheckOnBlur = async () => {
@@ -122,7 +328,9 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
       brand: form.brand,
     });
     if (cached.found && cached.imageUrl) {
-      setForm((prev) => (prev.imageUrl.trim() ? prev : { ...prev, imageUrl: cached.imageUrl || '' }));
+      setForm((prev) =>
+        prev.imageUrl.trim() ? prev : { ...prev, imageUrl: cached.imageUrl || '' }
+      );
       setAutoImageStatus({
         kind: 'cached',
         message: 'Instant match loaded from Shared Library.',
@@ -149,10 +357,15 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
       });
       if (res.found && res.imageUrl) {
         setForm((prev) => ({ ...prev, imageUrl: res.imageUrl || '' }));
+        const sourceLabel =
+          res.source === 'wikimedia' ? 'Wikimedia / Wikipedia' : 'Open Food Facts';
         setAutoImageStatus(
           res.cached
             ? { kind: 'cached', message: 'Instant match from Shared Master Library (cached).' }
-            : { kind: 'fetched', message: 'Exact match found & saved permanently to Storage.' }
+            : {
+                kind: 'fetched',
+                message: `Matched via ${sourceLabel} & saved permanently to Storage.`,
+              }
         );
         showToast({
           title: res.cached ? 'Matched from Shared Library!' : 'Product image found & cached!',
@@ -174,19 +387,28 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
     const numericPrice = Math.max(0, Number(form.price) || 0);
     if (!form.name.trim() || numericPrice <= 0) return;
 
+    const stockQty = Math.max(0, Math.floor(Number(form.stockQty) || 0));
+    const lowStockThreshold = Math.max(0, Math.floor(Number(form.lowStockThreshold) || 5));
+    const effectiveAvailable = form.trackStock ? stockQty > 0 && form.inStock : form.inStock;
+
     if (form.id) {
       const existing = products.find((p) => p.id === form.id);
       if (!existing) return;
       onUpdateProduct({
         ...existing,
         name: form.name.trim(),
+        brand: form.brand.trim() || undefined,
         category: form.category.trim() || 'General',
         description: form.description.trim(),
         price: numericPrice,
         unit: form.unit.trim() || '1 pc',
         imageUrl: form.imageUrl.trim() || undefined,
         dietary: form.dietary,
-        inStock: form.inStock,
+        trackStock: form.trackStock,
+        stockQty,
+        lowStockThreshold,
+        inStock: effectiveAvailable,
+        isAvailable: effectiveAvailable,
         isBestseller: form.isBestseller,
       });
     } else {
@@ -194,43 +416,117 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
         id: `p-${Date.now()}`,
         shopId: shop.id,
         name: form.name.trim(),
+        brand: form.brand.trim() || undefined,
         category: form.category.trim() || 'General',
         description: form.description.trim(),
         price: numericPrice,
         unit: form.unit.trim() || '1 pc',
         imageUrl: form.imageUrl.trim() || undefined,
         dietary: form.dietary,
-        inStock: form.inStock,
+        trackStock: form.trackStock,
+        stockQty,
+        lowStockThreshold,
+        inStock: effectiveAvailable,
+        isAvailable: effectiveAvailable,
         isBestseller: form.isBestseller,
       });
     }
     setModalOpen(false);
   };
 
+  const unitSelectValue = UNIT_PRESETS.includes(form.unit as (typeof UNIT_PRESETS)[number])
+    ? form.unit
+    : 'Custom...';
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold text-slate-900">
-            {shop.businessType === 'restaurant' ? 'Menu Manager' : 'Product Catalog'}
+            {shop.businessType === 'restaurant' ? 'Menu & Inventory Manager' : 'Catalog & Live Stock'}
           </h2>
           <p className="text-sm text-slate-500 mt-0.5">
-            Add items, edit prices, or flip stock status in one tap. Changes reflect immediately in your storefront.
+            Track online &amp; offline stock in 1 tap, auto-match product photos, and keep storefronts accurate.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openNew}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#FF6B00] px-4 py-2 text-xs font-semibold text-white hover:bg-[#E65A00] transition-colors self-start sm:self-auto whitespace-nowrap cursor-pointer"
-        >
-          <Plus className="w-4 h-4" aria-hidden="true" />
-          Add {shop.businessType === 'restaurant' ? 'Dish' : 'Product'}
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => setHistoryOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <History className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+            Stock History
+          </button>
+          <button
+            type="button"
+            onClick={openNew}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#FF6B00] px-4 py-2 text-xs font-semibold text-white hover:bg-[#E65A00] transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <Plus className="w-4 h-4" aria-hidden="true" />
+            Add {shop.businessType === 'restaurant' ? 'Dish' : 'Product'}
+          </button>
+        </div>
+      </div>
+
+      {/* Auto-Sort / Filter Stock Bar */}
+      <div className="bg-white border border-slate-200 rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {(
+            [
+              { id: 'all', label: `All (${stockCounts.all})` },
+              { id: 'low_stock', label: `Low Stock (${stockCounts.low})` },
+              { id: 'out_of_stock', label: `Out of Stock (${stockCounts.out})` },
+              { id: 'in_stock', label: `In Stock (${stockCounts.inStock})` },
+            ] as const
+          ).map((pill) => {
+            const active = stockFilter === pill.id;
+            const activeStyle =
+              pill.id === 'low_stock'
+                ? 'bg-amber-600 text-white border-amber-600'
+                : pill.id === 'out_of_stock'
+                ? 'bg-rose-600 text-white border-rose-600'
+                : pill.id === 'in_stock'
+                ? 'bg-[#0C831F] text-white border-[#0C831F]'
+                : 'bg-slate-900 text-white border-slate-900';
+            return (
+              <button
+                key={pill.id}
+                type="button"
+                onClick={() => setStockFilter(pill.id)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md border whitespace-nowrap cursor-pointer transition-colors ${
+                  active
+                    ? activeStyle
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                {pill.label}
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <label htmlFor="stock-sort" className="text-xs font-semibold text-slate-500 whitespace-nowrap">
+            Sort:
+          </label>
+          <select
+            id="stock-sort"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as StockSortOption)}
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:outline-none focus:border-[#FF6B00]"
+          >
+            <option value="low_first">Low Stock First (Urgent)</option>
+            <option value="out_first">Out of Stock First</option>
+            <option value="highest_first">Highest Stock</option>
+            <option value="category">Category-wise</option>
+            <option value="default">Default Order</option>
+          </select>
+        </div>
       </div>
 
       {/* Category Filter */}
       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-        {categories.map((cat) => (
+        {categoryFilterTabs.map((cat) => (
           <button
             key={cat}
             type="button"
@@ -246,7 +542,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
         ))}
       </div>
 
-      {/* Products Table */}
+      {/* Products & Quick Inventory Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
@@ -255,82 +551,176 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                 <th className="py-3 px-4">Item</th>
                 <th className="py-3 px-4">Category</th>
                 <th className="py-3 px-4 text-right">Price</th>
-                <th className="py-3 px-4">Availability</th>
+                <th className="py-3 px-4">Live Stock &amp; 1-Tap Controls</th>
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filtered.map((product) => (
-                <tr key={product.id} className="hover:bg-slate-50/70">
-                  <td className="py-3 px-4">
-                    <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 rounded-lg overflow-hidden border border-slate-200 shrink-0 bg-slate-50">
-                        <ProductImage
-                          src={product.imageUrl}
-                          alt={product.name}
-                          category={product.category}
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          {shop.businessType === 'restaurant' && <DietaryMark dietary={product.dietary} />}
-                          <span className="font-semibold text-slate-900 truncate">{product.name}</span>
-                        </div>
-                        <div className="text-xs text-slate-500 truncate max-w-xs">{product.unit}</div>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="py-3 px-4 text-slate-600 whitespace-nowrap">{product.category}</td>
-                  <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
-                    {formatINR(product.price)}
-                  </td>
-                  <td className="py-3 px-4 whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => onUpdateProduct({ ...product, inStock: !product.inStock })}
-                      className={`px-3 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
-                        product.inStock
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                          : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
-                      }`}
-                    >
-                      {product.inStock ? 'In Stock' : 'Out of Stock'}
-                    </button>
-                  </td>
-                  <td className="py-3 px-4 text-right">
-                    <div className="inline-flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => openEdit(product)}
-                        className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"
-                        aria-label={`Edit ${product.name}`}
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteProduct(product.id)}
-                        className="p-1.5 rounded-md border border-slate-200 text-slate-500 hover:text-red-600 hover:border-red-200 cursor-pointer"
-                        aria-label={`Delete ${product.name}`}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+              {filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-10 px-4 text-center text-sm text-slate-500">
+                    No items match the selected stock or category filter.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                filtered.map((product) => {
+                  const status = getStockStatus(product);
+                  const isBusy = busyStockId === product.id;
+                  const badgeClass =
+                    status.kind === 'out_of_stock'
+                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                      : status.kind === 'low_stock'
+                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                      : 'bg-emerald-50 text-[#0C831F] border-emerald-200';
+                  return (
+                    <tr key={product.id} className="hover:bg-slate-50/70">
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-3">
+                          <div className="w-12 h-12 rounded-lg overflow-hidden border border-slate-200 shrink-0 bg-slate-50">
+                            <ProductImage
+                              src={product.imageUrl}
+                              alt={product.name}
+                              category={product.category}
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              {shop.businessType === 'restaurant' && (
+                                <DietaryMark dietary={product.dietary} />
+                              )}
+                              <span className="font-semibold text-slate-900 truncate">
+                                {product.name}
+                              </span>
+                            </div>
+                            <div className="text-xs text-slate-500 truncate max-w-xs">
+                              {product.unit}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
+                        {product.category}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                        {formatINR(product.price)}
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="flex flex-col gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateProduct({
+                                  ...product,
+                                  inStock: !product.inStock,
+                                  isAvailable: !product.inStock,
+                                })
+                              }
+                              title="Click to toggle storefront availability"
+                              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold border cursor-pointer ${badgeClass}`}
+                            >
+                              {status.kind === 'low_stock' && (
+                                <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                              )}
+                              {status.label}
+                            </button>
+                          </div>
+                          {/* 1-Tap Quick Stock Bar */}
+                          <div className="flex flex-wrap items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                void handleQuickStockChange(
+                                  product,
+                                  -1,
+                                  'offline_sale',
+                                  'Quick -1 walk-in sale'
+                                )
+                              }
+                              className="inline-flex items-center gap-0.5 rounded border border-orange-200 bg-orange-50 px-2 py-1 text-[11px] font-semibold text-[#C2410C] hover:bg-orange-100 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                              title="Subtract 1 unit for an offline / walk-in sale"
+                            >
+                              {isBusy ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Minus className="w-3 h-3" aria-hidden="true" />
+                              )}
+                              -1 Offline
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                setBulkModal({
+                                  product,
+                                  mode: 'offline_sale',
+                                  qty: '5',
+                                  note: '',
+                                })
+                              }
+                              className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                              title="Deduct bulk offline sale quantity"
+                            >
+                              - Qty
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                setBulkModal({
+                                  product,
+                                  mode: 'restock',
+                                  qty: '10',
+                                  note: '',
+                                })
+                              }
+                              className="inline-flex items-center gap-0.5 rounded border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-[#0C831F] hover:bg-emerald-100 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                              title="Add new stock (auto re-enables item if out of stock)"
+                            >
+                              <Plus className="w-3 h-3" aria-hidden="true" />
+                              Add Stock
+                            </button>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEdit(product)}
+                            className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                            aria-label={`Edit ${product.name}`}
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteProduct(product.id)}
+                            className="p-1.5 rounded-md border border-slate-200 text-slate-500 hover:text-red-600 hover:border-red-200 cursor-pointer"
+                            aria-label={`Delete ${product.name}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
       </div>
 
+      {/* Add / Edit Product Modal */}
       {modalOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-lg max-h-[92vh] overflow-y-auto p-6">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="text-lg font-bold text-slate-900">
                 {form.id ? 'Edit Item' : 'Add New Item'}
@@ -345,6 +735,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
               </button>
             </div>
             <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+              {/* Name + Brand */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
                   <label htmlFor="prod-name" className="block text-xs font-semibold text-slate-700 mb-1">
@@ -386,9 +777,11 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                   />
                 </div>
               </div>
+
+              {/* Multi-Source Free Auto-Find Image Bar */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-orange-100 bg-[#FFF5EB] px-3 py-2">
                 <p className="text-[11px] font-medium text-slate-700 leading-snug">
-                  Match your exact brand photo from the shared SnapOrder library or free Open Food Facts catalog.
+                  Searches Shared Library, Open Food Facts India/Global &amp; Wikimedia free photos.
                 </p>
                 <button
                   type="button"
@@ -427,19 +820,31 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                   <span>{autoImageStatus.message}</span>
                 </div>
               )}
-              <div className="grid grid-cols-2 gap-3">
+
+              {/* Smart Category Dropdown + Price */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="prod-cat" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Category
+                    Category (auto-detected)
                   </label>
-                  <input
+                  <select
                     id="prod-cat"
-                    type="text"
-                    required
                     value={form.category}
-                    onChange={(e) => setForm((p) => ({ ...p, category: e.target.value }))}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
-                  />
+                    onChange={(e) => {
+                      manualCategoryRef.current = true;
+                      setForm((p) => ({ ...p, category: e.target.value }));
+                    }}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
+                  >
+                    {categoryOptions.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                    {!categoryOptions.includes(form.category) && form.category.trim() && (
+                      <option value={form.category}>{form.category}</option>
+                    )}
+                  </select>
                 </div>
                 <div>
                   <label htmlFor="prod-price" className="block text-xs font-semibold text-slate-700 mb-1">
@@ -456,48 +861,93 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="prod-unit" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Unit / Portion
-                  </label>
+
+              {/* Hybrid Unit Selector (Dropdown + Editable Custom Input) */}
+              <div>
+                <label htmlFor="prod-unit" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Unit / Portion (preset or custom)
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    aria-label="Unit preset"
+                    value={unitSelectValue}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      manualUnitRef.current = true;
+                      if (val !== 'Custom...') {
+                        setForm((p) => ({ ...p, unit: val }));
+                      }
+                    }}
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
+                  >
+                    {UNIT_PRESETS.map((preset) => (
+                      <option key={preset} value={preset}>
+                        {preset}
+                      </option>
+                    ))}
+                  </select>
                   <input
                     id="prod-unit"
                     type="text"
                     value={form.unit}
-                    onChange={(e) => setForm((p) => ({ ...p, unit: e.target.value }))}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
+                    placeholder="e.g. 500 ml, 6 pcs"
+                    onChange={(e) => {
+                      manualUnitRef.current = true;
+                      setForm((p) => ({ ...p, unit: e.target.value }));
+                    }}
+                    className="rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                   />
                 </div>
-                {shop.businessType === 'restaurant' && (
-                  <div>
-                    <label htmlFor="prod-diet" className="block text-xs font-semibold text-slate-700 mb-1">
-                      Dietary Type
-                    </label>
-                    <select
-                      id="prod-diet"
-                      value={form.dietary}
-                      onChange={(e) => setForm((p) => ({ ...p, dietary: e.target.value as DietaryType }))}
-                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#FF6B00]"
-                    >
-                      <option value="veg">Vegetarian</option>
-                      <option value="non_veg">Non-Vegetarian</option>
-                    </select>
-                  </div>
-                )}
               </div>
+
+              {shop.businessType === 'restaurant' && (
+                <div>
+                  <label htmlFor="prod-diet" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Dietary Type
+                  </label>
+                  <select
+                    id="prod-diet"
+                    value={form.dietary}
+                    onChange={(e) =>
+                      setForm((p) => ({ ...p, dietary: e.target.value as DietaryType }))
+                    }
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#FF6B00]"
+                  >
+                    <option value="veg">Vegetarian</option>
+                    <option value="non_veg">Non-Vegetarian</option>
+                  </select>
+                </div>
+              )}
+
+              {/* Auto-Generated Description */}
               <div>
-                <label htmlFor="prod-desc" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Description
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label htmlFor="prod-desc" className="block text-xs font-semibold text-slate-700">
+                    Description
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleAutoWriteDescription}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#FF6B00] hover:underline cursor-pointer"
+                  >
+                    <Sparkles className="w-3 h-3" aria-hidden="true" />
+                    Auto-Write Description
+                  </button>
+                </div>
                 <textarea
                   id="prod-desc"
                   rows={2}
                   value={form.description}
-                  onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
+                  onChange={(e) => {
+                    manualDescRef.current = true;
+                    setForm((p) => ({ ...p, description: e.target.value }));
+                  }}
+                  placeholder="Auto-fills as you type, or write your own description..."
                   className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                 />
               </div>
+
+              {/* Image URL + Preview + Upload */}
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <label htmlFor="prod-img" className="block text-xs font-semibold text-slate-700">
@@ -582,6 +1032,52 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                   />
                 </div>
               </div>
+
+              {/* Real-Time Stock Tracking */}
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-3">
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.trackStock}
+                    onChange={(e) => setForm((p) => ({ ...p, trackStock: e.target.checked }))}
+                    className="accent-[#0C831F]"
+                  />
+                  Track live stock quantity (auto-deduct on orders)
+                </label>
+                {form.trackStock && (
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="prod-stock-qty" className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Current Stock Qty
+                      </label>
+                      <input
+                        id="prod-stock-qty"
+                        type="number"
+                        min={0}
+                        value={form.stockQty}
+                        onChange={(e) => setForm((p) => ({ ...p, stockQty: e.target.value }))}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-[#0C831F]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="prod-low-threshold" className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Low Stock Alert At
+                      </label>
+                      <input
+                        id="prod-low-threshold"
+                        type="number"
+                        min={0}
+                        value={form.lowStockThreshold}
+                        onChange={(e) =>
+                          setForm((p) => ({ ...p, lowStockThreshold: e.target.value }))
+                        }
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-amber-500"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div className="flex items-center gap-5 pt-1">
                 <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
                   <input
@@ -590,7 +1086,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                     onChange={(e) => setForm((p) => ({ ...p, inStock: e.target.checked }))}
                     className="accent-[#FF6B00]"
                   />
-                  In Stock
+                  Available on Storefront
                 </label>
                 <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
                   <input
@@ -602,6 +1098,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                   Bestseller
                 </label>
               </div>
+
               <div className="pt-3 border-t border-slate-100 flex justify-end gap-2">
                 <button
                   type="button"
@@ -621,6 +1118,104 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
           </div>
         </div>
       )}
+
+      {/* Bulk Offline Sale / Restock Modal */}
+      {bulkModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={bulkModal.mode === 'offline_sale' ? 'Bulk Offline Sale' : 'Add Stock'}
+        >
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-sm p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">
+                {bulkModal.mode === 'offline_sale' ? 'Record Offline Sale' : 'Add / Restock Inventory'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setBulkModal(null)}
+                className="p-1 rounded text-slate-500 hover:bg-slate-100 cursor-pointer"
+                aria-label="Close modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600">
+              <strong>{bulkModal.product.name}</strong> · Current stock:{' '}
+              <span className="font-mono font-bold">{bulkModal.product.stockQty ?? 0}</span>
+            </p>
+            <div>
+              <label htmlFor="bulk-qty" className="block text-xs font-semibold text-slate-700 mb-1">
+                Quantity {bulkModal.mode === 'offline_sale' ? 'sold offline' : 'to add'}
+              </label>
+              <input
+                id="bulk-qty"
+                type="number"
+                min={1}
+                value={bulkModal.qty}
+                onChange={(e) => setBulkModal((m) => (m ? { ...m, qty: e.target.value } : null))}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
+              />
+            </div>
+            <div>
+              <label htmlFor="bulk-note" className="block text-xs font-semibold text-slate-700 mb-1">
+                Optional Note
+              </label>
+              <input
+                id="bulk-note"
+                type="text"
+                value={bulkModal.note}
+                placeholder={
+                  bulkModal.mode === 'offline_sale'
+                    ? 'e.g. Sold 5 walk-in morning batch'
+                    : 'e.g. Fresh distributor delivery'
+                }
+                onChange={(e) => setBulkModal((m) => (m ? { ...m, note: e.target.value } : null))}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setBulkModal(null)}
+                className="rounded-lg border border-slate-200 px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const n = Math.max(1, Math.floor(Number(bulkModal.qty) || 0));
+                  const delta = bulkModal.mode === 'offline_sale' ? -n : n;
+                  const target = bulkModal;
+                  setBulkModal(null);
+                  await handleQuickStockChange(
+                    target.product,
+                    delta,
+                    target.mode,
+                    target.note || (target.mode === 'offline_sale' ? `Sold ${n} offline` : `Restocked +${n}`)
+                  );
+                }}
+                className={`rounded-lg px-4 py-1.5 text-xs font-semibold text-white cursor-pointer ${
+                  bulkModal.mode === 'offline_sale'
+                    ? 'bg-[#FF6B00] hover:bg-[#E65A00]'
+                    : 'bg-[#0C831F] hover:bg-emerald-800'
+                }`}
+              >
+                {bulkModal.mode === 'offline_sale' ? 'Deduct Stock' : 'Add Stock'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <StockHistoryModal
+        open={historyOpen}
+        storeId={shop.id}
+        products={products}
+        onClose={() => setHistoryOpen(false)}
+      />
     </div>
   );
 };

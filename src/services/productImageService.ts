@@ -2,7 +2,11 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { normalizeEdgeFunctionSlug } from '../utils/edgeFunction';
 import { buildNormalizedProductKey } from '../utils/productImageMatcher';
 
-export type ProductImageSource = 'open_food_facts' | 'manual_upload' | 'admin_verified';
+export type ProductImageSource =
+  | 'open_food_facts'
+  | 'wikimedia'
+  | 'manual_upload'
+  | 'admin_verified';
 
 export interface FindProductImageResult {
   found: boolean;

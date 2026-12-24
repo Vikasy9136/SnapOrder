@@ -246,13 +246,36 @@ export interface Product {
   shopId: string;
   category: string;
   name: string;
+  brand?: string;
   description: string;
   price: number;
   unit: string;
   imageUrl?: string;
   dietary: DietaryType;
   inStock: boolean;
+  isAvailable?: boolean;
+  trackStock?: boolean;
+  stockQty?: number;
+  lowStockThreshold?: number;
   isBestseller?: boolean;
+}
+
+export type StockLogReason =
+  | 'online_order'
+  | 'order_cancelled_restore'
+  | 'offline_sale'
+  | 'restock'
+  | 'manual_adjustment';
+
+export interface StockLog {
+  id: string;
+  storeId: string;
+  productId: string;
+  productName?: string;
+  changeQty: number;
+  reason: StockLogReason;
+  note?: string;
+  createdAt: string;
 }
 
 export interface CartItem {

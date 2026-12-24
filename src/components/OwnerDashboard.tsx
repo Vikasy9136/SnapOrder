@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BarChart3,
@@ -39,6 +39,15 @@ import type {
 import { isSupabaseConfigured } from '../lib/supabase';
 import { subscribeToShopOrders } from '../services/api';
 import { playNewOrderChime } from '../utils/sound';
+import {
+  enqueueSoundboxAnnouncement,
+  isSoundboxAudioUnlocked,
+  resolveSoundboxPrefs,
+  saveStoredSoundboxPrefs,
+  subscribeSoundboxUnlock,
+  type SoundboxLanguage,
+  unlockSoundboxAudio,
+} from '../utils/soundbox';
 import { resolveEnableTableOrdering } from '../utils/tableOrdering';
 import { useToast } from './Toast';
 import { AnalyticsTab } from './dashboard/AnalyticsTab';
@@ -81,6 +90,7 @@ interface OwnerDashboardProps {
   onDeleteProduct: (productId: string) => void;
   onUpdateOrderStatus: (orderId: string, status: OrderStatus) => void;
   onVerifyOrderPayment: (orderId: string) => void;
+  onRejectOrderPayment?: (orderId: string, note?: string) => void;
   onCompleteSubscription: (
     shopId: string,
     plan: SubscriptionPlanRecord,
@@ -144,6 +154,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
   onDeleteProduct,
   onUpdateOrderStatus,
   onVerifyOrderPayment,
+  onRejectOrderPayment,
   onCompleteSubscription,
   onIncomingOrder,
   onOrderUpdated,
@@ -158,6 +169,8 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<DashboardTab>(initialTab);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [soundboxUnlocked, setSoundboxUnlocked] = useState(() => isSoundboxAudioUnlocked());
+  const announcedOrdersRef = useRef<Set<string>>(new Set());
   const { showToast } = useToast();
   const newOrderCount = orders.filter((o) => o.status === 'new').length;
   const isAdmin = currentUser?.role === 'admin';
@@ -166,31 +179,124 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
     currentUser!.role === 'owner' &&
     (currentUser!.mustChangePassword === true || activeShop.mustChangePassword === true);
 
+  const soundboxPrefs = resolveSoundboxPrefs(activeShop);
+  const soundboxPrefsRef = useRef(soundboxPrefs);
+  soundboxPrefsRef.current = soundboxPrefs;
+  const shopNameRef = useRef(activeShop.name);
+  shopNameRef.current = activeShop.name;
+
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
 
-  // Supabase Realtime subscription for instant incoming orders (paused while password gate is active)
+  // Subscribe to browser autoplay unlock state and unlock on owner's first tap/key
+  useEffect(() => {
+    const unsub = subscribeSoundboxUnlock(setSoundboxUnlocked);
+    const handleFirstGesture = () => {
+      if (!isSoundboxAudioUnlocked()) {
+        void unlockSoundboxAudio();
+      }
+    };
+    window.addEventListener('pointerdown', handleFirstGesture, { passive: true, once: true });
+    window.addEventListener('keydown', handleFirstGesture, { passive: true, once: true });
+    return () => {
+      unsub();
+      window.removeEventListener('pointerdown', handleFirstGesture);
+      window.removeEventListener('keydown', handleFirstGesture);
+    };
+  }, []);
+
+  const announceOrderIfUpiPending = useCallback((order: Order) => {
+    if (order.paymentMethod !== 'upi') return;
+    if (order.paymentStatus && order.paymentStatus !== 'pending_verification') return;
+    const dedupeKey = `${order.id}:${order.utrNumber || 'noutr'}`;
+    if (announcedOrdersRef.current.has(dedupeKey)) return;
+    announcedOrdersRef.current.add(dedupeKey);
+
+    const prefs = soundboxPrefsRef.current;
+    if (!prefs.enabled) return;
+    enqueueSoundboxAnnouncement({
+      id: dedupeKey,
+      amount: order.totalAmount,
+      storeName: shopNameRef.current,
+      language: prefs.language,
+    });
+  }, []);
+
+  const handleToggleSoundbox = useCallback(
+    (enabled: boolean) => {
+      saveStoredSoundboxPrefs(activeShop.id, {
+        enabled,
+        language: soundboxPrefs.language,
+      });
+      if (enabled) {
+        void unlockSoundboxAudio();
+      }
+      onUpdateShop({ ...activeShop, soundboxEnabled: enabled });
+    },
+    [activeShop, onUpdateShop, soundboxPrefs.language]
+  );
+
+  const handleChangeSoundboxLanguage = useCallback(
+    (language: SoundboxLanguage) => {
+      saveStoredSoundboxPrefs(activeShop.id, {
+        enabled: soundboxPrefs.enabled,
+        language,
+      });
+      onUpdateShop({ ...activeShop, soundboxLanguage: language });
+    },
+    [activeShop, onUpdateShop, soundboxPrefs.enabled]
+  );
+
+  const handleTestSoundbox = useCallback(async () => {
+    await unlockSoundboxAudio();
+    enqueueSoundboxAnnouncement({
+      id: `test-${Date.now()}`,
+      amount: 100,
+      storeName: activeShop.name,
+      language: soundboxPrefs.language,
+      isTest: true,
+    });
+  }, [activeShop.name, soundboxPrefs.language]);
+
+  // Supabase Realtime subscription for instant incoming orders & Soundbox alerts
   useEffect(() => {
     if (!isSupabaseConfigured || !activeShop.id || mustChangePassword) return;
     const unsubscribe = subscribeToShopOrders(
       activeShop.id,
       (incoming) => {
         onIncomingOrder?.(incoming);
-        playNewOrderChime();
+        if (incoming.paymentMethod === 'upi' && soundboxPrefsRef.current.enabled) {
+          announceOrderIfUpiPending(incoming);
+        } else {
+          playNewOrderChime();
+        }
         showToast({
-          title: 'New Order Received!',
-          description: `${incoming.orderCode} · ${incoming.customerName} (₹${Math.round(incoming.totalAmount)})`,
+          title:
+            incoming.paymentMethod === 'upi'
+              ? 'New UPI Order — Verify UTR!'
+              : 'New Order Received!',
+          description: `${incoming.orderCode} · ${incoming.customerName} (₹${Math.round(incoming.totalAmount)})${incoming.utrNumber ? ` · UTR ${incoming.utrNumber}` : ''}`,
           variant: 'order',
-          durationMs: 6500,
+          durationMs: 7500,
         });
       },
       (updated) => {
         onOrderUpdated?.(updated);
+        if (updated.paymentMethod === 'upi' && updated.utrNumber) {
+          announceOrderIfUpiPending(updated);
+        }
       }
     );
     return unsubscribe;
-  }, [activeShop.id, mustChangePassword, onIncomingOrder, onOrderUpdated, showToast]);
+  }, [
+    activeShop.id,
+    mustChangePassword,
+    announceOrderIfUpiPending,
+    onIncomingOrder,
+    onOrderUpdated,
+    showToast,
+  ]);
 
   const handleSaveDelivery = (deliverySettings: DeliverySettings) => {
     onUpdateShop({ ...activeShop, deliverySettings });
@@ -521,7 +627,14 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
               realtimeActive={isSupabaseConfigured}
               onUpdateOrderStatus={onUpdateOrderStatus}
               onVerifyOrderPayment={onVerifyOrderPayment}
+              onRejectOrderPayment={onRejectOrderPayment}
               onUpdateShop={onUpdateShop}
+              soundboxEnabled={soundboxPrefs.enabled}
+              soundboxLanguage={soundboxPrefs.language}
+              soundboxUnlocked={soundboxUnlocked}
+              onToggleSoundbox={handleToggleSoundbox}
+              onChangeSoundboxLanguage={handleChangeSoundboxLanguage}
+              onTestSoundbox={handleTestSoundbox}
             />
           )}
           {activeTab === 'analytics' && <AnalyticsTab shop={activeShop} orders={orders} />}

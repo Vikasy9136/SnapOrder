@@ -26,7 +26,7 @@ import {
   saveLastCustomerPhone,
   TRACKING_STEPS,
 } from '../utils/splitOrders';
-import { getPaymentStatusMeta, validateUtrNumber } from '../utils/subscriptions';
+import { getPaymentStatusMeta, isOrderPaymentPaid, validateUtrNumber } from '../utils/subscriptions';
 import { formatQueueCode } from '../utils/orderQueue';
 import { isTableOrder, formatTableBadgeLabel, resolveEnableTableOrdering } from '../utils/tableOrdering';
 import { buildNewOrderAlertMessage, buildWaMeUrl } from '../utils/whatsapp';
@@ -425,7 +425,7 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
                       const stepIdx = getOrderStepperIndex(order.status);
                       const isCancelled = order.status === 'cancelled';
                       const canSubmitUtr =
-                        order.paymentMethod === 'upi' && order.paymentStatus !== 'verified';
+                        order.paymentMethod === 'upi' && !isOrderPaymentPaid(order.paymentStatus);
                       const draftValue = utrDrafts[order.id] ?? order.utrNumber ?? '';
 
                       return (
@@ -616,9 +616,14 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
                             </div>
                           )}
 
-                          {order.paymentStatus === 'verified' && order.utrNumber && (
+                          {isOrderPaymentPaid(order.paymentStatus) && order.utrNumber && (
                             <div className="text-[11px] text-[#0C831F] font-semibold">
                               Verified UPI · UTR <span className="font-mono">{order.utrNumber}</span>
+                            </div>
+                          )}
+                          {order.paymentStatus === 'rejected' && order.paymentRejectionNote && (
+                            <div className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                              Payment note: {order.paymentRejectionNote}
                             </div>
                           )}
 

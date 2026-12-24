@@ -4,7 +4,12 @@ export type ShopStatus = 'active' | 'paused';
 export type DietaryType = 'veg' | 'non_veg' | 'na';
 export type FulfillmentType = 'home_delivery' | 'self_pickup' | 'dine_in';
 export type PaymentMethod = 'cod' | 'upi';
-export type OrderPaymentStatus = 'pending_verification' | 'verified' | 'cod_pending' | 'rejected';
+export type OrderPaymentStatus =
+  | 'pending_verification'
+  | 'paid'
+  | 'verified'
+  | 'cod_pending'
+  | 'rejected';
 export type BillingCycle = 'trial' | 'monthly' | 'yearly';
 export type OrderStatus = 'new' | 'preparing' | 'out_for_delivery' | 'delivered' | 'cancelled';
 export type OfferTemplateType = 'festival' | 'weekend_combo' | 'free_delivery' | 'new_stock';
@@ -168,6 +173,8 @@ export interface Shop {
   tableLabels?: string[];
   deliverySettings: DeliverySettings;
   loyaltySettings: LoyaltySettings;
+  soundboxEnabled?: boolean;
+  soundboxLanguage?: string;
   qrDesign?: QRDesignConfig;
   approvalStatus?: StoreApprovalStatus;
   onboardedByAgentId?: string;
@@ -310,6 +317,7 @@ export interface Order {
   fulfillmentType: FulfillmentType;
   paymentMethod: PaymentMethod;
   paymentStatus?: OrderPaymentStatus;
+  paymentRejectionNote?: string;
   utrNumber?: string;
   status: OrderStatus;
   items: OrderItemSnapshot[];

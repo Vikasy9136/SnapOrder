@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertCircle, CalendarClock, Check, Clock, Copy, Loader2, LocateFixed, MapPin, MessageCircle, Printer, RotateCcw, Share2, Upload } from 'lucide-react';
+import { AlertCircle, CalendarClock, Check, Clock, Copy, Loader2, LocateFixed, MapPin, MessageCircle, Play, Printer, RotateCcw, Share2, Upload, Volume2, VolumeX } from 'lucide-react';
 import { uploadMediaFile } from '../../lib/mediaUpload';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import type {
@@ -28,6 +28,14 @@ import {
   DEFAULT_DELIVERY_RADIUS_KM,
   isValidIndianPincode,
 } from '../../utils/geo';
+import {
+  enqueueSoundboxAnnouncement,
+  resolveSoundboxPrefs,
+  saveStoredSoundboxPrefs,
+  SOUNDBOX_LANGUAGES,
+  type SoundboxLanguage,
+  unlockSoundboxAudio,
+} from '../../utils/soundbox';
 import {
   addDaysToDateStr,
   copyMondayHoursToAll,
@@ -1118,6 +1126,11 @@ export const StoreSettingsTab: React.FC<{
   const [enableTableOrdering, setEnableTableOrdering] = useState(() =>
     resolveEnableTableOrdering(shop)
   );
+  const initialSoundbox = resolveSoundboxPrefs(shop);
+  const [soundboxEnabled, setSoundboxEnabled] = useState(initialSoundbox.enabled);
+  const [soundboxLanguage, setSoundboxLanguage] = useState<SoundboxLanguage>(
+    initialSoundbox.language
+  );
   const [saved, setSaved] = useState(false);
   const [formError, setFormError] = useState('');
 
@@ -1260,11 +1273,14 @@ export const StoreSettingsTab: React.FC<{
       reopenTimeNote: reopenTimeNote.trim(),
       enableTableOrdering,
       tableCount: enableTableOrdering ? Math.max(1, shop.tableCount || 6) : shop.tableCount,
+      soundboxEnabled,
+      soundboxLanguage,
       deliverySettings: {
         ...shop.deliverySettings,
         dineInEnabled: enableTableOrdering ? shop.deliverySettings.dineInEnabled : false,
       },
     });
+    saveStoredSoundboxPrefs(shop.id, { enabled: soundboxEnabled, language: soundboxLanguage });
     setSaved(true);
     setTimeout(() => setSaved(false), 2500);
   };
@@ -1335,6 +1351,90 @@ export const StoreSettingsTab: React.FC<{
           >
             {enableTableOrdering ? 'Enabled' : 'Disabled'}
           </button>
+        </div>
+
+        {/* UPI Soundbox / Voice Alert Settings Card */}
+        <div className="rounded-xl border border-emerald-200 bg-[#ECFDF5]/60 p-4 space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="text-sm font-bold text-[#111827] flex items-center gap-1.5">
+                {soundboxEnabled ? (
+                  <Volume2 className="w-4 h-4 text-[#0C831F]" aria-hidden="true" />
+                ) : (
+                  <VolumeX className="w-4 h-4 text-slate-500" aria-hidden="true" />
+                )}
+                Instant UPI Soundbox Voice Alert
+              </div>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Announces incoming online UPI payments aloud with a chime in your preferred Indian language.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={soundboxEnabled}
+              onClick={() => {
+                const next = !soundboxEnabled;
+                setSoundboxEnabled(next);
+                saveStoredSoundboxPrefs(shop.id, { enabled: next, language: soundboxLanguage });
+                if (next) void unlockSoundboxAudio();
+                onUpdateShop({ ...shop, soundboxEnabled: next, soundboxLanguage });
+              }}
+              className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors shrink-0 cursor-pointer ${
+                soundboxEnabled
+                  ? 'bg-[#0C831F] text-white hover:bg-[#0a6b19]'
+                  : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              {soundboxEnabled ? 'Soundbox: ON' : 'Soundbox: OFF'}
+            </button>
+          </div>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 pt-2 border-t border-emerald-200/70">
+            <div className="flex-1 min-w-0">
+              <label
+                htmlFor="settings-soundbox-lang"
+                className="block text-[11px] font-semibold text-slate-700 mb-1"
+              >
+                Announcement Language
+              </label>
+              <select
+                id="settings-soundbox-lang"
+                value={soundboxLanguage}
+                onChange={(e) => {
+                  const nextLang = e.target.value as SoundboxLanguage;
+                  setSoundboxLanguage(nextLang);
+                  saveStoredSoundboxPrefs(shop.id, { enabled: soundboxEnabled, language: nextLang });
+                  onUpdateShop({ ...shop, soundboxEnabled, soundboxLanguage: nextLang });
+                }}
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#FF6B00] cursor-pointer"
+              >
+                {SOUNDBOX_LANGUAGES.map((lang) => (
+                  <option key={lang.code} value={lang.code}>
+                    {lang.nativeLabel}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="sm:self-end">
+              <button
+                type="button"
+                onClick={async () => {
+                  await unlockSoundboxAudio();
+                  enqueueSoundboxAnnouncement({
+                    id: `settings-test-${Date.now()}`,
+                    amount: 100,
+                    storeName: name.trim() || shop.name,
+                    language: soundboxLanguage,
+                    isTest: true,
+                  });
+                }}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#111827] hover:bg-[#FF6B00] text-white px-4 py-2 text-xs font-bold transition-colors cursor-pointer"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                Test Soundbox
+              </button>
+            </div>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

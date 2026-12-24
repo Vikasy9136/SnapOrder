@@ -100,9 +100,14 @@ describe('Theme template engine', () => {
 });
 
 describe('UPI UTR validation & subscription helpers', () => {
-  it('allows empty optional UTR and strictly validates 12-digit UTR', () => {
+  it('allows empty optional UTR, enforces required UTR, strips spaces/dashes, and validates 12 digits', () => {
     assert.deepEqual(validateUtrNumber(''), { valid: true, normalized: '' });
-    assert.deepEqual(validateUtrNumber(' 412345678901 '), {
+    assert.equal(validateUtrNumber('', { required: true }).valid, false);
+    assert.equal(
+      validateUtrNumber('', { required: true }).error,
+      'Please enter the valid 12-digit UTR number from your UPI app'
+    );
+    assert.deepEqual(validateUtrNumber(' 4123-4567 8901 ', { required: true }), {
       valid: true,
       normalized: '412345678901',
     });
@@ -114,6 +119,8 @@ describe('UPI UTR validation & subscription helpers', () => {
   it('computes payment status metadata labels', () => {
     assert.equal(getPaymentStatusMeta('pending_verification').label, 'Pending Verification');
     assert.equal(getPaymentStatusMeta('verified').label, 'Payment Verified');
+    assert.equal(getPaymentStatusMeta('paid').label, 'Payment Verified');
+    assert.equal(getPaymentStatusMeta('rejected').label, 'Payment Rejected');
     assert.equal(getPaymentStatusMeta('cod_pending').label, 'COD Pending');
   });
 

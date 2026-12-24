@@ -1,7 +1,25 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, CheckCircle2, Clock, Download, Flame, Loader2, Mail, MessageCircle, ShieldCheck } from 'lucide-react';
+import {
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Download,
+  Flame,
+  Loader2,
+  Mail,
+  MessageCircle,
+  Phone,
+  Play,
+  ShieldCheck,
+  Volume2,
+  VolumeX,
+  XCircle,
+} from 'lucide-react';
 import { sendOrderReceiptPdfEmail } from '../../services/receiptEmailService';
 import { downloadOrderReceiptPdf } from '../../utils/receiptPdf';
+import { SOUNDBOX_LANGUAGES, type SoundboxLanguage } from '../../utils/soundbox';
 import type { Order, OrderStatus, Shop } from '../../types';
 import {
   formatINR,
@@ -10,7 +28,7 @@ import {
   getStorefrontUrl,
 } from '../../utils/commerce';
 import { formatQueueCode, sortOrdersByQueueAndTime } from '../../utils/orderQueue';
-import { getPaymentStatusMeta } from '../../utils/subscriptions';
+import { getPaymentStatusMeta, isOrderPaymentPaid } from '../../utils/subscriptions';
 import {
   formatTableBadgeLabel,
   isTableOrder,
@@ -28,7 +46,14 @@ interface OrdersBoardTabProps {
   realtimeActive?: boolean;
   onUpdateOrderStatus: (orderId: string, status: OrderStatus) => void;
   onVerifyOrderPayment?: (orderId: string) => void;
+  onRejectOrderPayment?: (orderId: string, note?: string) => void;
   onUpdateShop?: (shop: Shop) => void;
+  soundboxEnabled?: boolean;
+  soundboxLanguage?: SoundboxLanguage;
+  soundboxUnlocked?: boolean;
+  onToggleSoundbox?: (enabled: boolean) => void;
+  onChangeSoundboxLanguage?: (lang: SoundboxLanguage) => void;
+  onTestSoundbox?: () => void;
 }
 
 const BOARD_COLUMNS: OrderStatus[] = ['new', 'preparing', 'out_for_delivery', 'delivered'];
@@ -47,7 +72,14 @@ export const OrdersBoardTab: React.FC<OrdersBoardTabProps> = ({
   realtimeActive = false,
   onUpdateOrderStatus,
   onVerifyOrderPayment,
+  onRejectOrderPayment,
   onUpdateShop,
+  soundboxEnabled = true,
+  soundboxLanguage = 'hi-IN',
+  soundboxUnlocked = true,
+  onToggleSoundbox,
+  onChangeSoundboxLanguage,
+  onTestSoundbox,
 }) => {
   const [statusFilter, setStatusFilter] = useState<'all' | OrderStatus>('all');
   const [viewMode, setViewMode] = useState<'kanban' | 'list'>('kanban');
@@ -57,7 +89,20 @@ export const OrdersBoardTab: React.FC<OrdersBoardTabProps> = ({
   const [receiptEmailFeedback, setReceiptEmailFeedback] = useState<
     Record<string, { sent: boolean; message: string }>
   >({});
+  const [copiedUtrId, setCopiedUtrId] = useState<string | null>(null);
+  const [rejectOpenId, setRejectOpenId] = useState<string | null>(null);
+  const [rejectNoteDrafts, setRejectNoteDrafts] = useState<Record<string, string>>({});
   const busyModeOn = (shop.busyModeExtraMins || 0) > 0;
+
+  const handleCopyUtr = async (orderId: string, utr: string) => {
+    try {
+      await navigator.clipboard.writeText(utr);
+      setCopiedUtrId(orderId);
+      window.setTimeout(() => setCopiedUtrId(null), 1800);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
 
   const handleSendReceiptPdf = async (order: Order, targetEmail?: string) => {
     const cleanEmail = (targetEmail || order.customerEmail || '').trim().toLowerCase();
@@ -108,23 +153,24 @@ export const OrdersBoardTab: React.FC<OrdersBoardTabProps> = ({
     const paymentMeta = getPaymentStatusMeta(
       order.paymentStatus || (order.paymentMethod === 'upi' ? 'pending_verification' : 'cod_pending')
     );
-    const canVerifyUtr =
+    const isUpiPendingVerification =
       order.paymentMethod === 'upi' &&
-      (order.paymentStatus === 'pending_verification' || !order.paymentStatus) &&
-      Boolean(onVerifyOrderPayment);
+      (order.paymentStatus === 'pending_verification' || !order.paymentStatus);
+    const isUpiPaid =
+      order.paymentMethod === 'upi' && isOrderPaymentPaid(order.paymentStatus);
+    const canVerifyUtr = isUpiPendingVerification && Boolean(onVerifyOrderPayment);
     const storeUrl = getStorefrontUrl(shop.slug);
     const activeWaType = mapOrderStatusToWhatsAppUpdate(order);
     const waUrl = buildWaMeUrl(
       order.customerPhone,
       buildOrderStatusWhatsAppMessage(order, shop, activeWaType, storeUrl)
     );
-    const waPaymentVerifiedUrl =
-      order.paymentMethod === 'upi' && order.paymentStatus === 'verified'
-        ? buildWaMeUrl(
-            order.customerPhone,
-            buildOrderStatusWhatsAppMessage(order, shop, 'payment_verified', storeUrl)
-          )
-        : null;
+    const waPaymentVerifiedUrl = isUpiPaid
+      ? buildWaMeUrl(
+          order.customerPhone,
+          buildOrderStatusWhatsAppMessage(order, shop, 'payment_verified', storeUrl)
+        )
+      : null;
     const waPreparingUrl = buildWaMeUrl(
       order.customerPhone,
       buildOrderStatusWhatsAppMessage(order, shop, 'preparing', storeUrl)
@@ -145,7 +191,11 @@ export const OrdersBoardTab: React.FC<OrdersBoardTabProps> = ({
     return (
       <article
         key={order.id}
-        className="saas-card p-4 space-y-3 hover:border-[#FED7AA] transition-colors"
+        className={`saas-card p-4 space-y-3 transition-colors ${
+          isUpiPendingVerification
+            ? 'border-amber-300 ring-1 ring-amber-200 bg-amber-50/20'
+            : 'hover:border-[#FED7AA]'
+        }`}
       >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
@@ -197,28 +247,158 @@ export const OrdersBoardTab: React.FC<OrdersBoardTabProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-slate-100">
-          <span
-            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${paymentMeta.className}`}
-          >
-            {paymentMeta.label}
-          </span>
-          {order.utrNumber && (
-            <span className="font-mono text-[11px] text-[#4B5563] tabular-nums">
-              UTR: {order.utrNumber}
-            </span>
-          )}
-        </div>
+        {isUpiPendingVerification ? (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500 text-white px-2.5 py-0.5 text-[10px] font-bold animate-pulse">
+                ⏳ Verify UTR
+              </span>
+              <span className="font-mono text-xs font-extrabold text-amber-950 tabular-nums">
+                {formatINR(order.totalAmount)}
+              </span>
+            </div>
 
-        {canVerifyUtr && (
-          <button
-            type="button"
-            onClick={() => onVerifyOrderPayment?.(order.id)}
-            className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-[#ECFDF5] px-3 py-2 text-xs font-semibold text-[#065F46] hover:bg-emerald-100 transition-colors cursor-pointer"
-          >
-            <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            Verify &amp; Accept Payment
-          </button>
+            {order.utrNumber ? (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white px-2.5 py-1.5">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                    12-Digit UTR
+                  </div>
+                  <div className="font-mono text-xs font-extrabold text-[#111827] tracking-wider tabular-nums">
+                    {order.utrNumber}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyUtr(order.id, order.utrNumber!)}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2 py-1 text-[10px] font-bold text-slate-700 shrink-0 cursor-pointer"
+                >
+                  {copiedUtrId === order.id ? (
+                    <>
+                      <Check className="w-3 h-3 text-[#0C831F]" aria-hidden="true" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" aria-hidden="true" />
+                      Copy UTR
+                    </>
+                  )}
+                </button>
+              </div>
+            ) : (
+              <p className="text-[11px] font-medium text-amber-900">
+                No UTR attached yet. Confirm in your UPI app before accepting.
+              </p>
+            )}
+
+            {canVerifyUtr && (
+              <div className="grid grid-cols-1 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRejectOpenId(null);
+                    onVerifyOrderPayment?.(order.id);
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0C831F] hover:bg-[#0a6b19] px-3 py-2 text-xs font-bold text-white transition-colors cursor-pointer"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  ✅ Verify &amp; Confirm Paid
+                </button>
+                {onRejectOrderPayment && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRejectOpenId((prev) => (prev === order.id ? null : order.id))
+                    }
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-white hover:bg-red-50 px-3 py-1.5 text-[11px] font-bold text-red-700 transition-colors cursor-pointer"
+                  >
+                    <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    ❌ Reject / Wrong UTR
+                  </button>
+                )}
+              </div>
+            )}
+
+            {rejectOpenId === order.id && onRejectOrderPayment && (
+              <div className="rounded-lg border border-red-200 bg-white p-2.5 space-y-2">
+                <label
+                  htmlFor={`reject-note-${order.id}`}
+                  className="block text-[10px] font-bold text-red-700"
+                >
+                  Optional rejection note for customer follow-up
+                </label>
+                <input
+                  id={`reject-note-${order.id}`}
+                  type="text"
+                  value={rejectNoteDrafts[order.id] ?? ''}
+                  onChange={(e) =>
+                    setRejectNoteDrafts((p) => ({ ...p, [order.id]: e.target.value }))
+                  }
+                  placeholder="e.g. Payment not received for this UTR"
+                  className="w-full rounded-md border border-slate-200 px-2.5 py-1.5 text-[11px] focus:outline-none focus:border-red-400"
+                />
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onRejectOrderPayment(order.id, rejectNoteDrafts[order.id]);
+                      setRejectOpenId(null);
+                    }}
+                    className="flex-1 rounded-md bg-red-600 hover:bg-red-700 text-white px-2.5 py-1.5 text-[11px] font-bold cursor-pointer"
+                  >
+                    Confirm Reject
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRejectOpenId(null)}
+                    className="rounded-md border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-slate-100">
+            <span
+              className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${paymentMeta.className}`}
+            >
+              {paymentMeta.label}
+            </span>
+            {order.utrNumber && (
+              <span className="font-mono text-[11px] text-[#4B5563] tabular-nums">
+                UTR: {order.utrNumber}
+              </span>
+            )}
+          </div>
+        )}
+
+        {order.paymentStatus === 'rejected' && (
+          <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 space-y-2">
+            <div className="text-[11px] font-semibold text-red-700">
+              {order.paymentRejectionNote || 'UTR rejected — please contact customer to confirm payment.'}
+            </div>
+            <div className="flex items-center gap-2">
+              <a
+                href={`tel:${order.customerPhone}`}
+                className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 py-1 text-[10px] font-bold text-red-700 hover:bg-red-100"
+              >
+                <Phone className="w-3 h-3" aria-hidden="true" />
+                Call Customer
+              </a>
+              <a
+                href={waUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded-md bg-[#0C831F] px-2.5 py-1 text-[10px] font-bold text-white hover:bg-[#0a6b19]"
+              >
+                <MessageCircle className="w-3 h-3" aria-hidden="true" />
+                WhatsApp
+              </a>
+            </div>
+          </div>
         )}
 
         <ul className="border-t border-slate-100 pt-2.5 space-y-1 text-xs text-[#4B5563]">
@@ -446,6 +626,77 @@ export const OrdersBoardTab: React.FC<OrdersBoardTabProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Multilingual UPI Soundbox / Voice Alert Bar */}
+      {onToggleSoundbox && onChangeSoundboxLanguage && onTestSoundbox && (
+        <div className="space-y-2">
+          <div className="saas-card px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => onToggleSoundbox(!soundboxEnabled)}
+                aria-pressed={soundboxEnabled}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  soundboxEnabled
+                    ? 'bg-[#ECFDF5] border-emerald-200 text-[#065F46] hover:bg-emerald-100'
+                    : 'bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {soundboxEnabled ? (
+                  <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <VolumeX className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                )}
+                {soundboxEnabled ? '🔊 Soundbox Alert: ON' : 'Soundbox Alert: OFF'}
+              </button>
+              <span className="text-xs text-slate-500 hidden sm:inline">
+                Speaks incoming UPI payments aloud just like a Soundbox.
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <label htmlFor="board-soundbox-lang" className="sr-only">
+                Soundbox Language
+              </label>
+              <select
+                id="board-soundbox-lang"
+                value={soundboxLanguage}
+                onChange={(e) => onChangeSoundboxLanguage(e.target.value as SoundboxLanguage)}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#FF6B00] cursor-pointer"
+              >
+                {SOUNDBOX_LANGUAGES.map((lang) => (
+                  <option key={lang.code} value={lang.code}>
+                    {lang.nativeLabel}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => onTestSoundbox()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#111827] hover:bg-[#FF6B00] text-white px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Play className="w-3 h-3 fill-current" aria-hidden="true" />
+                Test Soundbox
+              </button>
+            </div>
+          </div>
+
+          {soundboxEnabled && !soundboxUnlocked && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#FED7AA] bg-[#FFF5EB] px-3.5 py-2 text-xs text-[#9A3412]">
+              <span className="font-medium">
+                Tap anywhere or click Enable Soundbox to hear live payment alerts.
+              </span>
+              <button
+                type="button"
+                onClick={() => onTestSoundbox()}
+                className="rounded-lg bg-[#FF6B00] hover:bg-[#E65A00] text-white px-3 py-1 text-[11px] font-bold cursor-pointer whitespace-nowrap"
+              >
+                Enable Soundbox
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {viewMode === 'kanban' ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">

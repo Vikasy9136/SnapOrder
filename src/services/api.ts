@@ -58,7 +58,7 @@ const PUBLIC_CAMPAIGN_SELECT =
 const PUBLIC_OFFER_SELECT =
   'id, shop_id, template_type, title, discount_percent, promo_code, message_body, is_active';
 const PUBLIC_SHOP_SELECT =
-  'id, owner_id, slug, name, tagline, business_type, theme_color, theme_id, theme_config, hero_image_url, owner_email, owner_phone, phone_whatsapp, upi_id, address, area, city, pincode, latitude, longitude, delivery_radius_km, must_change_password, is_open, operating_hours, is_temporarily_closed, closure_start_date, closure_end_date, closure_reason, reopen_time_note, busy_mode_extra_mins, status, plan, plan_id, plan_expires_at, enable_table_ordering, table_count, table_labels, qr_design, approval_status, onboarded_by_agent_id, is_banned, ban_reason, rejection_reason, approved_at, avg_rating, review_count, created_at, delivery_settings(min_order_amount, free_delivery_above, delivery_fee_below_threshold, home_delivery_enabled, self_pickup_enabled, dine_in_enabled, estimated_time_minutes), loyalty_settings(enabled, points_per_100, point_value_inr, min_points_to_redeem, max_redeem_percent)';
+  'id, owner_id, slug, name, tagline, business_type, theme_color, theme_id, theme_config, hero_image_url, owner_email, owner_phone, phone_whatsapp, upi_id, address, area, city, pincode, latitude, longitude, delivery_radius_km, must_change_password, is_open, operating_hours, is_temporarily_closed, closure_start_date, closure_end_date, closure_reason, reopen_time_note, busy_mode_extra_mins, status, plan, plan_id, plan_expires_at, enable_table_ordering, table_count, table_labels, soundbox_enabled, soundbox_language, qr_design, approval_status, onboarded_by_agent_id, is_banned, ban_reason, rejection_reason, approved_at, avg_rating, review_count, created_at, delivery_settings(min_order_amount, free_delivery_above, delivery_fee_below_threshold, home_delivery_enabled, self_pickup_enabled, dine_in_enabled, estimated_time_minutes), loyalty_settings(enabled, points_per_100, point_value_inr, min_points_to_redeem, max_redeem_percent)';
 
 function isMissingOptionalShopColumnError(error: { code?: string; message?: string } | null): boolean {
   if (!error) return false;
@@ -67,6 +67,8 @@ function isMissingOptionalShopColumnError(error: { code?: string; message?: stri
     (error.code === '42703' || error.code === 'PGRST204' || msg.includes('column')) &&
     (msg.includes('enable_table_ordering') ||
       msg.includes('table_labels') ||
+      msg.includes('soundbox_enabled') ||
+      msg.includes('soundbox_language') ||
       msg.includes('latitude') ||
       msg.includes('longitude') ||
       msg.includes('area') ||
@@ -103,7 +105,8 @@ function isMissingOptionalOrderColumnError(error: { code?: string; message?: str
       msg.includes('idempotency_key') ||
       msg.includes('queue_position') ||
       msg.includes('estimated_wait_mins') ||
-      msg.includes('queue_date'))
+      msg.includes('queue_date') ||
+      msg.includes('payment_rejection_note'))
   );
 }
 
@@ -266,6 +269,9 @@ export function mapShopRow(
       : [],
     deliverySettings: mapDeliverySettingsRow(deliveryRow ?? joinedDelivery),
     loyaltySettings: mapLoyaltySettingsRow(loyaltyRow ?? joinedLoyalty),
+    soundboxEnabled:
+      typeof row.soundbox_enabled === 'boolean' ? row.soundbox_enabled : undefined,
+    soundboxLanguage: row.soundbox_language ? String(row.soundbox_language) : undefined,
     qrDesign:
       rawQr && typeof rawQr === 'object' && Object.keys(rawQr).length > 0 ? rawQr : undefined,
     approvalStatus:
@@ -355,6 +361,7 @@ export function mapOrderRow(row: Row): Order {
   const rawPayStatus = String(row.payment_status || '');
   const paymentStatus: OrderPaymentStatus =
     rawPayStatus === 'pending_verification' ||
+    rawPayStatus === 'paid' ||
     rawPayStatus === 'verified' ||
     rawPayStatus === 'rejected' ||
     rawPayStatus === 'cod_pending'
@@ -375,6 +382,9 @@ export function mapOrderRow(row: Row): Order {
     fulfillmentType,
     paymentMethod,
     paymentStatus,
+    paymentRejectionNote: row.payment_rejection_note
+      ? String(row.payment_rejection_note)
+      : undefined,
     utrNumber: row.utr_number ? String(row.utr_number) : undefined,
     status,
     items: rawItems.map((item) => ({
@@ -843,9 +853,13 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
   const paymentStatus: OrderPaymentStatus =
     input.paymentMethod === 'upi' ? 'pending_verification' : 'cod_pending';
   const cleanUtr =
-    input.paymentMethod === 'upi' && input.utrNumber && /^\d{12}$/.test(input.utrNumber.trim())
-      ? input.utrNumber.trim()
+    input.paymentMethod === 'upi'
+      ? (input.utrNumber || '').trim().replace(/[\s-]+/g, '')
       : null;
+
+  if (input.paymentMethod === 'upi' && (!cleanUtr || !/^\d{12}$/.test(cleanUtr))) {
+    throw new Error('Please enter the valid 12-digit UTR number from your UPI app');
+  }
 
   const baseOrderPayload: Record<string, unknown> = {
     order_code: orderCode,
@@ -883,6 +897,17 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
     .select('*')
     .single();
 
+  // Duplicate UTR violation (unique partial index on orders(utr_number))
+  if (
+    insertError &&
+    insertError.code === '23505' &&
+    /utr/i.test(`${insertError.message || ''} ${insertError.details || ''}`)
+  ) {
+    throw new Error(
+      'This 12-digit UTR number has already been used for another order. Please check and enter a unique transaction UTR.'
+    );
+  }
+
   // Duplicate idempotency key hit — fetch and return the already-created order instead of duplicating
   if (insertError && insertError.code === '23505' && input.idempotencyKey) {
     const existingRes = await supabase
@@ -904,6 +929,14 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
   }
 
   if (insertError || !inserted) {
+    if (
+      insertError?.code === '23505' &&
+      /utr/i.test(`${insertError.message || ''} ${insertError.details || ''}`)
+    ) {
+      throw new Error(
+        'This 12-digit UTR number has already been used for another order. Please check and enter a unique transaction UTR.'
+      );
+    }
     throw new Error(insertError?.message || 'Failed to place order. Please try again.');
   }
 
@@ -1118,16 +1151,56 @@ export async function updateOrderStatusInSupabase(
 
 export async function updateOrderPaymentStatusInSupabase(
   orderId: string,
-  paymentStatus: OrderPaymentStatus
+  paymentStatus: OrderPaymentStatus,
+  options?: { rejectionNote?: string; nextOrderStatus?: OrderStatus }
 ): Promise<Order | null> {
   if (!isSupabaseConfigured || !supabase) return null;
-  const { data, error } = await supabase
+  const nowIso = new Date().toISOString();
+  const payload: Record<string, unknown> = {
+    payment_status: paymentStatus,
+    updated_at: nowIso,
+  };
+  if (options?.nextOrderStatus) {
+    payload.status = options.nextOrderStatus;
+  }
+  if (options?.rejectionNote !== undefined) {
+    payload.payment_rejection_note = options.rejectionNote.trim() || null;
+  }
+
+  let { data, error } = await supabase
     .from('orders')
-    .update({ payment_status: paymentStatus, updated_at: new Date().toISOString() })
+    .update(payload)
     .eq('id', orderId)
     .select('*')
     .single();
-  if (error || !data) throw new Error(error?.message || 'Failed to verify payment status.');
+
+  // Pre-migration fallback if optional payment_rejection_note column is absent
+  if (error && isMissingOptionalOrderColumnError(error) && 'payment_rejection_note' in payload) {
+    delete payload.payment_rejection_note;
+    ({ data, error } = await supabase
+      .from('orders')
+      .update(payload)
+      .eq('id', orderId)
+      .select('*')
+      .single());
+  }
+
+  // Pre-migration fallback if 'paid' is not yet added to order_payment_status enum
+  if (
+    error &&
+    paymentStatus === 'paid' &&
+    (error.code === '22P02' || /invalid input value for enum/i.test(error.message || ''))
+  ) {
+    payload.payment_status = 'verified';
+    ({ data, error } = await supabase
+      .from('orders')
+      .update(payload)
+      .eq('id', orderId)
+      .select('*')
+      .single());
+  }
+
+  if (error || !data) throw new Error(error?.message || 'Failed to update payment status.');
   return mapOrderRow(data as Row);
 }
 
@@ -1136,9 +1209,9 @@ export async function submitOrderUtrInSupabase(
   utrNumber: string
 ): Promise<Order | null> {
   if (!isSupabaseConfigured || !supabase || !isUuid(orderId)) return null;
-  const clean = utrNumber.trim();
+  const clean = utrNumber.trim().replace(/[\s-]+/g, '');
   if (!/^\d{12}$/.test(clean)) {
-    throw new Error('UTR must be exactly 12 digits.');
+    throw new Error('Please enter the valid 12-digit UTR number from your UPI app');
   }
   const { data, error } = await supabase
     .from('orders')
@@ -1151,6 +1224,11 @@ export async function submitOrderUtrInSupabase(
     .select('*')
     .single();
   if (error || !data) {
+    if (error?.code === '23505' && /utr/i.test(`${error.message || ''} ${error.details || ''}`)) {
+      throw new Error(
+        'This 12-digit UTR number has already been used for another order. Please check and enter a unique transaction UTR.'
+      );
+    }
     throw new Error(error?.message || 'Could not update UTR proof in database.');
   }
   return mapOrderRow(data as Row);
@@ -1304,6 +1382,9 @@ export async function updateShopProfileInSupabase(shop: Shop): Promise<Shop> {
     closure_reason: shop.closureReason?.trim() || '',
     reopen_time_note: shop.reopenTimeNote?.trim() || '',
     busy_mode_extra_mins: Math.max(0, Math.floor(shop.busyModeExtraMins || 0)),
+    soundbox_enabled:
+      typeof shop.soundboxEnabled === 'boolean' ? shop.soundboxEnabled : true,
+    soundbox_language: shop.soundboxLanguage || 'hi-IN',
     approval_status: shop.approvalStatus || 'approved',
     onboarded_by_agent_id:
       shop.onboardedByAgentId && isUuid(shop.onboardedByAgentId)

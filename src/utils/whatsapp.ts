@@ -162,7 +162,7 @@ export function buildNewOrderAlertMessage(
 
   const paymentLine =
     order.paymentMethod === 'upi'
-      ? order.paymentStatus === 'verified'
+      ? order.paymentStatus === 'verified' || order.paymentStatus === 'paid'
         ? `✅ *Payment:* Dynamic UPI — Verified${order.utrNumber ? ` (UTR: ${order.utrNumber})` : ''}`
         : `✅ *Payment:* Dynamic UPI${order.utrNumber ? ` (UTR: ${order.utrNumber})` : ' (Pending Verification)'}`
       : `💵 *Payment:* Cash on Delivery`;

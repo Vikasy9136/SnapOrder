@@ -6,24 +6,40 @@ import type {
   Shop,
 } from '../types';
 
+export function isOrderPaymentPaid(status?: OrderPaymentStatus): boolean {
+  return status === 'paid' || status === 'verified';
+}
+
 /**
- * Validates an optional 12-digit UPI UTR / Reference Number.
- * Empty string is allowed (optional field). If provided, must be exactly 12 digits.
+ * Strips spaces/dashes and validates a 12-digit UPI UTR / Reference Number.
+ * When `options.required` is true (checkout UPI flow), empty input returns invalid.
  */
-export function validateUtrNumber(raw: string): {
+export function validateUtrNumber(
+  raw: string,
+  options?: { required?: boolean }
+): {
   valid: boolean;
   normalized: string;
   error?: string;
 } {
-  const cleaned = raw.trim().replace(/\s+/g, '');
+  const cleaned = raw.trim().replace(/[\s-]+/g, '');
   if (!cleaned) {
+    if (options?.required) {
+      return {
+        valid: false,
+        normalized: '',
+        error: 'Please enter the valid 12-digit UTR number from your UPI app',
+      };
+    }
     return { valid: true, normalized: '' };
   }
   if (!/^\d{12}$/.test(cleaned)) {
     return {
       valid: false,
       normalized: cleaned,
-      error: 'UTR / Reference Number must be exactly 12 digits.',
+      error: options?.required
+        ? 'Please enter the valid 12-digit UTR number from your UPI app'
+        : 'UTR / Reference Number must be exactly 12 digits.',
     };
   }
   return { valid: true, normalized: cleaned };
@@ -34,6 +50,7 @@ export function getPaymentStatusMeta(status?: OrderPaymentStatus): {
   className: string;
 } {
   switch (status) {
+    case 'paid':
     case 'verified':
       return {
         label: 'Payment Verified',
@@ -46,7 +63,7 @@ export function getPaymentStatusMeta(status?: OrderPaymentStatus): {
       };
     case 'rejected':
       return {
-        label: 'Payment Flagged',
+        label: 'Payment Rejected',
         className: 'bg-red-50 text-red-700 border-red-200',
       };
     case 'cod_pending':

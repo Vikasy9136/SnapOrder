@@ -719,13 +719,15 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
 
     let normalizedUtr: string | undefined;
     if (paymentMethod === 'upi') {
-      const utrCheck = validateUtrNumber(utrNumber);
-      if (!utrCheck.valid) {
-        setUtrError(utrCheck.error || 'Enter a valid 12-digit UTR number.');
-        setCheckoutError(utrCheck.error || 'Enter a valid 12-digit UTR number.');
+      const utrCheck = validateUtrNumber(utrNumber, { required: true });
+      if (!utrCheck.valid || !utrCheck.normalized) {
+        const msg =
+          utrCheck.error || 'Please enter the valid 12-digit UTR number from your UPI app';
+        setUtrError(msg);
+        setCheckoutError(msg);
         return;
       }
-      normalizedUtr = utrCheck.normalized || undefined;
+      normalizedUtr = utrCheck.normalized;
     }
 
     const cleanEmail = customerEmail.trim().toLowerCase();
@@ -842,9 +844,10 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
     }
   };
 
+  const upiNote = `Order ${shop.slug.toUpperCase().slice(0, 12)} ${customerName.trim() || 'SnapOrder'}`;
   const upiUri = `upi://pay?pa=${encodeURIComponent(shop.upiId)}&pn=${encodeURIComponent(
     shop.name
-  )}&am=${loyaltyCalc.finalPayable}&cu=INR`;
+  )}&am=${Number(loyaltyCalc.finalPayable || 0).toFixed(2)}&cu=INR&tn=${encodeURIComponent(upiNote)}`;
 
   const storeCssVars = {
     backgroundColor: theme.backgroundColor,
@@ -2351,47 +2354,65 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                     </div>
 
                     {paymentMethod === 'upi' && (
-                      <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-3">
+                      <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50/50 p-3.5 space-y-3">
                         <div className="flex items-center gap-3">
-                          <QRCodeImage value={upiUri} size={84} alt="UPI Payment QR" />
-                          <div className="min-w-0 text-xs">
+                          <QRCodeImage value={upiUri} size={88} alt="UPI Payment QR" />
+                          <div className="min-w-0 flex-1 text-xs space-y-1">
                             <div className="font-semibold text-slate-900">0% Commission Direct UPI</div>
-                            <div className="font-mono text-slate-600 truncate mt-0.5">{shop.upiId}</div>
-                            <div className="text-slate-500 mt-1">
-                              Pay <span className="font-mono font-semibold text-slate-800">{formatINR(loyaltyCalc.finalPayable)}</span> in any UPI app
+                            <div className="font-mono text-slate-600 truncate">{shop.upiId}</div>
+                            <div className="text-slate-600">
+                              Pay{' '}
+                              <span className="font-mono font-bold text-slate-900">
+                                {formatINR(loyaltyCalc.finalPayable)}
+                              </span>{' '}
+                              in any UPI app
                             </div>
+                            <a
+                              href={upiUri}
+                              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0C831F] hover:bg-[#0a6b19] text-white px-3 py-1.5 text-[11px] font-bold transition-colors mt-1"
+                            >
+                              Pay via UPI App ↗
+                            </a>
                           </div>
                         </div>
-                        <div className="pt-2.5 border-t border-slate-200">
+                        <div className="pt-2.5 border-t border-amber-200/80">
                           <label
                             htmlFor="chk-utr"
-                            className="block text-[11px] font-semibold text-slate-700 mb-1"
+                            className="block text-[11px] font-bold text-slate-800 mb-1"
                           >
-                            UTR / Reference Number (optional, 12 digits)
+                            UTR / Reference Number (12 digits) <span className="text-red-600">*</span>
                           </label>
                           <input
                             id="chk-utr"
                             type="text"
+                            required
                             inputMode="numeric"
-                            maxLength={12}
+                            maxLength={16}
                             value={utrNumber}
                             onChange={(e) => {
-                              const cleaned = e.target.value.replace(/\D/g, '').slice(0, 12);
+                              const cleaned = e.target.value.replace(/[\s-]+/g, '').replace(/\D/g, '').slice(0, 12);
                               setUtrNumber(cleaned);
                               if (utrError) setUtrError('');
+                              if (checkoutError && /utr/i.test(checkoutError)) setCheckoutError('');
                             }}
-                            placeholder="e.g. 412345678901"
+                            placeholder="Enter 12-digit UTR (e.g. 412345678901)"
                             className={`w-full rounded-lg border bg-white px-3 py-2 text-xs font-mono tabular-nums focus:outline-none ${
                               utrError
-                                ? 'border-red-400 focus:border-red-500'
-                                : 'border-slate-200 focus:border-slate-500'
+                                ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200'
+                                : utrNumber.length === 12
+                                  ? 'border-emerald-400 focus:border-emerald-500'
+                                  : 'border-slate-300 focus:border-[#FF6B00]'
                             }`}
                           />
                           {utrError ? (
-                            <p className="mt-1 text-[11px] font-medium text-red-600">{utrError}</p>
+                            <p className="mt-1 text-[11px] font-semibold text-red-600">{utrError}</p>
+                          ) : utrNumber.length === 12 ? (
+                            <p className="mt-1 text-[11px] font-semibold text-[#0C831F]">
+                              ✓ Valid 12-digit UTR entered. Ready to submit for instant owner verification.
+                            </p>
                           ) : (
-                            <p className="mt-1 text-[11px] text-slate-500">
-                              Helps the store owner verify your UPI payment faster. Order starts as pending verification.
+                            <p className="mt-1 text-[11px] text-slate-600">
+                              Required for online UPI orders. Copy the 12-digit UTR / Ref ID from PhonePe, GPay, or Paytm after paying.
                             </p>
                           )}
                         </div>

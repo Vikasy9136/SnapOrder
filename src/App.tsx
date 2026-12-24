@@ -1885,16 +1885,41 @@ function AppContent() {
 
   const handleVerifyOrderPayment = (orderId: string) => {
     const prevOrders = db.orders;
+    const target = db.orders.find((o) => o.id === orderId);
+    const nextOrderStatus: OrderStatus | undefined =
+      target && target.status === 'new' ? 'preparing' : undefined;
+
     setDb((prev) => ({
       ...prev,
       orders: prev.orders.map((o) =>
-        o.id === orderId ? { ...o, paymentStatus: 'verified' as OrderPaymentStatus } : o
+        o.id === orderId
+          ? {
+              ...o,
+              paymentStatus: 'paid' as OrderPaymentStatus,
+              paymentRejectionNote: undefined,
+              ...(nextOrderStatus ? { status: nextOrderStatus } : {}),
+            }
+          : o
       ),
     }));
     if (isSupabaseConfigured) {
-      void updateOrderPaymentStatusInSupabase(orderId, 'verified')
-        .then(() => {
-          showToast({ title: 'UPI payment verified', variant: 'success' });
+      void updateOrderPaymentStatusInSupabase(orderId, 'paid', {
+        nextOrderStatus,
+      })
+        .then((saved) => {
+          if (saved) {
+            setDb((prev) => ({
+              ...prev,
+              orders: prev.orders.map((o) => (o.id === orderId ? saved : o)),
+            }));
+          }
+          showToast({
+            title: 'Payment verified & marked Paid',
+            description: nextOrderStatus
+              ? 'Order moved straight to Kitchen / Ready to Pack.'
+              : undefined,
+            variant: 'success',
+          });
         })
         .catch((err) => {
           setDb((prev) => ({ ...prev, orders: prevOrders }));
@@ -1905,7 +1930,54 @@ function AppContent() {
           });
         });
     } else {
-      showToast({ title: 'UPI payment verified', variant: 'success' });
+      showToast({
+        title: 'Payment verified & marked Paid',
+        description: nextOrderStatus ? 'Order moved straight to Kitchen / Ready to Pack.' : undefined,
+        variant: 'success',
+      });
+    }
+  };
+
+  const handleRejectOrderPayment = (orderId: string, note?: string) => {
+    const cleanNote = note?.trim() || 'UTR could not be matched. Please verify and share screenshot.';
+    const prevOrders = db.orders;
+    setDb((prev) => ({
+      ...prev,
+      orders: prev.orders.map((o) =>
+        o.id === orderId
+          ? {
+              ...o,
+              paymentStatus: 'rejected' as OrderPaymentStatus,
+              paymentRejectionNote: cleanNote,
+            }
+          : o
+      ),
+    }));
+    if (isSupabaseConfigured) {
+      void updateOrderPaymentStatusInSupabase(orderId, 'rejected', {
+        rejectionNote: cleanNote,
+      })
+        .then(() => {
+          showToast({
+            title: 'Payment marked as Rejected',
+            description: 'Use Call or WhatsApp on the order card to follow up with the customer.',
+            variant: 'info',
+          });
+        })
+        .catch((err) => {
+          setDb((prev) => ({ ...prev, orders: prevOrders }));
+          showToast({
+            title: 'Could not reject payment',
+            description: err instanceof Error ? err.message : 'Please try again.',
+            variant: 'error',
+          });
+        });
+    } else {
+      showToast({
+        title: 'Payment marked as Rejected',
+        description: 'Use Call or WhatsApp on the order card to follow up with the customer.',
+        variant: 'info',
+      });
     }
   };
 
@@ -2155,6 +2227,19 @@ function AppContent() {
     );
     if (existingDuplicate) {
       return existingDuplicate;
+    }
+
+    // Duplicate 12-digit UTR protection (checked locally before DB insert & enforced by unique partial index)
+    if (payload.paymentMethod === 'upi') {
+      const normalizedUtr = (payload.utrNumber || '').trim().replace(/[\s-]+/g, '');
+      if (!/^\d{12}$/.test(normalizedUtr)) {
+        throw new Error('Please enter the valid 12-digit UTR number from your UPI app');
+      }
+      if (!isSupabaseConfigured && db.orders.some((o) => o.utrNumber === normalizedUtr)) {
+        throw new Error(
+          'This 12-digit UTR number has already been used for another order. Please check and enter a unique transaction UTR.'
+        );
+      }
     }
 
     // Live Supabase path with server-side authoritative price, fee & loyalty recalculation
@@ -2786,6 +2871,7 @@ function AppContent() {
             onDeleteProduct={handleDeleteProduct}
             onUpdateOrderStatus={handleUpdateOrderStatus}
             onVerifyOrderPayment={handleVerifyOrderPayment}
+            onRejectOrderPayment={handleRejectOrderPayment}
             onCompleteSubscription={handleCompleteSubscription}
             onIncomingOrder={handleIncomingOrder}
             onOrderUpdated={handleOrderUpdated}

@@ -13,8 +13,8 @@ export interface SendReceiptEmailResult {
 const RECEIPT_EMAIL_FN =
   String(
     (import.meta as { env?: Record<string, string | undefined> }).env
-      ?.VITE_SEND_RECEIPT_EMAIL_FN || 'send-order-receipt-email'
-  ).trim() || 'send-order-receipt-email';
+      ?.VITE_SEND_RECEIPT_EMAIL_FN || 'bright-action'
+  ).trim() || 'bright-action';
 
 async function extractEdgeError(error: unknown): Promise<string | undefined> {
   const errObj = error as {

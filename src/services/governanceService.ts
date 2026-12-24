@@ -432,6 +432,12 @@ export interface AdminCreateStoreEdgeResult {
   error?: string;
 }
 
+const ADMIN_CREATE_STORE_FN =
+  String(
+    (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_ADMIN_CREATE_STORE_FN ||
+      'smooth-endpoint'
+  ).trim() || 'smooth-endpoint';
+
 export async function invokeAdminCreateStore(params: {
   mode: 'create' | 'approve' | 'resend_welcome';
   existingStoreId?: string;
@@ -454,7 +460,7 @@ export async function invokeAdminCreateStore(params: {
   }
 
   try {
-    const { data, error } = await supabase.functions.invoke('admin-create-store', {
+    const { data, error } = await supabase.functions.invoke(ADMIN_CREATE_STORE_FN, {
       body: {
         mode: params.mode,
         existingStoreId: params.existingStoreId,

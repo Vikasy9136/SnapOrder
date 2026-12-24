@@ -329,8 +329,14 @@ export async function invokeAdminUpdateStoreEmail(params: {
     };
   }
 
+  const updateEmailFn =
+    String(
+      (import.meta as { env?: Record<string, string | undefined> }).env
+        ?.VITE_ADMIN_UPDATE_EMAIL_FN || 'hyper-handler'
+    ).trim() || 'hyper-handler';
+
   try {
-    const { data, error } = await supabase.functions.invoke('admin-update-store-email', {
+    const { data, error } = await supabase.functions.invoke(updateEmailFn, {
       body: {
         storeId: params.storeId,
         ownerUserId: params.ownerUserId || undefined,

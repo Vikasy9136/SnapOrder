@@ -318,10 +318,20 @@ function buildBrandedWelcomeEmail(params: {
 
 Deno.serve(async (req: Request) => {
   const siteUrl = safeUrl(Deno.env.get('SITE_URL'), 'https://snaporder.ai.studio');
+  const reqOrigin = req.headers.get('Origin') || '';
+  const extraOrigins = (Deno.env.get('ALLOWED_ORIGINS') || '')
+    .split(',')
+    .map((o) => safeUrl(o, ''))
+    .filter(Boolean);
+  const allowedOrigins = Array.from(new Set([siteUrl, ...extraOrigins].filter(Boolean)));
+  const allowOriginHeader =
+    reqOrigin && allowedOrigins.includes(reqOrigin.replace(/\/+$/, '')) ? reqOrigin : siteUrl;
+
   const corsHeaders = {
-    'Access-Control-Allow-Origin': siteUrl || '*',
+    'Access-Control-Allow-Origin': allowOriginHeader,
     'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    Vary: 'Origin',
   };
 
   if (req.method === 'OPTIONS') {

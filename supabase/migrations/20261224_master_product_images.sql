@@ -75,6 +75,10 @@ grant execute on function public.increment_master_product_image_usage(uuid) to s
 -- 2. Row Level Security (RLS)
 alter table public.master_product_images enable row level security;
 
+grant select on public.master_product_images to anon, authenticated;
+grant insert on public.master_product_images to authenticated;
+grant all on public.master_product_images to service_role;
+
 -- All storefronts & owners can read the shared master catalog
 drop policy if exists "Public can read master product images" on public.master_product_images;
 create policy "Public can read master product images"

@@ -16,7 +16,7 @@ export interface FindProductImageResult {
 
 const FIND_PRODUCT_IMAGE_FN = normalizeEdgeFunctionSlug(
   (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_FIND_PRODUCT_IMAGE_FN,
-  'find-product-image'
+  'bright-worker'
 );
 
 const FALLBACK_MESSAGE = 'No exact free match found. Please upload a photo.';

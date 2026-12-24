@@ -1,6 +1,7 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import type { Order, Shop } from '../types';
 import { generateOrderReceiptPdfBase64 } from '../utils/receiptPdf';
+import { normalizeEdgeFunctionSlug } from '../utils/edgeFunction';
 
 export interface SendReceiptEmailResult {
   sent: boolean;
@@ -10,11 +11,10 @@ export interface SendReceiptEmailResult {
   error: string | null;
 }
 
-const RECEIPT_EMAIL_FN =
-  String(
-    (import.meta as { env?: Record<string, string | undefined> }).env
-      ?.VITE_SEND_RECEIPT_EMAIL_FN || 'bright-action'
-  ).trim() || 'bright-action';
+const RECEIPT_EMAIL_FN = normalizeEdgeFunctionSlug(
+  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_SEND_RECEIPT_EMAIL_FN,
+  'bright-action'
+);
 
 async function extractEdgeError(error: unknown): Promise<string | undefined> {
   const errObj = error as {

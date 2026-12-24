@@ -6,6 +6,7 @@ import type {
   SupportTicketStatus,
   SupportTicketType,
 } from '../types';
+import { normalizeEdgeFunctionSlug } from '../utils/edgeFunction';
 
 const TICKETS_KEY = 'snaporder_support_tickets_v1';
 const AUDIT_LOGS_KEY = 'snaporder_email_audit_logs_v1';
@@ -329,11 +330,10 @@ export async function invokeAdminUpdateStoreEmail(params: {
     };
   }
 
-  const updateEmailFn =
-    String(
-      (import.meta as { env?: Record<string, string | undefined> }).env
-        ?.VITE_ADMIN_UPDATE_EMAIL_FN || 'hyper-handler'
-    ).trim() || 'hyper-handler';
+  const updateEmailFn = normalizeEdgeFunctionSlug(
+    (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_ADMIN_UPDATE_EMAIL_FN,
+    'hyper-handler'
+  );
 
   try {
     const { data, error } = await supabase.functions.invoke(updateEmailFn, {

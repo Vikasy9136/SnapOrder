@@ -8,6 +8,7 @@ import type {
   StoreReview,
 } from '../types';
 import { hashPassword } from '../utils/auth';
+import { normalizeEdgeFunctionSlug } from '../utils/edgeFunction';
 
 const AGENTS_KEY = 'snaporder_sales_agents_v1';
 const REVIEWS_KEY = 'snaporder_store_reviews_v1';
@@ -434,11 +435,10 @@ export interface AdminCreateStoreEdgeResult {
   error?: string;
 }
 
-const ADMIN_CREATE_STORE_FN =
-  String(
-    (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_ADMIN_CREATE_STORE_FN ||
-      'smooth-endpoint'
-  ).trim() || 'smooth-endpoint';
+const ADMIN_CREATE_STORE_FN = normalizeEdgeFunctionSlug(
+  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_ADMIN_CREATE_STORE_FN,
+  'smooth-endpoint'
+);
 
 async function extractEdgeErrorMessage(error: unknown): Promise<string | undefined> {
   const errObj = error as {

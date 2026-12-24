@@ -13,7 +13,9 @@ import {
   Package,
   QrCode,
   Settings,
+  Star,
   Truck,
+  Users,
   X,
 } from 'lucide-react';
 import type {
@@ -28,6 +30,8 @@ import type {
   PortalRoute,
   Product,
   Shop,
+  StoreImprovementNotice,
+  StoreReview,
   SubscriptionPayment,
   SubscriptionPlanRecord,
   SupportTicket,
@@ -47,8 +51,11 @@ import {
 } from './dashboard/OperationsTabs';
 import { OrdersBoardTab } from './dashboard/OrdersBoardTab';
 import { ProductsTab } from './dashboard/ProductsTab';
+import { ImprovementNoticeBanner, ReviewsTab } from './dashboard/ReviewsTab';
+import { StaffManagementTab } from './dashboard/StaffManagementTab';
 import { SubscriptionTab } from './dashboard/SubscriptionTab';
 import { SupportFeedbackTab } from './dashboard/SupportFeedbackTab';
+import { getOpenNoticesForStore } from '../utils/governance';
 import { ForcePasswordChangeGate } from './ForcePasswordChangeGate';
 import { SnapOrderLogo } from './SnapOrderLogo';
 
@@ -94,12 +101,17 @@ interface OwnerDashboardProps {
     error?: string;
     mode?: 'supabase' | 'local';
   }>;
+  reviews?: StoreReview[];
+  improvementNotices?: StoreImprovementNotice[];
+  onAcknowledgeNotice?: (noticeId: string) => void;
 }
 
 const NAV_ITEMS: { id: DashboardTab; label: string; Icon: React.ElementType }[] = [
   { id: 'orders', label: 'Orders', Icon: ClipboardList },
   { id: 'analytics', label: 'Analytics', Icon: BarChart3 },
   { id: 'products', label: 'Catalog', Icon: Package },
+  { id: 'staff', label: 'Staff & Roles', Icon: Users },
+  { id: 'reviews', label: 'Ratings & Reviews', Icon: Star },
   { id: 'delivery', label: 'Delivery', Icon: Truck },
   { id: 'loyalty', label: 'Loyalty', Icon: Gift },
   { id: 'qr', label: 'QR Codes', Icon: QrCode },
@@ -138,6 +150,9 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
   supportTickets = [],
   supportWhatsAppNumber,
   onCreateSupportTicket,
+  reviews = [],
+  improvementNotices = [],
+  onAcknowledgeNotice,
 }) => {
   const [activeTab, setActiveTab] = useState<DashboardTab>(initialTab);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -493,6 +508,10 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
 
         {/* Main Viewport */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 min-w-0">
+          <ImprovementNoticeBanner
+            notices={getOpenNoticesForStore(improvementNotices, activeShop.id)}
+            onAcknowledge={(noticeId) => onAcknowledgeNotice?.(noticeId)}
+          />
           {activeTab === 'orders' && (
             <OrdersBoardTab
               shop={activeShop}
@@ -511,6 +530,22 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
               onAddProduct={onAddProduct}
               onUpdateProduct={onUpdateProduct}
               onDeleteProduct={onDeleteProduct}
+            />
+          )}
+          {activeTab === 'staff' && (
+            <StaffManagementTab
+              shop={activeShop}
+              plans={subscriptionPlans}
+              onGoToSubscription={() => selectTab('subscription')}
+              onNavigate={onNavigate}
+            />
+          )}
+          {activeTab === 'reviews' && (
+            <ReviewsTab
+              shopName={activeShop.name}
+              reviews={reviews}
+              notices={improvementNotices}
+              onAcknowledgeNotice={(noticeId) => onAcknowledgeNotice?.(noticeId)}
             />
           )}
           {activeTab === 'delivery' && (

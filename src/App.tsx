@@ -3,6 +3,9 @@ import { AdminDashboard } from './components/AdminDashboard';
 import { AdminLoginGate } from './components/admin/AdminLoginGate';
 import { AuthPage } from './components/AuthPage';
 import { CustomerOrdersPage } from './components/CustomerOrdersPage';
+import { ChefDashboard } from './components/ChefDashboard';
+import { WaiterDashboard } from './components/WaiterDashboard';
+import { StaffLoginPage } from './components/StaffLoginPage';
 import {
   CustomerStorefront,
   type SplitOrderSubmitInput,
@@ -81,6 +84,7 @@ import type {
   SiteSettings,
   SnapOrderDatabase,
   StoreEmailAuditLog,
+  StoreStaff,
   SubscriptionPayment,
   SubscriptionPlanRecord,
   SupportTicket,
@@ -99,6 +103,22 @@ import {
   loadLocalSupportTickets,
   updateSupportTicketInSupabase,
 } from './services/supportService';
+import {
+  createImprovementNotice,
+  createSalesAgent,
+  deleteStoreReview,
+  fetchImprovementNotices,
+  fetchSalesAgents,
+  fetchStoreReviews,
+  invokeAdminCreateStore,
+  submitStoreReview,
+  updateImprovementNoticeStatus,
+  updateSalesAgent,
+} from './services/governanceService';
+import { SalesAgentPortal } from './components/SalesAgentPortal';
+import { generateTempPassword } from './utils/adminOnboarding';
+import { isStoreBanned, isStorePendingApproval, isStoreRejected } from './utils/governance';
+import type { NoticePriority, SalesAgent, StoreImprovementNotice, StoreReview } from './types';
 import {
   hashPassword,
   loadSessionUser,
@@ -133,6 +153,7 @@ import {
   saveSharedCart,
 } from './utils/splitOrders';
 import { loadDatabase, resetDatabase, saveDatabase } from './utils/storage';
+import { loadStaffSession } from './utils/staffLogic';
 
 function parseCurrentRoute(): PortalRoute {
   // Clean up any legacy hash links gracefully (e.g. #/s/sharma-kirana -> /s/sharma-kirana)
@@ -183,16 +204,24 @@ function parseCurrentRoute(): PortalRoute {
     return { view: 'not_found', path };
   }
 
+  if (path === '/sales' || path === '/sales-portal') {
+    return { view: 'sales_portal' };
+  }
+
   // Secret configured admin route (default /mai-hi-hun)
   if (path === `/${ADMIN_PATH}` || path === `/${ADMIN_PATH}/login`) {
     const rawTab = params.get('tab');
     const validTabs: AdminTab[] = [
       'overview',
+      'approvals',
       'stores',
+      'sales_agents',
+      'quality',
       'themes',
       'billing',
       'campaigns',
       'support',
+      'setup_guide',
       'settings',
       'accounts',
     ];
@@ -244,6 +273,24 @@ function parseCurrentRoute(): PortalRoute {
     };
   }
 
+  // /:shopSlug/staff (Staff PIN login)
+  const staffLoginMatch = path.match(/^\/([a-z0-9-]+)\/staff$/i);
+  if (staffLoginMatch) {
+    return { view: 'staff_login', shopSlug: staffLoginMatch[1].toLowerCase() };
+  }
+
+  // /:shopSlug/chef (Chef Kitchen Display System)
+  const chefKdsMatch = path.match(/^\/([a-z0-9-]+)\/chef$/i);
+  if (chefKdsMatch) {
+    return { view: 'chef_kds', shopSlug: chefKdsMatch[1].toLowerCase() };
+  }
+
+  // /:shopSlug/waiter (Waiter Dashboard)
+  const waiterPanelMatch = path.match(/^\/([a-z0-9-]+)\/waiter$/i);
+  if (waiterPanelMatch) {
+    return { view: 'waiter_panel', shopSlug: waiterPanelMatch[1].toLowerCase() };
+  }
+
   // /:shopSlug/orders (customer order tracking)
   const storeOrdersMatch = path.match(/^\/([a-z0-9-]+)\/orders$/i);
   if (storeOrdersMatch) {
@@ -252,6 +299,7 @@ function parseCurrentRoute(): PortalRoute {
       shopSlug: storeOrdersMatch[1].toLowerCase(),
       groupOrderId: params.get('group') || undefined,
       phone: params.get('phone') || undefined,
+      tableNumber: params.get('table') || undefined,
     };
   }
 
@@ -301,6 +349,8 @@ function routeToPath(route: PortalRoute): string {
       const q = route.tab && route.tab !== 'overview' ? `?tab=${encodeURIComponent(route.tab)}` : '';
       return `/${ADMIN_PATH}${q}`;
     }
+    case 'sales_portal':
+      return '/sales';
     case 'owner_login': {
       const sp = new URLSearchParams();
       if (route.upgradePlanId) sp.set('upgrade', route.upgradePlanId);
@@ -317,6 +367,12 @@ function routeToPath(route: PortalRoute): string {
       const q = sp.toString();
       return q ? `/${slug}/dashboard?${q}` : `/${slug}/dashboard`;
     }
+    case 'staff_login':
+      return `/${route.shopSlug}/staff`;
+    case 'chef_kds':
+      return `/${route.shopSlug}/chef`;
+    case 'waiter_panel':
+      return `/${route.shopSlug}/waiter`;
     case 'storefront': {
       const q = route.tableNumber ? `?table=${encodeURIComponent(route.tableNumber)}` : '';
       return `/${route.shopSlug}${q}`;
@@ -326,6 +382,7 @@ function routeToPath(route: PortalRoute): string {
       const sp = new URLSearchParams();
       if (route.groupOrderId) sp.set('group', route.groupOrderId);
       if (route.phone) sp.set('phone', route.phone);
+      if (route.tableNumber) sp.set('table', route.tableNumber);
       const q = sp.toString();
       return q ? `${base}?${q}` : base;
     }
@@ -381,7 +438,23 @@ function AppContent() {
   const [emailAuditLogs, setEmailAuditLogs] = useState<StoreEmailAuditLog[]>(() =>
     isSupabaseConfigured ? [] : loadLocalEmailAuditLogs()
   );
+  const [activeStaff, setActiveStaff] = useState<StoreStaff | null>(null);
+  const [salesAgents, setSalesAgents] = useState<SalesAgent[]>([]);
+  const [storeReviews, setStoreReviews] = useState<StoreReview[]>([]);
+  const [improvementNotices, setImprovementNotices] = useState<StoreImprovementNotice[]>([]);
   const { showToast } = useToast();
+
+  useEffect(() => {
+    void Promise.all([
+      fetchSalesAgents(),
+      fetchStoreReviews(),
+      fetchImprovementNotices(),
+    ]).then(([a, r, n]) => {
+      setSalesAgents(a);
+      setStoreReviews(r);
+      setImprovementNotices(n);
+    });
+  }, []);
 
   useEffect(() => {
     saveSharedCart(sharedCart);
@@ -899,47 +972,93 @@ function AppContent() {
   ) => {
     const supportEmail =
       resolveSiteSettings(db.siteSettings).contact.supportEmail || 'snaporder.support@gmail.com';
-    let finalShop: Shop = shop;
+    let finalShop: Shop = { ...shop, approvalStatus: shop.approvalStatus || 'approved', isBanned: false };
     let authNotice: string | undefined;
+    let authCreated = false;
+    let authError: string | undefined;
+    let emailError: string | undefined;
+    let edgeEmailSent = false;
 
     if (isSupabaseConfigured) {
       try {
-        let saved = await createShopInSupabase(shop);
-        if (onboardingMeta?.ownerEmail && onboardingMeta.tempPassword) {
-          const provRes = await provisionOwnerAccountAsAdmin({
-            name: onboardingMeta.ownerName,
-            email: onboardingMeta.ownerEmail,
-            password: onboardingMeta.tempPassword,
-            shopSlug: saved.slug,
-          });
-          if (provRes.error) {
-            authNotice = `Supabase owner account could not be auto-created (${provRes.error}). Share these details and link the owner in Admin > Stores once signed up.`;
-          } else if (provRes.alreadyExists) {
-            authNotice =
-              'An auth account with this email already exists in Supabase. It was linked where permitted.';
-          } else if (provRes.created) {
-            authNotice =
-              'Owner auth account created in Supabase (if email confirmation is enabled, the owner should confirm their email before signing in).';
-          }
-        }
+        // Attempt atomic server-side Edge Function (creates Auth user + DB store + sends Gmail SMTP Welcome Email)
+        const edgeRes = await invokeAdminCreateStore({
+          mode: 'create',
+          ownerName: onboardingMeta?.ownerName || shop.name,
+          ownerEmail: onboardingMeta?.ownerEmail || shop.ownerEmail || '',
+          tempPassword: onboardingMeta?.tempPassword,
+          categoryLabel:
+            onboardingMeta?.categoryLabel ||
+            (shop.businessType === 'restaurant' ? 'Restaurant / Cafe' : 'Retail Shop'),
+          registeredAddress: onboardingMeta?.registeredAddress || shop.address,
+          mobileNumber: onboardingMeta?.mobileNumber || shop.phoneWhatsApp,
+          shop: finalShop,
+        });
 
-        if (ownerEmailToAssign?.trim()) {
-          const assignRes = await assignShopOwnerByEmail(saved.id, ownerEmailToAssign);
-          if (!assignRes.error) {
-            saved = { ...saved, ownerId: assignRes.ownerId || undefined };
-            void refreshAdminAccounts();
-          } else if (!authNotice) {
-            authNotice = `Store created, owner link pending: ${assignRes.error}`;
+        if (edgeRes.success && edgeRes.store) {
+          authCreated = Boolean(edgeRes.authCreated || edgeRes.authAlreadyExists);
+          edgeEmailSent = Boolean(edgeRes.emailSent);
+          emailError = edgeRes.emailError;
+          finalShop = {
+            ...finalShop,
+            id: String(edgeRes.store.id || finalShop.id),
+            ownerId: edgeRes.authUserId || finalShop.ownerId,
+            ownerEmail: onboardingMeta?.ownerEmail || finalShop.ownerEmail,
+            ownerPhone: onboardingMeta?.mobileNumber || finalShop.ownerPhone,
+            mustChangePassword: true,
+            approvalStatus: 'approved',
+          };
+          authNotice = edgeRes.authAlreadyExists
+            ? 'Linked existing Supabase Auth user to this store.'
+            : 'Auth account created in Supabase.';
+          setDb((prev) => ({ ...prev, shops: [finalShop, ...prev.shops] }));
+        } else {
+          // Explicit error if Edge Function responded with a real auth/validation conflict (e.g. duplicate email)
+          if (edgeRes.invoked && edgeRes.error && /already exists/i.test(edgeRes.error)) {
+            showToast({
+              title: 'Auth email already exists',
+              description: edgeRes.error,
+              variant: 'error',
+            });
+            return { ok: false, error: edgeRes.error, authError: edgeRes.error };
           }
+          // Fallback to direct DB insert when Edge Function is not yet deployed
+          authError = edgeRes.error;
+          let saved = await createShopInSupabase(finalShop);
+          if (onboardingMeta?.ownerEmail && onboardingMeta.tempPassword) {
+            const provRes = await provisionOwnerAccountAsAdmin({
+              name: onboardingMeta.ownerName,
+              email: onboardingMeta.ownerEmail,
+              password: onboardingMeta.tempPassword,
+              shopSlug: saved.slug,
+            });
+            if (provRes.error) {
+              authError = provRes.error;
+              authNotice = `Supabase owner account could not be auto-created (${provRes.error}).`;
+            } else if (provRes.alreadyExists) {
+              authCreated = true;
+              authNotice = 'An auth account with this email already exists in Supabase.';
+            } else if (provRes.created) {
+              authCreated = true;
+              authNotice = 'Owner auth account created in Supabase.';
+            }
+          }
+          if (ownerEmailToAssign?.trim()) {
+            const assignRes = await assignShopOwnerByEmail(saved.id, ownerEmailToAssign);
+            if (!assignRes.error) {
+              saved = { ...saved, ownerId: assignRes.ownerId || undefined };
+              void refreshAdminAccounts();
+            }
+          }
+          finalShop = {
+            ...saved,
+            ownerEmail: shop.ownerEmail || saved.ownerEmail,
+            ownerPhone: shop.ownerPhone || saved.ownerPhone,
+            mustChangePassword: true,
+            approvalStatus: 'approved',
+          };
+          setDb((prev) => ({ ...prev, shops: [finalShop, ...prev.shops] }));
         }
-
-        finalShop = {
-          ...saved,
-          ownerEmail: shop.ownerEmail || saved.ownerEmail,
-          ownerPhone: shop.ownerPhone || saved.ownerPhone,
-          mustChangePassword: true,
-        };
-        setDb((prev) => ({ ...prev, shops: [finalShop, ...prev.shops] }));
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Please try again.';
         showToast({
@@ -947,10 +1066,11 @@ function AppContent() {
           description: msg,
           variant: 'error',
         });
-        return { ok: false, error: msg };
+        return { ok: false, error: msg, authError: msg };
       }
     } else {
-      setDb((prev) => ({ ...prev, shops: [shop, ...prev.shops] }));
+      authCreated = true;
+      setDb((prev) => ({ ...prev, shops: [finalShop, ...prev.shops] }));
     }
 
     let emailResult;
@@ -966,6 +1086,15 @@ function AppContent() {
         tempPassword: onboardingMeta.tempPassword,
         supportEmail,
       });
+      if (edgeEmailSent) {
+        emailResult = {
+          ...emailResult,
+          sent: true,
+          note: `Welcome email sent via Gmail SMTP to ${onboardingMeta.ownerEmail}.`,
+        };
+      } else if (emailError && !emailResult.sent) {
+        emailResult = { ...emailResult, note: emailError };
+      }
     }
 
     showToast({
@@ -976,7 +1105,266 @@ function AppContent() {
       variant: 'success',
     });
 
-    return { ok: true, shop: finalShop, emailResult, authNotice };
+    return {
+      ok: true,
+      shop: finalShop,
+      emailResult,
+      authNotice,
+      authCreated,
+      authError,
+      emailError,
+    };
+  };
+
+  /* ---------------- Governance Handlers (Sales Agents, Approvals, Reviews, Notices) ---------------- */
+
+  const handleCreateAgent = async (params: {
+    name: string;
+    email: string;
+    phone: string;
+    referralCode: string;
+    password: string;
+  }): Promise<SalesAgent> => {
+    const created = await createSalesAgent(params);
+    setSalesAgents((prev) => [created, ...prev]);
+    showToast({
+      title: 'Sales agent created!',
+      description: `${created.name} (${created.referralCode}) can now sign in at /sales.`,
+      variant: 'success',
+    });
+    return created;
+  };
+
+  const handleUpdateAgent = async (agent: SalesAgent, newPassword?: string): Promise<SalesAgent> => {
+    const updated = await updateSalesAgent(agent, newPassword);
+    setSalesAgents((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+    showToast({ title: 'Sales agent updated', variant: 'success' });
+    return updated;
+  };
+
+  const handleSubmitStoreForApproval = async (
+    shop: Shop,
+    agent: SalesAgent
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const pendingShop: Shop = {
+      ...shop,
+      approvalStatus: 'pending_approval',
+      onboardedByAgentId: agent.id,
+      status: 'paused',
+      isOpen: false,
+      isBanned: false,
+    };
+    try {
+      const saved = isSupabaseConfigured ? await createShopInSupabase(pendingShop) : pendingShop;
+      setDb((prev) => ({ ...prev, shops: [saved, ...prev.shops] }));
+      void handleUpdateAgent({ ...agent, totalLeads: (agent.totalLeads || 0) + 1 });
+      showToast({
+        title: 'Store submitted for approval!',
+        description: `${saved.name} is now queued for Super Admin review.`,
+        variant: 'success',
+      });
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Submission failed.';
+      showToast({ title: 'Could not submit store', description: msg, variant: 'error' });
+      return { ok: false, error: msg };
+    }
+  };
+
+  const handleResubmitStore = async (shop: Shop) => {
+    const updated: Shop = {
+      ...shop,
+      approvalStatus: 'pending_approval',
+      rejectionReason: '',
+    };
+    handleUpdateShop(updated);
+    showToast({
+      title: 'Resubmitted for approval',
+      description: `${shop.name} is back in the Super Admin queue.`,
+      variant: 'success',
+    });
+  };
+
+  const handleApproveStore = async (shop: Shop) => {
+    const tempPassword = generateTempPassword();
+    let emailSent = false;
+    let emailError: string | undefined;
+    let ownerId = shop.ownerId;
+
+    if (isSupabaseConfigured && shop.ownerEmail) {
+      const edgeRes = await invokeAdminCreateStore({
+        mode: 'approve',
+        existingStoreId: shop.id,
+        linkExistingAuthUser: true,
+        ownerName: shop.name,
+        ownerEmail: shop.ownerEmail,
+        tempPassword,
+        categoryLabel: shop.businessType === 'restaurant' ? 'Restaurant / Cafe' : 'Retail Shop',
+        registeredAddress: shop.address,
+        mobileNumber: shop.phoneWhatsApp || shop.ownerPhone || '',
+        shop,
+      });
+      if (edgeRes.success) {
+        emailSent = Boolean(edgeRes.emailSent);
+        emailError = edgeRes.emailError;
+        ownerId = edgeRes.authUserId || ownerId;
+      } else {
+        emailError = edgeRes.error;
+      }
+    }
+
+    const approvedShop: Shop = {
+      ...shop,
+      ownerId,
+      approvalStatus: 'approved',
+      rejectionReason: '',
+      approvedAt: new Date().toISOString(),
+      status: 'active',
+      isOpen: true,
+      mustChangePassword: true,
+    };
+    handleUpdateShop(approvedShop);
+
+    if (!emailSent && shop.ownerEmail) {
+      const fallbackMail = await sendOnboardingWelcomeEmail({
+        ownerEmail: shop.ownerEmail,
+        ownerName: shop.name,
+        shopName: shop.name,
+        shopSlug: shop.slug,
+        category: shop.businessType === 'restaurant' ? 'Restaurant / Cafe' : 'Retail Shop',
+        registeredAddress: shop.address,
+        mobileNumber: shop.phoneWhatsApp || shop.ownerPhone || '',
+        tempPassword,
+      });
+      emailSent = fallbackMail.sent;
+      if (!emailError && !fallbackMail.sent) emailError = fallbackMail.note;
+    }
+
+    showToast({
+      title: `${shop.name} Approved & Live!`,
+      description: emailSent
+        ? `Welcome email sent to ${shop.ownerEmail}.`
+        : 'Store activated — share credentials via WhatsApp.',
+      variant: 'success',
+    });
+
+    return { ok: true, tempPassword, emailSent, emailError };
+  };
+
+  const handleRejectStore = async (shop: Shop, reason: string) => {
+    const updated: Shop = {
+      ...shop,
+      approvalStatus: 'rejected',
+      rejectionReason: reason,
+      status: 'paused',
+      isOpen: false,
+    };
+    handleUpdateShop(updated);
+    showToast({
+      title: `${shop.name} rejected`,
+      description: 'The Sales Agent will see your reason and can resubmit.',
+      variant: 'info',
+    });
+  };
+
+  const handleResendWelcomeEmail = async (shop: Shop) => {
+    if (!shop.ownerEmail) {
+      showToast({
+        title: 'No owner email set',
+        description: 'Add an owner email first before resending.',
+        variant: 'error',
+      });
+      return { emailSent: false, note: 'Missing owner email.' };
+    }
+    const edgeRes = await invokeAdminCreateStore({
+      mode: 'resend_welcome',
+      existingStoreId: shop.id,
+      ownerName: shop.name,
+      ownerEmail: shop.ownerEmail,
+      categoryLabel: shop.businessType === 'restaurant' ? 'Restaurant / Cafe' : 'Retail Shop',
+      registeredAddress: shop.address,
+      mobileNumber: shop.phoneWhatsApp || shop.ownerPhone || '',
+      shop,
+    });
+    if (edgeRes.emailSent) {
+      showToast({
+        title: 'Welcome email sent!',
+        description: `Sent to ${shop.ownerEmail}.`,
+        variant: 'success',
+      });
+      return { emailSent: true, note: `Sent to ${shop.ownerEmail}` };
+    }
+    const fallback = await sendOnboardingWelcomeEmail({
+      ownerEmail: shop.ownerEmail,
+      ownerName: shop.name,
+      shopName: shop.name,
+      shopSlug: shop.slug,
+      category: shop.businessType === 'restaurant' ? 'Restaurant / Cafe' : 'Retail Shop',
+      registeredAddress: shop.address,
+      mobileNumber: shop.phoneWhatsApp || shop.ownerPhone || '',
+    });
+    showToast({
+      title: fallback.sent ? 'Welcome email sent!' : 'Email not configured yet',
+      description: edgeRes.emailError || fallback.note || 'Configure Gmail SMTP secrets to send live.',
+      variant: fallback.sent ? 'success' : 'info',
+    });
+    return { emailSent: fallback.sent, note: edgeRes.emailError || fallback.note || '' };
+  };
+
+  const handleSubmitReview = async (payload: {
+    storeId: string;
+    orderId: string;
+    customerName: string;
+    customerPhone: string;
+    rating: number;
+    comment: string;
+    tags: string[];
+  }) => {
+    const res = await submitStoreReview(payload);
+    if (res.review) {
+      setStoreReviews((prev) => [res.review!, ...prev]);
+      showToast({
+        title: 'Review submitted!',
+        description: 'Thank you for rating your order.',
+        variant: 'success',
+      });
+    }
+    return res;
+  };
+
+  const handleDeleteReview = async (reviewId: string) => {
+    await deleteStoreReview(reviewId);
+    setStoreReviews((prev) => prev.filter((r) => r.id !== reviewId));
+    showToast({ title: 'Review removed', variant: 'info' });
+  };
+
+  const handleSendNotice = async (params: {
+    storeId: string;
+    title: string;
+    message: string;
+    priority: NoticePriority;
+    createdBy: string;
+  }) => {
+    const created = await createImprovementNotice(params);
+    setImprovementNotices((prev) => [created, ...prev]);
+    showToast({
+      title: 'Notice sent to store owner',
+      description: 'It will appear as a top banner in their Owner Dashboard.',
+      variant: 'success',
+    });
+    return created;
+  };
+
+  const handleAcknowledgeNotice = (noticeId: string) => {
+    void updateImprovementNoticeStatus(noticeId, 'acknowledged');
+    setImprovementNotices((prev) =>
+      prev.map((n) => (n.id === noticeId ? { ...n, status: 'acknowledged' } : n))
+    );
+    showToast({
+      title: 'Notice acknowledged',
+      description: 'Marked as Working On It.',
+      variant: 'success',
+    });
   };
 
   const handleCompleteForcedPasswordChange = useCallback(
@@ -1980,7 +2368,13 @@ function AppContent() {
 
   if (isHydrating && isSupabaseConfigured) {
     if (route.view === 'storefront') return <StorefrontSkeleton />;
-    if (route.view === 'admin' || route.view === 'dashboard') {
+    if (
+      route.view === 'admin' ||
+      route.view === 'dashboard' ||
+      route.view === 'staff_login' ||
+      route.view === 'chef_kds' ||
+      route.view === 'waiter_panel'
+    ) {
       return <DashboardSkeleton label="Connecting to Supabase..." />;
     }
   }
@@ -1998,7 +2392,19 @@ function AppContent() {
           currentUser={currentUser}
           customerLocation={customerLocation}
           onUpdateCustomerLocation={handleUpdateCustomerLocation}
+          reviews={storeReviews}
           onSignOut={handleSignOut}
+          onNavigate={navigate}
+        />
+      )}
+
+      {route.view === 'sales_portal' && (
+        <SalesAgentPortal
+          agents={salesAgents}
+          shops={db.shops}
+          subscriptionPlans={db.subscriptionPlans}
+          onSubmitStoreForApproval={handleSubmitStoreForApproval}
+          onResubmitStore={handleResubmitStore}
           onNavigate={navigate}
         />
       )}
@@ -2087,6 +2493,16 @@ function AppContent() {
             emailAuditLogs={emailAuditLogs}
             onUpdateSupportTicket={handleUpdateSupportTicket}
             onOverrideStoreEmail={handleOverrideStoreEmail}
+            salesAgents={salesAgents}
+            storeReviews={storeReviews}
+            improvementNotices={improvementNotices}
+            onCreateAgent={handleCreateAgent}
+            onUpdateAgent={handleUpdateAgent}
+            onApproveStore={handleApproveStore}
+            onRejectStore={handleRejectStore}
+            onDeleteReview={handleDeleteReview}
+            onSendNotice={handleSendNotice}
+            onResendWelcomeEmail={handleResendWelcomeEmail}
           />
         ) : (
           <AdminLoginGate
@@ -2112,6 +2528,26 @@ function AppContent() {
               <h1 className="mt-6 text-2xl font-bold text-[#111827]">Store not found</h1>
               <p className="mt-2 text-sm text-[#4B5563]">
                 No store is registered under <span className="font-mono">/{route.shopSlug}</span>.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigate({ view: 'landing' })}
+                className="mt-6 rounded-full btn-brand-orange px-6 py-2.5 text-sm font-bold cursor-pointer"
+              >
+                Back to SnapOrder
+              </button>
+            </div>
+          );
+        }
+        if (isStorePendingApproval(targetShop) || isStoreRejected(targetShop)) {
+          return (
+            <div className="min-h-screen auth-peach-glow flex flex-col items-center justify-center p-6 text-center">
+              <SnapOrderLogo size="md" />
+              <h1 className="mt-6 text-2xl font-bold text-[#111827]">
+                Store activation pending approval
+              </h1>
+              <p className="mt-2 max-w-md text-sm text-[#4B5563]">
+                <strong>{targetShop.name}</strong> owner login is paused until SnapOrder Super Admin reviews and approves this store.
               </p>
               <button
                 type="button"
@@ -2213,6 +2649,9 @@ function AppContent() {
             )}
             supportWhatsAppNumber={resolveSiteSettings(db.siteSettings).contact.whatsappNumber}
             onCreateSupportTicket={handleCreateSupportTicket}
+            reviews={storeReviews.filter((r) => r.storeId === activeShop.id)}
+            improvementNotices={improvementNotices.filter((n) => n.storeId === activeShop.id)}
+            onAcknowledgeNotice={handleAcknowledgeNotice}
           />
         );
       })()}
@@ -2237,21 +2676,153 @@ function AppContent() {
             </div>
           );
         }
+        if (isStoreBanned(shop)) {
+          return (
+            <div className="min-h-screen bg-[#F9FAFB] flex flex-col items-center justify-center p-6 text-center">
+              <SnapOrderLogo size="md" />
+              <h1 className="mt-6 text-2xl font-bold text-[#111827]">
+                This store is currently unavailable
+              </h1>
+              <p className="mt-2 max-w-md text-sm text-[#4B5563]">
+                Ordering for <strong>{shop.name}</strong> has been temporarily suspended by SnapOrder.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigate({ view: 'landing' })}
+                className="mt-6 rounded-full btn-brand-orange px-6 py-2.5 text-sm font-bold cursor-pointer"
+              >
+                Browse Other Nearby Stores
+              </button>
+            </div>
+          );
+        }
+        if (isStorePendingApproval(shop) || isStoreRejected(shop)) {
+          return (
+            <div className="min-h-screen auth-peach-glow flex flex-col items-center justify-center p-6 text-center">
+              <SnapOrderLogo size="md" />
+              <h1 className="mt-6 text-2xl font-bold text-[#111827]">
+                Store activation pending approval
+              </h1>
+              <p className="mt-2 max-w-md text-sm text-[#4B5563]">
+                <strong>{shop.name}</strong> is being verified by SnapOrder Admin and will go live shortly.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigate({ view: 'landing' })}
+                className="mt-6 rounded-full btn-brand-orange px-6 py-2.5 text-sm font-bold cursor-pointer"
+              >
+                Explore Live Stores
+              </button>
+            </div>
+          );
+        }
         return (
           <CustomerStorefront
             key={`${shop.id}-${route.tableNumber || 'std'}`}
             shop={shop}
             products={db.products.filter((p) => p.shopId === shop.id)}
-            allShops={db.shops}
+            allShops={db.shops.filter((s) => !isStoreBanned(s) && !isStorePendingApproval(s) && !isStoreRejected(s))}
             allProducts={db.products}
             customerLocation={customerLocation}
             sharedCart={sharedCart}
             onChangeSharedCart={setSharedCart}
             loyaltyAccounts={db.loyaltyAccounts}
+            reviews={storeReviews.filter((r) => r.storeId === shop.id)}
             tableNumberFromUrl={route.tableNumber}
             onPlaceOrder={handlePlaceOrder}
             onPlaceSplitOrder={handlePlaceSplitOrder}
             onSubmitOrderUtr={handleSubmitOrderUtr}
+            onNavigate={navigate}
+          />
+        );
+      })()}
+
+      {route.view === 'staff_login' && (() => {
+        const shop = db.shops.find((s) => s.slug === route.shopSlug);
+        if (!shop) {
+          return (
+            <div className="min-h-screen auth-peach-glow flex flex-col items-center justify-center p-6 text-center">
+              <SnapOrderLogo size="md" />
+              <h1 className="mt-6 text-2xl font-bold text-[#111827]">Store not found</h1>
+              <button
+                type="button"
+                onClick={() => navigate({ view: 'landing' })}
+                className="mt-6 rounded-full btn-brand-orange px-6 py-2.5 text-sm font-bold cursor-pointer"
+              >
+                Back to SnapOrder
+              </button>
+            </div>
+          );
+        }
+        return (
+          <StaffLoginPage
+            shop={shop}
+            onStaffAuthenticated={(member) => setActiveStaff(member)}
+            onNavigate={navigate}
+          />
+        );
+      })()}
+
+      {route.view === 'chef_kds' && (() => {
+        const shop = db.shops.find((s) => s.slug === route.shopSlug);
+        if (!shop) return <DashboardSkeleton label="Store not found..." />;
+        const sessionStaff =
+          activeStaff?.storeId === shop.id ? activeStaff : loadStaffSession(shop.id);
+        const isOwnerOrAdmin =
+          currentUser?.role === 'admin' ||
+          (currentUser?.role === 'owner' &&
+            (currentUser.shopSlug === shop.slug ||
+              Boolean(shop.ownerId && shop.ownerId === currentUser.id)));
+        if (!sessionStaff && !isOwnerOrAdmin) {
+          return (
+            <StaffLoginPage
+              shop={shop}
+              onStaffAuthenticated={(member) => setActiveStaff(member)}
+              onNavigate={navigate}
+            />
+          );
+        }
+        return (
+          <ChefDashboard
+            shop={shop}
+            orders={db.orders.filter((o) => o.shopId === shop.id)}
+            activeStaff={sessionStaff}
+            canSwitchToOwner={isOwnerOrAdmin}
+            onUpdateOrderStatus={handleUpdateOrderStatus}
+            onOrderUpdated={handleOrderUpdated}
+            onIncomingOrder={handleIncomingOrder}
+            onNavigate={navigate}
+          />
+        );
+      })()}
+
+      {route.view === 'waiter_panel' && (() => {
+        const shop = db.shops.find((s) => s.slug === route.shopSlug);
+        if (!shop) return <DashboardSkeleton label="Store not found..." />;
+        const sessionStaff =
+          activeStaff?.storeId === shop.id ? activeStaff : loadStaffSession(shop.id);
+        const isOwnerOrAdmin =
+          currentUser?.role === 'admin' ||
+          (currentUser?.role === 'owner' &&
+            (currentUser.shopSlug === shop.slug ||
+              Boolean(shop.ownerId && shop.ownerId === currentUser.id)));
+        if (!sessionStaff && !isOwnerOrAdmin) {
+          return (
+            <StaffLoginPage
+              shop={shop}
+              onStaffAuthenticated={(member) => setActiveStaff(member)}
+              onNavigate={navigate}
+            />
+          );
+        }
+        return (
+          <WaiterDashboard
+            shop={shop}
+            orders={db.orders.filter((o) => o.shopId === shop.id)}
+            activeStaff={sessionStaff}
+            canSwitchToOwner={isOwnerOrAdmin}
+            onUpdateOrderStatus={handleUpdateOrderStatus}
+            onOrderUpdated={handleOrderUpdated}
             onNavigate={navigate}
           />
         );
@@ -2262,9 +2833,12 @@ function AppContent() {
           shopSlug={route.shopSlug}
           initialGroupOrderId={route.groupOrderId}
           initialPhone={route.phone}
+          initialTableNumber={route.tableNumber}
           shops={db.shops}
           localOrders={db.orders}
           onSubmitOrderUtr={handleSubmitOrderUtr}
+          reviews={storeReviews}
+          onSubmitReview={handleSubmitReview}
           onNavigate={navigate}
         />
       )}

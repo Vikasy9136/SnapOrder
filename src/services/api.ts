@@ -44,7 +44,7 @@ const PUBLIC_CAMPAIGN_SELECT =
 const PUBLIC_OFFER_SELECT =
   'id, shop_id, template_type, title, discount_percent, promo_code, message_body, is_active';
 const PUBLIC_SHOP_SELECT =
-  'id, owner_id, slug, name, tagline, business_type, theme_color, theme_id, theme_config, hero_image_url, owner_email, owner_phone, phone_whatsapp, upi_id, address, area, city, pincode, latitude, longitude, delivery_radius_km, must_change_password, is_open, operating_hours, is_temporarily_closed, closure_start_date, closure_end_date, closure_reason, reopen_time_note, busy_mode_extra_mins, status, plan, plan_id, plan_expires_at, enable_table_ordering, table_count, table_labels, qr_design, created_at, delivery_settings(min_order_amount, free_delivery_above, delivery_fee_below_threshold, home_delivery_enabled, self_pickup_enabled, dine_in_enabled, estimated_time_minutes), loyalty_settings(enabled, points_per_100, point_value_inr, min_points_to_redeem, max_redeem_percent)';
+  'id, owner_id, slug, name, tagline, business_type, theme_color, theme_id, theme_config, hero_image_url, owner_email, owner_phone, phone_whatsapp, upi_id, address, area, city, pincode, latitude, longitude, delivery_radius_km, must_change_password, is_open, operating_hours, is_temporarily_closed, closure_start_date, closure_end_date, closure_reason, reopen_time_note, busy_mode_extra_mins, status, plan, plan_id, plan_expires_at, enable_table_ordering, table_count, table_labels, qr_design, approval_status, onboarded_by_agent_id, is_banned, ban_reason, rejection_reason, approved_at, avg_rating, review_count, created_at, delivery_settings(min_order_amount, free_delivery_above, delivery_fee_below_threshold, home_delivery_enabled, self_pickup_enabled, dine_in_enabled, estimated_time_minutes), loyalty_settings(enabled, points_per_100, point_value_inr, min_points_to_redeem, max_redeem_percent)';
 
 function isMissingOptionalShopColumnError(error: { code?: string; message?: string } | null): boolean {
   if (!error) return false;
@@ -68,7 +68,15 @@ function isMissingOptionalShopColumnError(error: { code?: string; message?: stri
       msg.includes('closure_end_date') ||
       msg.includes('closure_reason') ||
       msg.includes('reopen_time_note') ||
-      msg.includes('busy_mode_extra_mins'))
+      msg.includes('busy_mode_extra_mins') ||
+      msg.includes('approval_status') ||
+      msg.includes('onboarded_by_agent_id') ||
+      msg.includes('is_banned') ||
+      msg.includes('ban_reason') ||
+      msg.includes('rejection_reason') ||
+      msg.includes('approved_at') ||
+      msg.includes('avg_rating') ||
+      msg.includes('review_count'))
   );
 }
 
@@ -246,6 +254,21 @@ export function mapShopRow(
     loyaltySettings: mapLoyaltySettingsRow(loyaltyRow ?? joinedLoyalty),
     qrDesign:
       rawQr && typeof rawQr === 'object' && Object.keys(rawQr).length > 0 ? rawQr : undefined,
+    approvalStatus:
+      row.approval_status === 'pending_approval' || row.approval_status === 'rejected'
+        ? row.approval_status
+        : 'approved',
+    onboardedByAgentId: row.onboarded_by_agent_id ? String(row.onboarded_by_agent_id) : undefined,
+    isBanned: typeof row.is_banned === 'boolean' ? row.is_banned : false,
+    banReason: row.ban_reason ? String(row.ban_reason) : '',
+    rejectionReason: row.rejection_reason ? String(row.rejection_reason) : '',
+    approvedAt: row.approved_at ? String(row.approved_at) : undefined,
+    avgRating:
+      row.avg_rating !== null && row.avg_rating !== undefined ? toNum(row.avg_rating, 0) : 0,
+    reviewCount:
+      row.review_count !== null && row.review_count !== undefined
+        ? Math.max(0, Math.floor(toNum(row.review_count, 0)))
+        : 0,
     createdAt: String(row.created_at || new Date().toISOString()),
   };
 }
@@ -349,6 +372,11 @@ export function mapOrderRow(row: Row): Order {
         ? Math.max(1, Math.floor(toNum(row.estimated_wait_mins, 15)))
         : undefined,
     queueDate: row.queue_date ? String(row.queue_date) : undefined,
+    prepTimeMins:
+      row.prep_time_mins !== null && row.prep_time_mins !== undefined
+        ? Math.max(5, Math.floor(toNum(row.prep_time_mins, 15)))
+        : undefined,
+    kotPrinted: typeof row.kot_printed === 'boolean' ? row.kot_printed : false,
     createdAt: String(row.created_at || new Date().toISOString()),
   };
 }
@@ -404,6 +432,10 @@ export function mapSubscriptionPlanRow(row: Row): SubscriptionPlanRecord {
     billingCycle: rawCycle === 'trial' || rawCycle === 'yearly' ? rawCycle : 'monthly',
     durationDays: Math.max(1, Math.floor(toNum(row.duration_days, 30))),
     maxProducts: Math.max(1, Math.floor(toNum(row.max_products, 100))),
+    maxStaff:
+      row.max_staff !== null && row.max_staff !== undefined
+        ? Math.max(1, Math.floor(toNum(row.max_staff, 1)))
+        : undefined,
     customThemesAllowed:
       typeof row.custom_themes_allowed === 'boolean' ? row.custom_themes_allowed : true,
     features: rawFeatures.map((f) => String(f)).filter(Boolean),
@@ -1141,6 +1173,15 @@ export async function updateShopProfileInSupabase(shop: Shop): Promise<Shop> {
     closure_reason: shop.closureReason?.trim() || '',
     reopen_time_note: shop.reopenTimeNote?.trim() || '',
     busy_mode_extra_mins: Math.max(0, Math.floor(shop.busyModeExtraMins || 0)),
+    approval_status: shop.approvalStatus || 'approved',
+    onboarded_by_agent_id:
+      shop.onboardedByAgentId && isUuid(shop.onboardedByAgentId)
+        ? shop.onboardedByAgentId
+        : null,
+    is_banned: Boolean(shop.isBanned),
+    ban_reason: shop.banReason?.trim() || '',
+    rejection_reason: shop.rejectionReason?.trim() || '',
+    approved_at: shop.approvedAt || null,
   };
 
   let { data, error } = await supabase
@@ -1289,6 +1330,15 @@ export async function createShopInSupabase(shop: Shop): Promise<Shop> {
         ? shop.enableTableOrdering
         : shop.businessType === 'restaurant',
     table_labels: (shop.tableLabels || []).map((l) => sanitizeTableNumber(l)).filter(Boolean),
+    approval_status: shop.approvalStatus || 'approved',
+    onboarded_by_agent_id:
+      shop.onboardedByAgentId && isUuid(shop.onboardedByAgentId)
+        ? shop.onboardedByAgentId
+        : null,
+    is_banned: Boolean(shop.isBanned),
+    ban_reason: shop.banReason?.trim() || '',
+    rejection_reason: shop.rejectionReason?.trim() || '',
+    approved_at: shop.approvedAt || null,
   };
 
   let { data, error } = await supabase
@@ -1434,6 +1484,7 @@ export async function upsertSubscriptionPlanInSupabase(
     billing_cycle: plan.billingCycle,
     duration_days: plan.durationDays,
     max_products: plan.maxProducts,
+    ...(plan.maxStaff !== undefined ? { max_staff: Math.max(1, Math.floor(plan.maxStaff)) } : {}),
     custom_themes_allowed: plan.customThemesAllowed,
     features: plan.features,
     is_active: plan.isActive,
@@ -1442,13 +1493,25 @@ export async function upsertSubscriptionPlanInSupabase(
   };
   if (isUuid(plan.id)) payload.id = plan.id;
 
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from('subscription_plans')
     .upsert(payload)
     .select('*')
     .single();
+  if (error && /max_staff|schema cache|column/i.test(error.message)) {
+    const fallbackPayload = { ...payload };
+    delete fallbackPayload.max_staff;
+    const retry = await supabase
+      .from('subscription_plans')
+      .upsert(fallbackPayload)
+      .select('*')
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
   if (error || !data) throw new Error(error?.message || 'Failed to save subscription plan.');
-  return mapSubscriptionPlanRow(data as Row);
+  const mapped = mapSubscriptionPlanRow(data as Row);
+  return mapped.maxStaff !== undefined ? mapped : { ...mapped, maxStaff: plan.maxStaff };
 }
 
 export async function fetchSubscriptionPaymentsFromSupabase(

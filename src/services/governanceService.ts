@@ -1,0 +1,549 @@
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import type {
+  NoticePriority,
+  NoticeStatus,
+  SalesAgent,
+  Shop,
+  StoreImprovementNotice,
+  StoreReview,
+} from '../types';
+import { hashPassword } from '../utils/auth';
+
+const AGENTS_KEY = 'snaporder_sales_agents_v1';
+const REVIEWS_KEY = 'snaporder_store_reviews_v1';
+const NOTICES_KEY = 'snaporder_improvement_notices_v1';
+
+type Row = Record<string, unknown>;
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    if (typeof window === 'undefined') return fallback;
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson<T>(key: string, value: T): void {
+  try {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function mapAgentRow(row: Row): SalesAgent {
+  return {
+    id: String(row.id || ''),
+    authUserId: row.auth_user_id ? String(row.auth_user_id) : undefined,
+    name: String(row.name || ''),
+    email: String(row.email || ''),
+    phone: String(row.phone || ''),
+    referralCode: String(row.referral_code || ''),
+    passwordHash: String(row.password_hash || ''),
+    isActive: typeof row.is_active === 'boolean' ? row.is_active : true,
+    isBanned: typeof row.is_banned === 'boolean' ? row.is_banned : false,
+    banReason: String(row.ban_reason || ''),
+    totalLeads: Number(row.total_leads || 0),
+    totalApproved: Number(row.total_approved || 0),
+    createdAt: String(row.created_at || new Date().toISOString()),
+  };
+}
+
+function mapReviewRow(row: Row): StoreReview {
+  return {
+    id: String(row.id || ''),
+    storeId: String(row.store_id || ''),
+    orderId: String(row.order_id || ''),
+    customerName: String(row.customer_name || 'Customer'),
+    customerPhone: String(row.customer_phone || ''),
+    rating: Math.min(5, Math.max(1, Math.round(Number(row.rating || 5)))),
+    comment: String(row.comment || ''),
+    tags: Array.isArray(row.tags) ? row.tags.map(String) : [],
+    createdAt: String(row.created_at || new Date().toISOString()),
+  };
+}
+
+function mapNoticeRow(row: Row): StoreImprovementNotice {
+  const priority =
+    row.priority === 'critical' || row.priority === 'info' ? row.priority : 'warning';
+  const status =
+    row.status === 'acknowledged' || row.status === 'resolved' ? row.status : 'open';
+  return {
+    id: String(row.id || ''),
+    storeId: String(row.store_id || ''),
+    title: String(row.title || ''),
+    message: String(row.message || ''),
+    priority,
+    status,
+    createdBy: String(row.created_by || 'SnapOrder Admin'),
+    createdAt: String(row.created_at || new Date().toISOString()),
+    updatedAt: row.updated_at ? String(row.updated_at) : undefined,
+  };
+}
+
+/* ---------------- Sales Agents ---------------- */
+
+export async function fetchSalesAgents(): Promise<SalesAgent[]> {
+  const local = readJson<SalesAgent[]>(AGENTS_KEY, []);
+  if (!isSupabaseConfigured || !supabase) return local;
+  try {
+    const { data, error } = await supabase
+      .from('sales_agents')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (error) return local;
+    const mapped = (data || []).map((r) => mapAgentRow(r as Row));
+    writeJson(AGENTS_KEY, mapped);
+    return mapped;
+  } catch {
+    return local;
+  }
+}
+
+export async function createSalesAgent(params: {
+  name: string;
+  email: string;
+  phone: string;
+  referralCode: string;
+  password: string;
+}): Promise<SalesAgent> {
+  const passwordHash = await hashPassword(params.password);
+  const draft: SalesAgent = {
+    id: `agt-${Date.now()}`,
+    name: params.name.trim(),
+    email: params.email.trim().toLowerCase(),
+    phone: params.phone.trim(),
+    referralCode: params.referralCode.trim().toUpperCase(),
+    passwordHash,
+    isActive: true,
+    isBanned: false,
+    banReason: '',
+    totalLeads: 0,
+    totalApproved: 0,
+    createdAt: new Date().toISOString(),
+  };
+
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('sales_agents')
+        .insert({
+          name: draft.name,
+          email: draft.email,
+          phone: draft.phone,
+          referral_code: draft.referralCode,
+          password_hash: draft.passwordHash,
+          is_active: true,
+          is_banned: false,
+          ban_reason: '',
+        })
+        .select('*')
+        .single();
+      if (!error && data) {
+        const saved = mapAgentRow(data as Row);
+        const existing = readJson<SalesAgent[]>(AGENTS_KEY, []).filter((a) => a.id !== saved.id);
+        writeJson(AGENTS_KEY, [saved, ...existing]);
+        return saved;
+      }
+    } catch {
+      // fall through to local fallback
+    }
+  }
+
+  const existing = readJson<SalesAgent[]>(AGENTS_KEY, []);
+  writeJson(AGENTS_KEY, [draft, ...existing]);
+  return draft;
+}
+
+export async function updateSalesAgent(agent: SalesAgent, newPassword?: string): Promise<SalesAgent> {
+  const passwordHash =
+    newPassword && newPassword.trim().length >= 6
+      ? await hashPassword(newPassword.trim())
+      : agent.passwordHash;
+  const updated: SalesAgent = { ...agent, passwordHash };
+
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('sales_agents')
+        .update({
+          name: updated.name,
+          email: updated.email.trim().toLowerCase(),
+          phone: updated.phone,
+          referral_code: updated.referralCode,
+          password_hash: updated.passwordHash,
+          is_active: updated.isActive,
+          is_banned: updated.isBanned,
+          ban_reason: updated.banReason || '',
+          total_leads: updated.totalLeads,
+          total_approved: updated.totalApproved,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', updated.id)
+        .select('*')
+        .single();
+      if (!error && data) {
+        const saved = mapAgentRow(data as Row);
+        const list = readJson<SalesAgent[]>(AGENTS_KEY, []).map((a) =>
+          a.id === saved.id ? saved : a
+        );
+        writeJson(AGENTS_KEY, list);
+        return saved;
+      }
+    } catch {
+      // fallback local
+    }
+  }
+
+  const list = readJson<SalesAgent[]>(AGENTS_KEY, []);
+  const next = list.some((a) => a.id === updated.id)
+    ? list.map((a) => (a.id === updated.id ? updated : a))
+    : [updated, ...list];
+  writeJson(AGENTS_KEY, next);
+  return updated;
+}
+
+export async function authenticateSalesAgent(
+  email: string,
+  password: string,
+  agents: SalesAgent[]
+): Promise<{ agent?: SalesAgent; error?: string }> {
+  const cleanEmail = email.trim().toLowerCase();
+  const match = agents.find((a) => a.email.trim().toLowerCase() === cleanEmail);
+  if (!match) {
+    return { error: 'No sales agent account found for this email.' };
+  }
+  if (match.isBanned) {
+    return {
+      error: `Account suspended${match.banReason ? `: ${match.banReason}` : '. Contact SnapOrder Admin.'}`,
+    };
+  }
+  if (!match.isActive) {
+    return { error: 'This sales agent account is currently deactivated.' };
+  }
+  const ok = hashPassword(password) === match.passwordHash;
+  if (!ok) {
+    return { error: 'Incorrect password. Please try again.' };
+  }
+  return { agent: match };
+}
+
+/* ---------------- Verified Store Reviews ---------------- */
+
+export async function fetchStoreReviews(storeId?: string): Promise<StoreReview[]> {
+  const local = readJson<StoreReview[]>(REVIEWS_KEY, []);
+  const filterLocal = (arr: StoreReview[]) =>
+    storeId ? arr.filter((r) => r.storeId === storeId) : arr;
+  if (!isSupabaseConfigured || !supabase) return filterLocal(local);
+  try {
+    let query = supabase
+      .from('store_reviews')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (storeId) query = query.eq('store_id', storeId);
+    const { data, error } = await query;
+    if (error) return filterLocal(local);
+    const mapped = (data || []).map((r) => mapReviewRow(r as Row));
+    if (!storeId) writeJson(REVIEWS_KEY, mapped);
+    return mapped;
+  } catch {
+    return filterLocal(local);
+  }
+}
+
+export async function submitStoreReview(input: {
+  storeId: string;
+  orderId: string;
+  customerName: string;
+  customerPhone: string;
+  rating: number;
+  comment: string;
+  tags: string[];
+}): Promise<{ review?: StoreReview; error?: string }> {
+  const local = readJson<StoreReview[]>(REVIEWS_KEY, []);
+  if (local.some((r) => r.orderId === input.orderId)) {
+    return { error: 'You have already submitted a review for this order.' };
+  }
+
+  const draft: StoreReview = {
+    id: `rev-${Date.now()}`,
+    storeId: input.storeId,
+    orderId: input.orderId,
+    customerName: input.customerName.trim() || 'Verified Customer',
+    customerPhone: input.customerPhone.trim(),
+    rating: Math.min(5, Math.max(1, Math.round(input.rating))),
+    comment: input.comment.trim(),
+    tags: input.tags,
+    createdAt: new Date().toISOString(),
+  };
+
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('store_reviews')
+        .insert({
+          store_id: draft.storeId,
+          order_id: draft.orderId,
+          customer_name: draft.customerName,
+          customer_phone: draft.customerPhone,
+          rating: draft.rating,
+          comment: draft.comment,
+          tags: draft.tags,
+        })
+        .select('*')
+        .single();
+      if (error) {
+        if (error.code === '23505') {
+          return { error: 'A review has already been submitted for this order.' };
+        }
+        // fall through to local save if table isn't migrated yet
+      } else if (data) {
+        const saved = mapReviewRow(data as Row);
+        writeJson(REVIEWS_KEY, [saved, ...local]);
+        return { review: saved };
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  writeJson(REVIEWS_KEY, [draft, ...local]);
+  return { review: draft };
+}
+
+export async function deleteStoreReview(reviewId: string): Promise<void> {
+  const local = readJson<StoreReview[]>(REVIEWS_KEY, []).filter((r) => r.id !== reviewId);
+  writeJson(REVIEWS_KEY, local);
+  if (isSupabaseConfigured && supabase) {
+    try {
+      await supabase.from('store_reviews').delete().eq('id', reviewId);
+    } catch {
+      // ignore if offline / not migrated
+    }
+  }
+}
+
+/* ---------------- Improvement Notices ---------------- */
+
+export async function fetchImprovementNotices(storeId?: string): Promise<StoreImprovementNotice[]> {
+  const local = readJson<StoreImprovementNotice[]>(NOTICES_KEY, []);
+  const filterLocal = (arr: StoreImprovementNotice[]) =>
+    storeId ? arr.filter((n) => n.storeId === storeId) : arr;
+  if (!isSupabaseConfigured || !supabase) return filterLocal(local);
+  try {
+    let query = supabase
+      .from('store_improvement_notices')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (storeId) query = query.eq('store_id', storeId);
+    const { data, error } = await query;
+    if (error) return filterLocal(local);
+    const mapped = (data || []).map((r) => mapNoticeRow(r as Row));
+    if (!storeId) writeJson(NOTICES_KEY, mapped);
+    return mapped;
+  } catch {
+    return filterLocal(local);
+  }
+}
+
+export async function createImprovementNotice(params: {
+  storeId: string;
+  title: string;
+  message: string;
+  priority: NoticePriority;
+  createdBy: string;
+}): Promise<StoreImprovementNotice> {
+  const draft: StoreImprovementNotice = {
+    id: `ntc-${Date.now()}`,
+    storeId: params.storeId,
+    title: params.title.trim(),
+    message: params.message.trim(),
+    priority: params.priority,
+    status: 'open',
+    createdBy: params.createdBy || 'SnapOrder Admin',
+    createdAt: new Date().toISOString(),
+  };
+
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('store_improvement_notices')
+        .insert({
+          store_id: draft.storeId,
+          title: draft.title,
+          message: draft.message,
+          priority: draft.priority,
+          status: 'open',
+          created_by: draft.createdBy,
+        })
+        .select('*')
+        .single();
+      if (!error && data) {
+        const saved = mapNoticeRow(data as Row);
+        const list = readJson<StoreImprovementNotice[]>(NOTICES_KEY, []);
+        writeJson(NOTICES_KEY, [saved, ...list]);
+        return saved;
+      }
+    } catch {
+      // fallback local
+    }
+  }
+
+  const list = readJson<StoreImprovementNotice[]>(NOTICES_KEY, []);
+  writeJson(NOTICES_KEY, [draft, ...list]);
+  return draft;
+}
+
+export async function updateImprovementNoticeStatus(
+  noticeId: string,
+  status: NoticeStatus
+): Promise<void> {
+  const list = readJson<StoreImprovementNotice[]>(NOTICES_KEY, []).map((n) =>
+    n.id === noticeId ? { ...n, status, updatedAt: new Date().toISOString() } : n
+  );
+  writeJson(NOTICES_KEY, list);
+  if (isSupabaseConfigured && supabase) {
+    try {
+      await supabase
+        .from('store_improvement_notices')
+        .update({ status, updated_at: new Date().toISOString() })
+        .eq('id', noticeId);
+    } catch {
+      // ignore fallback
+    }
+  }
+}
+
+/* ---------------- Edge Function: admin-create-store ---------------- */
+
+export interface AdminCreateStoreEdgeResult {
+  invoked: boolean;
+  success: boolean;
+  authUserId?: string;
+  authCreated?: boolean;
+  authAlreadyExists?: boolean;
+  emailSent?: boolean;
+  emailError?: string;
+  store?: Row;
+  error?: string;
+}
+
+export async function invokeAdminCreateStore(params: {
+  mode: 'create' | 'approve' | 'resend_welcome';
+  existingStoreId?: string;
+  linkExistingAuthUser?: boolean;
+  ownerName: string;
+  ownerEmail: string;
+  tempPassword?: string;
+  categoryLabel: string;
+  registeredAddress: string;
+  mobileNumber: string;
+  shop: Shop;
+}): Promise<AdminCreateStoreEdgeResult> {
+  if (!isSupabaseConfigured || !supabase) {
+    return {
+      invoked: false,
+      success: false,
+      emailSent: false,
+      emailError: 'Supabase is not connected yet; running in local mode.',
+    };
+  }
+
+  try {
+    const { data, error } = await supabase.functions.invoke('admin-create-store', {
+      body: {
+        mode: params.mode,
+        existingStoreId: params.existingStoreId,
+        linkExistingAuthUser: Boolean(params.linkExistingAuthUser),
+        ownerName: params.ownerName,
+        ownerEmail: params.ownerEmail.trim().toLowerCase(),
+        tempPassword: params.tempPassword,
+        categoryLabel: params.categoryLabel,
+        registeredAddress: params.registeredAddress,
+        mobileNumber: params.mobileNumber,
+        store: {
+          slug: params.shop.slug,
+          name: params.shop.name,
+          tagline: params.shop.tagline,
+          business_type: params.shop.businessType,
+          theme_color: params.shop.themeColor,
+          theme_id: params.shop.themeId || null,
+          theme_config: params.shop.themeConfig || {},
+          hero_image_url: params.shop.heroImageUrl || null,
+          phone_whatsapp: params.shop.phoneWhatsApp,
+          upi_id: params.shop.upiId,
+          address: params.shop.address,
+          area: params.shop.area || '',
+          city: params.shop.city || '',
+          pincode: params.shop.pincode || '',
+          is_open: params.shop.isOpen,
+          status: params.shop.status,
+          plan: params.shop.plan,
+          table_count: params.shop.tableCount,
+          enable_table_ordering:
+            typeof params.shop.enableTableOrdering === 'boolean'
+              ? params.shop.enableTableOrdering
+              : params.shop.businessType === 'restaurant',
+          qr_design: params.shop.qrDesign || {},
+        },
+        deliverySettings: {
+          min_order_amount: params.shop.deliverySettings.minOrderAmount,
+          free_delivery_above: params.shop.deliverySettings.freeDeliveryAbove,
+          delivery_fee_below_threshold: params.shop.deliverySettings.deliveryFeeBelowThreshold,
+          home_delivery_enabled: params.shop.deliverySettings.homeDeliveryEnabled,
+          self_pickup_enabled: params.shop.deliverySettings.selfPickupEnabled,
+          dine_in_enabled: params.shop.deliverySettings.dineInEnabled,
+          estimated_time_minutes: params.shop.deliverySettings.estimatedTimeMinutes,
+        },
+        loyaltySettings: {
+          enabled: params.shop.loyaltySettings.enabled,
+          points_per_100: params.shop.loyaltySettings.pointsPer100,
+          point_value_inr: params.shop.loyaltySettings.pointValueInr,
+          min_points_to_redeem: params.shop.loyaltySettings.minPointsToRedeem,
+          max_redeem_percent: params.shop.loyaltySettings.maxRedeemPercent,
+        },
+      },
+    });
+
+    if (error) {
+      return {
+        invoked: true,
+        success: false,
+        emailSent: false,
+        error: error.message || 'Edge Function invocation failed.',
+      };
+    }
+
+    const payload = (data || {}) as Record<string, unknown>;
+    if (!payload.success) {
+      return {
+        invoked: true,
+        success: false,
+        emailSent: false,
+        error: String(payload.error || 'Store creation failed on server.'),
+      };
+    }
+
+    return {
+      invoked: true,
+      success: true,
+      authUserId: payload.authUserId ? String(payload.authUserId) : undefined,
+      authCreated: Boolean(payload.authCreated),
+      authAlreadyExists: Boolean(payload.authAlreadyExists),
+      emailSent: Boolean(payload.emailSent),
+      emailError: payload.emailError ? String(payload.emailError) : undefined,
+      store: (payload.store as Row) || undefined,
+    };
+  } catch (err) {
+    return {
+      invoked: false,
+      success: false,
+      emailSent: false,
+      error: err instanceof Error ? err.message : 'Edge Function unreachable.',
+    };
+  }
+}

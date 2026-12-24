@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { fetchCustomerOrdersInSupabase } from '../services/api';
-import type { Order, PortalRoute, Shop } from '../types';
+import type { Order, PortalRoute, Shop, StoreReview } from '../types';
 import { formatINR, getStorefrontUrl, normalizePhone } from '../utils/commerce';
 import {
   getOrderStepperIndex,
@@ -26,17 +26,31 @@ import {
   TRACKING_STEPS,
 } from '../utils/splitOrders';
 import { getPaymentStatusMeta, validateUtrNumber } from '../utils/subscriptions';
-import { isTableOrder, formatTableBadgeLabel } from '../utils/tableOrdering';
+import { formatQueueCode } from '../utils/orderQueue';
+import { isTableOrder, formatTableBadgeLabel, resolveEnableTableOrdering } from '../utils/tableOrdering';
 import { buildNewOrderAlertMessage, buildWaMeUrl } from '../utils/whatsapp';
+import { CallWaiterWidget } from './CallWaiterWidget';
+import { OrderReviewCard } from './StoreReviews';
 import { SnapOrderLogo } from './SnapOrderLogo';
 
 interface CustomerOrdersPageProps {
   shopSlug?: string;
   initialGroupOrderId?: string;
   initialPhone?: string;
+  initialTableNumber?: string;
   shops: Shop[];
   localOrders: Order[];
   onSubmitOrderUtr: (orderId: string, utrNumber: string) => Promise<Order | void>;
+  reviews?: StoreReview[];
+  onSubmitReview?: (payload: {
+    storeId: string;
+    orderId: string;
+    customerName: string;
+    customerPhone: string;
+    rating: number;
+    comment: string;
+    tags: string[];
+  }) => Promise<{ review?: StoreReview; error?: string }>;
   onNavigate: (route: PortalRoute) => void;
 }
 
@@ -46,9 +60,12 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
   shopSlug,
   initialGroupOrderId,
   initialPhone,
+  initialTableNumber,
   shops,
   localOrders,
   onSubmitOrderUtr,
+  reviews = [],
+  onSubmitReview,
   onNavigate,
 }) => {
   const [phoneInput, setPhoneInput] = useState<string>(
@@ -432,6 +449,17 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
                                     {formatTableBadgeLabel(order.tableNumber || '')}
                                   </span>
                                 )}
+                                {order.queuePosition && (
+                                  <span className="rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[10px] font-mono font-bold text-[#111827]">
+                                    {formatQueueCode(order.queuePosition)}
+                                  </span>
+                                )}
+                                {order.estimatedWaitMins &&
+                                  (order.status === 'new' || order.status === 'preparing') && (
+                                    <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-[#065F46]">
+                                      Est. ~{order.estimatedWaitMins} min
+                                    </span>
+                                  )}
                               </div>
                               <div className="text-xs text-slate-500 mt-0.5">
                                 {order.items.length} item{order.items.length === 1 ? '' : 's'} ·{' '}
@@ -613,6 +641,16 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
                               </a>
                             </div>
                           )}
+                          {/* Verified Customer Review Card (Delivered / Served orders) */}
+                          {order.status === 'delivered' && onSubmitReview && (
+                            <div className="pt-2">
+                              <OrderReviewCard
+                                order={order}
+                                existingReview={reviews.find((r) => r.orderId === order.id)}
+                                onSubmitReview={onSubmitReview}
+                              />
+                            </div>
+                          )}
                         </article>
                       );
                     })}
@@ -623,6 +661,14 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
           </div>
         )}
       </main>
+
+      {(() => {
+        const dineInOrder = mergedOrders.find((o) => isTableOrder(o));
+        const targetShop = activeShop || (dineInOrder ? shopById.get(dineInOrder.shopId) : undefined);
+        const tableNo = initialTableNumber || dineInOrder?.tableNumber || '';
+        if (!targetShop || !resolveEnableTableOrdering(targetShop) || !tableNo) return null;
+        return <CallWaiterWidget shop={targetShop} tableNumber={tableNo} />;
+      })()}
     </div>
   );
 };

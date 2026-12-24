@@ -82,6 +82,10 @@ import {
 import { DietaryMark, ProductImage } from './ProductImage';
 import { PWAInstallButton } from './PWAControls';
 import { QRCodeCard, QRCodeImage } from './QRCodeCanvas';
+import { CallWaiterWidget } from './CallWaiterWidget';
+import { StoreRatingBadge, StoreReviewsDrawer } from './StoreReviews';
+import { getShopRatingDisplay } from '../utils/governance';
+import type { StoreReview } from '../types';
 
 export interface SplitOrderSubmitInput {
   customerName: string;
@@ -223,6 +227,7 @@ interface CustomerStorefrontProps {
   sharedCart?: CartItem[];
   onChangeSharedCart?: (next: CartItem[]) => void;
   loyaltyAccounts: LoyaltyAccount[];
+  reviews?: StoreReview[];
   tableNumberFromUrl?: string;
   onPlaceOrder: (payload: {
     shopId: string;
@@ -257,6 +262,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
   sharedCart,
   onChangeSharedCart,
   loyaltyAccounts,
+  reviews = [],
   tableNumberFromUrl,
   onPlaceOrder,
   onPlaceSplitOrder,
@@ -268,6 +274,8 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
   const [idempotencyKey, setIdempotencyKey] = useState(() => generateIdempotencyKey());
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [vegOnly, setVegOnly] = useState(false);
+  const [reviewsDrawerOpen, setReviewsDrawerOpen] = useState(false);
+  const ratingStats = useMemo(() => getShopRatingDisplay(shop, reviews), [shop, reviews]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -824,7 +832,13 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => onNavigate({ view: 'customer_orders', shopSlug: shop.slug })}
+              onClick={() =>
+                onNavigate({
+                  view: 'customer_orders',
+                  shopSlug: shop.slug,
+                  tableNumber: tableOrderingEnabled && isTableLocked ? activeTableFromQr : undefined,
+                })
+              }
               aria-label="My Orders and live tracking"
               title="My Orders"
               className={`inline-flex items-center gap-1.5 ${buttonRadiusClass} border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer`}
@@ -905,6 +919,13 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
               >
                 {shop.name}
               </h1>
+              <div className="mt-1.5">
+                <StoreRatingBadge
+                  avgRating={ratingStats.avgRating}
+                  reviewCount={ratingStats.reviewCount}
+                  onClick={() => setReviewsDrawerOpen(true)}
+                />
+              </div>
               <p className="mt-1 text-sm text-slate-600">{heroHeadline}</p>
             </div>
             {shop.loyaltySettings.enabled && (
@@ -939,6 +960,13 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                   : ''}
               </div>
               <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight">{shop.name}</h1>
+              <div className="mt-1.5">
+                <StoreRatingBadge
+                  avgRating={ratingStats.avgRating}
+                  reviewCount={ratingStats.reviewCount}
+                  onClick={() => setReviewsDrawerOpen(true)}
+                />
+              </div>
               <p className="mt-1.5 text-sm text-white/90 max-w-xl">{heroHeadline}</p>
               {shop.loyaltySettings.enabled && (
                 <div className="mt-4 inline-flex items-center gap-2 text-xs font-semibold text-white/95">
@@ -1002,6 +1030,13 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                 <h1 className="mt-1 text-2xl sm:text-3xl font-bold text-white tracking-tight drop-shadow-sm">
                   {shop.name}
                 </h1>
+                <div className="mt-1.5">
+                  <StoreRatingBadge
+                    avgRating={ratingStats.avgRating}
+                    reviewCount={ratingStats.reviewCount}
+                    onClick={() => setReviewsDrawerOpen(true)}
+                  />
+                </div>
                 <p className="mt-1 text-sm text-white/90">{heroHeadline}</p>
               </div>
               {shop.loyaltySettings.enabled && (
@@ -2675,6 +2710,10 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                         view: 'customer_orders',
                         shopSlug: shop.slug,
                         phone: confirmedOrder.customerPhone,
+                        tableNumber:
+                          tableOrderingEnabled && isTableLocked
+                            ? activeTableFromQr
+                            : confirmedOrder.tableNumber,
                       });
                     }}
                     className="w-full rounded-xl border border-[#FED7AA] bg-[#FFF5EB] px-4 py-2.5 text-sm font-bold text-[#C2410C] hover:bg-[#ffedd5] cursor-pointer"
@@ -2803,6 +2842,18 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
           </div>
         </div>
       )}
+
+      {/* Floating 1-Tap Call Waiter (strictly Dine-In & enable_table_ordering === true) */}
+      {tableOrderingEnabled && isTableLocked && activeTableFromQr && (
+        <CallWaiterWidget shop={shop} tableNumber={activeTableFromQr} />
+      )}
+
+      <StoreReviewsDrawer
+        open={reviewsDrawerOpen}
+        onClose={() => setReviewsDrawerOpen(false)}
+        shopName={shop.name}
+        reviews={reviews}
+      />
     </div>
   );
 };

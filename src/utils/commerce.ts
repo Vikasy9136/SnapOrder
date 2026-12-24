@@ -89,6 +89,8 @@ const BASE_RESERVED_SLUGS = [
   'about',
   's',
   'app',
+  'sales',
+  'sales-portal',
 ] as const;
 
 export const RESERVED_SLUGS: readonly string[] = Array.from(

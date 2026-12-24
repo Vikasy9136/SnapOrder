@@ -63,6 +63,9 @@ import { PWAInstallButton } from './PWAControls';
 import { QRCodeImage } from './QRCodeCanvas';
 import { SnapOrderLogo } from './SnapOrderLogo';
 import { StoreLoginFinderModal } from './StoreLoginFinderModal';
+import { StoreRatingBadge } from './StoreReviews';
+import { getShopRatingDisplay, isStorePubliclyAvailable } from '../utils/governance';
+import type { StoreReview } from '../types';
 
 interface LandingPageProps {
   shops: Shop[];
@@ -74,6 +77,7 @@ interface LandingPageProps {
   currentUser: AuthUser | null;
   customerLocation?: CustomerLocation | null;
   onUpdateCustomerLocation?: (loc: CustomerLocation | null) => void;
+  reviews?: StoreReview[];
   onSignOut: () => void;
   onNavigate: (route: PortalRoute) => void;
 }
@@ -111,6 +115,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   currentUser,
   customerLocation: customerLocationProp,
   onUpdateCustomerLocation,
+  reviews = [],
   onSignOut,
   onNavigate,
 }) => {
@@ -211,7 +216,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   );
 
   const activeCampaigns = useMemo(() => getActiveCampaigns(campaigns), [campaigns]);
-  const activeShops = useMemo(() => shops.filter((s) => s.status === 'active'), [shops]);
+  const activeShops = useMemo(
+    () => shops.filter((s) => s.status === 'active' && isStorePubliclyAvailable(s)),
+    [shops]
+  );
   const activePlans = useMemo(
     () =>
       [...subscriptionPlans]
@@ -1001,6 +1009,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       </span>
                     </div>
                     <h3 className="mt-1.5 text-lg font-bold text-[#111827] truncate">{shop.name}</h3>
+                    <div className="mt-1">
+                      <StoreRatingBadge
+                        compact
+                        avgRating={getShopRatingDisplay(shop, reviews).avgRating}
+                        reviewCount={getShopRatingDisplay(shop, reviews).reviewCount}
+                      />
+                    </div>
                     <p className="mt-1.5 text-sm text-[#4B5563] leading-relaxed flex-1 line-clamp-2">
                       {shop.tagline}
                     </p>

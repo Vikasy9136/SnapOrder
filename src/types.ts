@@ -25,6 +25,7 @@ export interface SubscriptionPlanRecord {
   billingCycle: BillingCycle;
   durationDays: number;
   maxProducts: number;
+  maxStaff?: number;
   customThemesAllowed: boolean;
   features: string[];
   isActive: boolean;
@@ -168,7 +169,60 @@ export interface Shop {
   deliverySettings: DeliverySettings;
   loyaltySettings: LoyaltySettings;
   qrDesign?: QRDesignConfig;
+  approvalStatus?: StoreApprovalStatus;
+  onboardedByAgentId?: string;
+  isBanned?: boolean;
+  banReason?: string;
+  rejectionReason?: string;
+  approvedAt?: string;
+  avgRating?: number;
+  reviewCount?: number;
   createdAt: string;
+}
+
+export type StoreApprovalStatus = 'pending_approval' | 'approved' | 'rejected';
+
+export interface SalesAgent {
+  id: string;
+  authUserId?: string;
+  name: string;
+  email: string;
+  phone: string;
+  referralCode: string;
+  passwordHash: string;
+  isActive: boolean;
+  isBanned: boolean;
+  banReason: string;
+  totalLeads: number;
+  totalApproved: number;
+  createdAt: string;
+}
+
+export interface StoreReview {
+  id: string;
+  storeId: string;
+  orderId: string;
+  customerName: string;
+  customerPhone: string;
+  rating: number;
+  comment: string;
+  tags: string[];
+  createdAt: string;
+}
+
+export type NoticePriority = 'info' | 'warning' | 'critical';
+export type NoticeStatus = 'open' | 'acknowledged' | 'resolved';
+
+export interface StoreImprovementNotice {
+  id: string;
+  storeId: string;
+  title: string;
+  message: string;
+  priority: NoticePriority;
+  status: NoticeStatus;
+  createdBy: string;
+  createdAt: string;
+  updatedAt?: string;
 }
 
 export type DayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
@@ -246,6 +300,8 @@ export interface Order {
   queuePosition?: number;
   estimatedWaitMins?: number;
   queueDate?: string;
+  prepTimeMins?: number;
+  kotPrinted?: boolean;
   createdAt: string;
 }
 
@@ -281,6 +337,44 @@ export interface LoyaltyAccount {
 
 export type UserRole = 'admin' | 'owner';
 export type AuthMode = 'login' | 'forgot' | 'reset';
+
+export type StaffRole = 'chef' | 'waiter' | 'cashier' | 'manager';
+
+export interface StoreStaff {
+  id: string;
+  storeId: string;
+  name: string;
+  email: string;
+  phone: string;
+  role: StaffRole;
+  pinCode: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export type WaiterRequestStatus = 'pending' | 'accepted' | 'completed' | 'cancelled';
+
+export interface WaiterRequest {
+  id: string;
+  storeId: string;
+  tableNumber: string;
+  requestItems: string[];
+  customNote: string;
+  status: WaiterRequestStatus;
+  queuePosition: number;
+  assignedStaffId?: string;
+  assignedStaffName?: string;
+  createdAt: string;
+  acceptedAt?: string;
+  completedAt?: string;
+}
+
+export type KotPrintMode = 'thermal_58' | 'thermal_80' | 'normal_a4';
+
+export interface KotSettings {
+  mode: KotPrintMode;
+  autoPrintOnNewOrder: boolean;
+}
 
 export interface AuthUser {
   id: string;
@@ -369,10 +463,14 @@ export type PortalRoute =
   | { view: 'get_started'; planId?: string; billing?: 'monthly' | 'yearly'; themeId?: string }
   | { view: 'auth'; mode?: AuthMode; redirectTo?: 'admin' | 'dashboard' }
   | { view: 'admin'; tab?: AdminTab }
+  | { view: 'sales_portal' }
   | { view: 'owner_login'; shopSlug: string; upgradePlanId?: string; billing?: 'monthly' | 'yearly' }
   | { view: 'dashboard'; shopSlug?: string; tab?: DashboardTab; upgradePlanId?: string; billing?: 'monthly' | 'yearly' }
+  | { view: 'staff_login'; shopSlug: string }
+  | { view: 'chef_kds'; shopSlug: string }
+  | { view: 'waiter_panel'; shopSlug: string }
   | { view: 'storefront'; shopSlug: string; tableNumber?: string }
-  | { view: 'customer_orders'; shopSlug?: string; groupOrderId?: string; phone?: string }
+  | { view: 'customer_orders'; shopSlug?: string; groupOrderId?: string; phone?: string; tableNumber?: string }
   | { view: 'developer' }
   | { view: 'privacy' }
   | { view: 'terms' }
@@ -427,11 +525,15 @@ export interface StoreEmailAuditLog {
 
 export type AdminTab =
   | 'overview'
+  | 'approvals'
   | 'stores'
+  | 'sales_agents'
+  | 'quality'
   | 'themes'
   | 'billing'
   | 'campaigns'
   | 'support'
+  | 'setup_guide'
   | 'accounts'
   | 'settings';
 
@@ -439,6 +541,8 @@ export type DashboardTab =
   | 'orders'
   | 'analytics'
   | 'products'
+  | 'staff'
+  | 'reviews'
   | 'delivery'
   | 'loyalty'
   | 'qr'

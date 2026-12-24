@@ -30,6 +30,7 @@ interface PlanFormState {
   billingCycle: BillingCycle;
   durationDays: number;
   maxProducts: number;
+  maxStaff: number;
   customThemesAllowed: boolean;
   featuresText: string;
   isActive: boolean;
@@ -42,8 +43,9 @@ const EMPTY_PLAN_FORM: PlanFormState = {
   billingCycle: 'monthly',
   durationDays: 30,
   maxProducts: 250,
+  maxStaff: 5,
   customThemesAllowed: true,
-  featuresText: 'Up to 250 catalog items\nCustom theme overrides\nDirect Shop UPI QR',
+  featuresText: 'Up to 250 catalog items\nUp to 5 staff logins\nCustom theme overrides\nDirect Shop UPI QR',
   isActive: true,
 };
 
@@ -75,6 +77,7 @@ export const AdminBillingTab: React.FC<AdminBillingTabProps> = ({
       billingCycle: plan.billingCycle,
       durationDays: plan.durationDays,
       maxProducts: plan.maxProducts,
+      maxStaff: plan.maxStaff ?? (plan.billingCycle === 'trial' ? 1 : plan.name.toLowerCase().includes('pro') ? 20 : 5),
       customThemesAllowed: plan.customThemesAllowed,
       featuresText: plan.features.join('\n'),
       isActive: plan.isActive,
@@ -112,6 +115,7 @@ export const AdminBillingTab: React.FC<AdminBillingTabProps> = ({
       billingCycle: form.billingCycle,
       durationDays: Math.floor(form.durationDays),
       maxProducts: Math.max(1, Math.floor(form.maxProducts || 50)),
+      maxStaff: Math.max(1, Math.floor(form.maxStaff || 1)),
       customThemesAllowed: form.customThemesAllowed,
       features,
       isActive: form.isActive,
@@ -222,6 +226,9 @@ export const AdminBillingTab: React.FC<AdminBillingTabProps> = ({
 
                     <div className="pt-2 border-t border-slate-100 text-xs text-slate-700 space-y-1">
                       <div className="tabular-nums">Max products: {plan.maxProducts}</div>
+                      <div className="tabular-nums">
+                        Max staff: {plan.maxStaff ?? (plan.billingCycle === 'trial' ? 1 : plan.name.toLowerCase().includes('pro') ? 20 : 5)}
+                      </div>
                       <div>Custom themes: {plan.customThemesAllowed ? 'Included' : 'Standard only'}</div>
                       {plan.features.length > 0 && (
                         <ul className="pt-1 space-y-1 text-slate-600">
@@ -516,7 +523,21 @@ export const AdminBillingTab: React.FC<AdminBillingTabProps> = ({
                     className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
                   />
                 </div>
-                <div className="flex flex-col justify-end gap-2 pb-1">
+                <div>
+                  <label htmlFor="plan-max-staff" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Max Staff Members
+                  </label>
+                  <input
+                    id="plan-max-staff"
+                    type="number"
+                    min={1}
+                    value={form.maxStaff}
+                    onChange={(e) => setForm((p) => ({ ...p, maxStaff: Number(e.target.value) }))}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-4 pb-1">
                   <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
                     <input
                       type="checkbox"
@@ -535,7 +556,6 @@ export const AdminBillingTab: React.FC<AdminBillingTabProps> = ({
                     />
                     Active and selectable by owners
                   </label>
-                </div>
               </div>
 
               <div>

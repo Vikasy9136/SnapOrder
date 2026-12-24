@@ -1,8 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  Ban,
+  BookOpen,
   Check,
   CheckCircle2,
+  ClipboardCheck,
+  Clock,
   Copy,
   CreditCard,
   ExternalLink,
@@ -26,10 +30,13 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Send,
   Settings,
   ShieldCheck,
+  Star,
   Store,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -42,11 +49,15 @@ import type {
   AuthUser,
   BusinessType,
   Campaign,
+  NoticePriority,
   Order,
   PortalRoute,
+  SalesAgent,
   Shop,
   SiteSettings,
   StoreEmailAuditLog,
+  StoreImprovementNotice,
+  StoreReview,
   SubscriptionPayment,
   SubscriptionPlan,
   SubscriptionPlanRecord,
@@ -78,14 +89,20 @@ import {
 import { addDaysIso } from '../utils/subscriptions';
 import { resolveShopTheme } from '../utils/theme';
 import { AdminAccountsTab } from './admin/AdminAccountsTab';
+import { AdminApprovalsTab } from './admin/AdminApprovalsTab';
 import { AdminBillingTab } from './admin/AdminBillingTab';
 import { AdminOverviewTab } from './admin/AdminOverviewTab';
+import { AdminQualityReviewsTab } from './admin/AdminQualityReviewsTab';
+import { AdminSalesAgentsTab } from './admin/AdminSalesAgentsTab';
 import { AdminSiteSettingsTab } from './admin/AdminSiteSettingsTab';
 import { AdminSupportDeskTab } from './admin/AdminSupportDeskTab';
 import { AdminThemesTab } from './admin/AdminThemesTab';
 import { CampaignsManager } from './admin/CampaignsManager';
 import { MiniStorePreview } from './admin/MiniStorePreview';
+import { SetupGuideDrawer, SetupGuideTab } from './admin/SetupGuideTab';
 import { UpdateStoreEmailModal } from './admin/UpdateStoreEmailModal';
+import { validateBanReason } from '../utils/governance';
+import { type SetupGuideCategory } from '../utils/setupGuide';
 import { SnapOrderLogo } from './SnapOrderLogo';
 
 interface AdminDashboardProps {
@@ -119,6 +136,9 @@ interface AdminDashboardProps {
     shop?: Shop;
     emailResult?: OnboardingEmailResult;
     authNotice?: string;
+    authCreated?: boolean;
+    authError?: string;
+    emailError?: string;
     error?: string;
   }> | void;
   onUpdateShop: (shop: Shop) => void;
@@ -151,6 +171,34 @@ interface AdminDashboardProps {
     newEmailResult?: OnboardingEmailResult;
     oldEmailResult?: OnboardingEmailResult | null;
   }>;
+  salesAgents?: SalesAgent[];
+  storeReviews?: StoreReview[];
+  improvementNotices?: StoreImprovementNotice[];
+  onCreateAgent?: (params: {
+    name: string;
+    email: string;
+    phone: string;
+    referralCode: string;
+    password: string;
+  }) => Promise<SalesAgent>;
+  onUpdateAgent?: (agent: SalesAgent, newPassword?: string) => Promise<SalesAgent>;
+  onApproveStore?: (shop: Shop) => Promise<{
+    ok: boolean;
+    tempPassword?: string;
+    emailSent?: boolean;
+    emailError?: string;
+    error?: string;
+  }>;
+  onRejectStore?: (shop: Shop, reason: string) => Promise<void>;
+  onDeleteReview?: (reviewId: string) => Promise<void>;
+  onSendNotice?: (params: {
+    storeId: string;
+    title: string;
+    message: string;
+    priority: NoticePriority;
+    createdBy: string;
+  }) => Promise<StoreImprovementNotice>;
+  onResendWelcomeEmail?: (shop: Shop) => Promise<{ emailSent: boolean; note: string }>;
 }
 
 interface ShopFormState {
@@ -210,11 +258,15 @@ const EMPTY_FORM: ShopFormState = {
 
 const NAV_ITEMS: { id: AdminTab; label: string; Icon: React.ElementType }[] = [
   { id: 'overview', label: 'Overview', Icon: LayoutDashboard },
+  { id: 'approvals', label: 'Approvals', Icon: ClipboardCheck },
   { id: 'stores', label: 'Stores & Tenants', Icon: Store },
+  { id: 'sales_agents', label: 'Sales Team & Agents', Icon: Users },
+  { id: 'quality', label: 'Reviews & Quality', Icon: Star },
   { id: 'themes', label: 'Themes', Icon: Palette },
   { id: 'billing', label: 'Plans & Billing', Icon: CreditCard },
   { id: 'campaigns', label: 'Campaigns', Icon: Megaphone },
   { id: 'support', label: 'Support Desk', Icon: LifeBuoy },
+  { id: 'setup_guide', label: 'Setup & Printer Guide', Icon: BookOpen },
   { id: 'settings', label: 'Site & Contact', Icon: Settings },
   { id: 'accounts', label: 'Admin & Accounts', Icon: ShieldCheck },
 ];
@@ -251,6 +303,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   emailAuditLogs = [],
   onUpdateSupportTicket,
   onOverrideStoreEmail,
+  salesAgents = [],
+  storeReviews = [],
+  improvementNotices = [],
+  onCreateAgent,
+  onUpdateAgent,
+  onApproveStore,
+  onRejectStore,
+  onDeleteReview,
+  onSendNotice,
+  onResendWelcomeEmail,
 }) => {
   const [adminTab, setAdminTab] = useState<AdminTab>(initialTab);
   const [searchQuery, setSearchQuery] = useState('');
@@ -269,6 +331,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     details: WelcomeKitDetails;
     emailResult?: OnboardingEmailResult;
     authNotice?: string;
+    authCreated?: boolean;
+    authError?: string;
+    emailError?: string;
   } | null>(null);
   const [emailPreviewOpen, setEmailPreviewOpen] = useState(false);
   const [copiedKey, setCopiedKey] = useState<'creds' | 'password' | 'email' | null>(null);
@@ -278,6 +343,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     initialNewEmail?: string;
     initialReason?: string;
   } | null>(null);
+  const [guideDrawer, setGuideDrawer] = useState<{
+    open: boolean;
+    category: SetupGuideCategory;
+    shopSlug?: string;
+    shopName?: string;
+    phone?: string;
+  }>({ open: false, category: 'restaurant' });
+  const [banStoreTarget, setBanStoreTarget] = useState<Shop | null>(null);
+  const [banStoreReason, setBanStoreReason] = useState('');
+  const [banStoreError, setBanStoreError] = useState('');
+  const [resendingWelcomeId, setResendingWelcomeId] = useState<string | null>(null);
+  const pendingApprovalCount = useMemo(
+    () => shops.filter((s) => s.approvalStatus === 'pending_approval').length,
+    [shops]
+  );
 
   useEffect(() => {
     setAdminTab(initialTab);
@@ -686,6 +766,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         },
         emailResult: createRes?.emailResult,
         authNotice: createRes?.authNotice,
+        authCreated: createRes?.authCreated,
+        authError: createRes?.authError,
+        emailError: createRes?.emailError,
       });
     } finally {
       setCreatingStore(false);
@@ -707,7 +790,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const getBadgeCount = (id: AdminTab): number | null => {
+    if (id === 'approvals') return pendingApprovalCount > 0 ? pendingApprovalCount : null;
     if (id === 'stores') return shops.length;
+    if (id === 'sales_agents') return salesAgents.length;
+    if (id === 'quality') {
+      const low = shops.filter((s) => (s.reviewCount || 0) > 0 && (s.avgRating || 0) < 3.5).length;
+      return low > 0 ? low : null;
+    }
     if (id === 'themes') return THEME_TEMPLATES.length;
     if (id === 'billing') return subscriptionPlans.filter((p) => p.isActive).length;
     if (id === 'campaigns') return activeCampaignCount;
@@ -984,12 +1073,75 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         {/* Main Content */}
         <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 overflow-y-auto">
+          {pendingApprovalCount > 0 && adminTab !== 'approvals' && (
+            <div className="mb-5 rounded-2xl border-2 border-amber-300 bg-amber-50 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-xs sm:text-sm font-bold text-amber-950">
+                <Clock className="w-5 h-5 text-amber-600 shrink-0" aria-hidden="true" />
+                <span>
+                  {pendingApprovalCount} store submission{pendingApprovalCount > 1 ? 's' : ''} from Sales Agents waiting for your approval.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => selectTab('approvals')}
+                className="rounded-xl bg-[#FF6B00] hover:bg-[#E65A00] text-white px-4 py-2 text-xs font-bold shrink-0 cursor-pointer"
+              >
+                Review Pending Approvals ({pendingApprovalCount})
+              </button>
+            </div>
+          )}
+
           {adminTab === 'overview' && (
             <AdminOverviewTab
               shops={shops}
               orders={orders}
               campaigns={campaigns}
               onSwitchTab={selectTab}
+            />
+          )}
+
+          {adminTab === 'approvals' && (
+            <AdminApprovalsTab
+              shops={shops}
+              agents={salesAgents}
+              onApproveStore={
+                onApproveStore ||
+                (async () => ({ ok: false, error: 'Approval handler unavailable.' }))
+              }
+              onRejectStore={onRejectStore || (async () => {})}
+            />
+          )}
+
+          {adminTab === 'sales_agents' && (
+            <AdminSalesAgentsTab
+              agents={salesAgents}
+              shops={shops}
+              onCreateAgent={
+                onCreateAgent ||
+                (async () => {
+                  throw new Error('Create agent handler unavailable.');
+                })
+              }
+              onUpdateAgent={
+                onUpdateAgent ||
+                (async (a) => a)
+              }
+            />
+          )}
+
+          {adminTab === 'quality' && (
+            <AdminQualityReviewsTab
+              shops={shops}
+              reviews={storeReviews}
+              notices={improvementNotices}
+              adminEmail={currentUser.email}
+              onDeleteReview={onDeleteReview || (async () => {})}
+              onSendNotice={
+                onSendNotice ||
+                (async () => {
+                  throw new Error('Send notice handler unavailable.');
+                })
+              }
             />
           )}
 
@@ -1041,6 +1193,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               }}
             />
           )}
+
+          {adminTab === 'setup_guide' && <SetupGuideTab shops={shops} />}
 
           {adminTab === 'settings' && (
             <AdminSiteSettingsTab
@@ -1198,12 +1352,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <td className="py-3.5 px-4 whitespace-nowrap">
                                 <span
                                   className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
-                                    shop.status === 'active'
-                                      ? 'bg-[#ECFDF5] text-[#065F46] border-emerald-200'
-                                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                                    shop.isBanned
+                                      ? 'bg-red-50 text-red-700 border-red-200'
+                                      : shop.approvalStatus === 'pending_approval'
+                                        ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                        : shop.approvalStatus === 'rejected'
+                                          ? 'bg-red-50 text-red-700 border-red-200'
+                                          : shop.status === 'active'
+                                            ? 'bg-[#ECFDF5] text-[#065F46] border-emerald-200'
+                                            : 'bg-amber-50 text-amber-800 border-amber-200'
                                   }`}
                                 >
-                                  {shop.status === 'active' ? 'Active' : 'Paused'}
+                                  {shop.isBanned
+                                    ? 'Banned'
+                                    : shop.approvalStatus === 'pending_approval'
+                                      ? 'Pending'
+                                      : shop.approvalStatus === 'rejected'
+                                        ? 'Rejected'
+                                        : shop.status === 'active'
+                                          ? 'Active'
+                                          : 'Paused'}
                                 </span>
                               </td>
                               <td className="py-3.5 px-4">
@@ -1248,6 +1416,76 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   >
                                     <Mail className="w-3.5 h-3.5" />
                                   </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setGuideDrawer({
+                                        open: true,
+                                        category:
+                                          shop.businessType === 'restaurant'
+                                            ? 'restaurant'
+                                            : 'retail',
+                                        shopSlug: shop.slug,
+                                        shopName: shop.name,
+                                        phone: shop.phoneWhatsApp || '',
+                                      })
+                                    }
+                                    className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 hover:text-[#FF6B00] hover:border-[#FED7AA] hover:bg-[#FFF5EB] cursor-pointer"
+                                    aria-label={`View setup and printer steps for ${shop.name}`}
+                                    title="View Setup & Printer Steps"
+                                  >
+                                    <BookOpen className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={resendingWelcomeId === shop.id}
+                                    onClick={async () => {
+                                      if (!onResendWelcomeEmail) return;
+                                      setResendingWelcomeId(shop.id);
+                                      try {
+                                        await onResendWelcomeEmail(shop);
+                                      } finally {
+                                        setResendingWelcomeId(null);
+                                      }
+                                    }}
+                                    className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 hover:text-[#0C831F] hover:border-emerald-200 hover:bg-emerald-50 cursor-pointer disabled:opacity-50"
+                                    aria-label={`Resend welcome email for ${shop.name}`}
+                                    title="Resend Welcome Email"
+                                  >
+                                    <Send className="w-3.5 h-3.5" />
+                                  </button>
+                                  {shop.isBanned ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onUpdateShop({
+                                          ...shop,
+                                          isBanned: false,
+                                          banReason: '',
+                                          status: 'active',
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-[#ECFDF5] px-2 py-1.5 text-[11px] font-bold text-[#0C831F] hover:bg-emerald-100 cursor-pointer"
+                                      title="Unban Store"
+                                    >
+                                      <ShieldCheck className="w-3.5 h-3.5" />
+                                      Unban
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setBanStoreTarget(shop);
+                                        setBanStoreReason(shop.banReason || '');
+                                        setBanStoreError('');
+                                      }}
+                                      className="inline-flex items-center justify-center rounded-md border border-red-200 bg-red-50 p-1.5 text-red-700 hover:bg-red-100 cursor-pointer"
+                                      aria-label={`Ban ${shop.name}`}
+                                      title="Ban / Suspend Store"
+                                    >
+                                      <Ban className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => toggleStatus(shop)}
@@ -1328,17 +1566,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     ? 'Edit Store'
                     : 'Add New Store / Restaurant'}
               </h2>
-              <button
-                type="button"
-                onClick={() => {
-                  setModalOpen(false);
-                  setEmailPreviewOpen(false);
-                }}
-                aria-label="Close modal"
-                className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const isRest = form.businessType === 'restaurant';
+                    setGuideDrawer({
+                      open: true,
+                      category: isRest ? 'restaurant' : 'retail',
+                      shopSlug: welcomeKit?.details.shopSlug || form.slug || '',
+                      shopName: welcomeKit?.details.shopName || form.name || '',
+                      phone:
+                        welcomeKit?.details.mobileNumber || form.phoneWhatsApp || '',
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#FED7AA] bg-[#FFF5EB] px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold text-[#C2410C] hover:bg-[#FFEDD5] cursor-pointer whitespace-nowrap"
+                  data-testid="open-setup-guide-modal-btn"
+                >
+                  <BookOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="hidden sm:inline">View Setup &amp; Printer Steps</span>
+                  <span className="sm:hidden">Setup Guide</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalOpen(false);
+                    setEmailPreviewOpen(false);
+                  }}
+                  aria-label="Close modal"
+                  className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {welcomeKit ? (
@@ -1356,6 +1616,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div className="mt-2 flex flex-wrap gap-2">
                       <span
                         className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                          welcomeKit.authCreated
+                            ? 'bg-[#0C831F] text-white'
+                            : welcomeKit.authError
+                              ? 'bg-red-100 text-red-800 border border-red-200'
+                              : 'bg-white text-slate-700 border border-slate-200'
+                        }`}
+                      >
+                        {welcomeKit.authCreated
+                          ? 'Auth Account Created'
+                          : welcomeKit.authError
+                            ? `Auth Error: ${welcomeKit.authError.slice(0, 60)}`
+                            : 'Auth Setup Ready'}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                           welcomeKit.emailResult?.sent
                             ? 'bg-[#0C831F] text-white'
                             : 'bg-amber-100 text-amber-800 border border-amber-200'
@@ -1363,14 +1638,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       >
                         <Mail className="w-3 h-3" aria-hidden="true" />
                         {welcomeKit.emailResult?.sent
-                          ? 'Welcome Email Sent'
-                          : 'Email Preview Ready'}
+                          ? `Welcome Email Sent to ${welcomeKit.details.ownerEmail}`
+                          : `Email Failed: ${(welcomeKit.emailError || welcomeKit.emailResult?.note || 'Preview mode').slice(0, 65)}`}
                       </span>
                       <span className="inline-flex items-center gap-1 rounded-full bg-white border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-[#065F46]">
                         <KeyRound className="w-3 h-3" aria-hidden="true" />
                         Password Change Forced on 1st Login
                       </span>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setGuideDrawer({
+                          open: true,
+                          category:
+                            form.businessType === 'restaurant'
+                              ? 'restaurant'
+                              : 'retail',
+                          shopSlug: welcomeKit.details.shopSlug,
+                          shopName: welcomeKit.details.shopName,
+                          phone: welcomeKit.details.mobileNumber,
+                        })
+                      }
+                      className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-white border border-emerald-200 hover:border-[#FF6B00] hover:bg-[#FFF5EB] px-3 py-1.5 text-xs font-bold text-[#111827] cursor-pointer transition-colors"
+                      data-testid="open-setup-guide-welcome-btn"
+                    >
+                      <BookOpen className="w-3.5 h-3.5 text-[#FF6B00]" aria-hidden="true" />
+                      <span>View Setup &amp; Printer Steps</span>
+                    </button>
                   </div>
                 </div>
 
@@ -2251,6 +2546,78 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           }
           onClose={() => setEmailModalTarget(null)}
         />
+      )}
+
+      <SetupGuideDrawer
+        open={guideDrawer.open}
+        onClose={() => setGuideDrawer((prev) => ({ ...prev, open: false }))}
+        shops={shops}
+        initialCategory={guideDrawer.category}
+        preselectedShopSlug={guideDrawer.shopSlug}
+        preselectedShopName={guideDrawer.shopName}
+        preselectedPhone={guideDrawer.phone}
+      />
+
+      {banStoreTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-md p-5 space-y-4">
+            <h3 className="text-base font-bold text-red-700 flex items-center gap-2">
+              <Ban className="w-5 h-5" />
+              Ban / Suspend Store — {banStoreTarget.name}
+            </h3>
+            <p className="text-xs text-slate-600">
+              Ordering will be immediately hidden on <span className="font-mono">/{banStoreTarget.slug}</span> and the store will be removed from the Nearby Marketplace.
+            </p>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Ban Reason (Mandatory) *
+              </label>
+              <textarea
+                rows={3}
+                value={banStoreReason}
+                onChange={(e) => setBanStoreReason(e.target.value)}
+                placeholder="e.g. Repeated policy violations / unfulfilled orders."
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-red-500"
+              />
+              {banStoreError && <p className="text-xs font-semibold text-red-600 mt-1">{banStoreError}</p>}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setBanStoreTarget(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-600 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const check = validateBanReason(banStoreReason);
+                  if (!check.valid) {
+                    setBanStoreError(check.error || 'Enter a valid reason.');
+                    return;
+                  }
+                  onUpdateShop({
+                    ...banStoreTarget,
+                    isBanned: true,
+                    banReason: banStoreReason.trim(),
+                    status: 'paused',
+                  });
+                  setBanStoreTarget(null);
+                  setBanStoreReason('');
+                  setBanStoreError('');
+                }}
+                className="rounded-xl bg-red-600 hover:bg-red-700 text-white px-4 py-2 text-xs font-bold cursor-pointer"
+              >
+                Confirm Ban
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

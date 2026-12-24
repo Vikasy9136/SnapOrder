@@ -832,3 +832,342 @@ create index if not exists idx_orders_shop_queue_date
 
 create index if not exists idx_products_shop_in_stock
   on public.products (shop_id, in_stock);
+
+-- ============================================================================
+-- 16. Multi-Role Staff (Chef KDS + Waiter Panel), KOT & Live Waiter Requests
+-- ============================================================================
+
+-- Plan-based staff limit on subscription_plans (Free Trial=1, Growth=5, Pro=20)
+alter table public.subscription_plans
+  add column if not exists max_staff integer not null default 1;
+
+-- Kitchen prep time & KOT print tracking on public.orders
+alter table public.orders
+  add column if not exists prep_time_mins integer not null default 15,
+  add column if not exists kot_printed boolean not null default false;
+
+-- Store Staff table (Chef, Waiter, Cashier, Manager)
+create table if not exists public.store_staff (
+  id uuid primary key default gen_random_uuid(),
+  store_id uuid not null references public.shops(id) on delete cascade,
+  name text not null,
+  email text not null default '',
+  phone text not null default '',
+  role text not null check (role in ('chef', 'waiter', 'cashier', 'manager')),
+  pin_code text not null check (pin_code ~ '^[0-9]{4,6}$'),
+  is_active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_store_staff_store_active
+  on public.store_staff (store_id, is_active);
+
+grant select, insert, update, delete on table public.store_staff to authenticated;
+grant select on table public.store_staff to anon;
+alter table public.store_staff enable row level security;
+
+drop policy if exists "Owners and admins manage store staff" on public.store_staff;
+create policy "Owners and admins manage store staff"
+  on public.store_staff for all
+  using (
+    public.is_super_admin()
+    or exists (
+      select 1 from public.shops s
+      where s.id = store_staff.store_id
+        and s.owner_id = auth.uid()
+    )
+  )
+  with check (
+    public.is_super_admin()
+    or exists (
+      select 1 from public.shops s
+      where s.id = store_staff.store_id
+        and s.owner_id = auth.uid()
+    )
+  );
+
+drop policy if exists "Staff PIN lookup for active staff" on public.store_staff;
+create policy "Staff PIN lookup for active staff"
+  on public.store_staff for select
+  using (is_active = true);
+
+-- Live Waiter Requests (1-Tap Call Waiter for Dine-In Tables)
+create table if not exists public.waiter_requests (
+  id uuid primary key default gen_random_uuid(),
+  store_id uuid not null references public.shops(id) on delete cascade,
+  table_number text not null,
+  request_items text[] not null default '{}',
+  custom_note text not null default '',
+  status text not null default 'pending'
+    check (status in ('pending', 'accepted', 'completed', 'cancelled')),
+  queue_position integer not null default 1,
+  assigned_staff_id uuid references public.store_staff(id) on delete set null,
+  assigned_staff_name text not null default '',
+  created_at timestamptz not null default now(),
+  accepted_at timestamptz,
+  completed_at timestamptz
+);
+
+create index if not exists idx_waiter_requests_store_status_created
+  on public.waiter_requests (store_id, status, created_at);
+
+grant select, insert, update on table public.waiter_requests to anon, authenticated;
+grant delete on table public.waiter_requests to authenticated;
+alter table public.waiter_requests enable row level security;
+
+drop policy if exists "Public can read waiter requests for store" on public.waiter_requests;
+create policy "Public can read waiter requests for store"
+  on public.waiter_requests for select
+  using (true);
+
+drop policy if exists "Customers can create dine-in waiter requests" on public.waiter_requests;
+create policy "Customers can create dine-in waiter requests"
+  on public.waiter_requests for insert
+  with check (
+    status = 'pending'
+    and exists (
+      select 1 from public.shops s
+      where s.id = waiter_requests.store_id
+        and s.status = 'active'
+    )
+  );
+
+drop policy if exists "Staff, owners, and customers can update waiter requests" on public.waiter_requests;
+create policy "Staff, owners, and customers can update waiter requests"
+  on public.waiter_requests for update
+  using (true)
+  with check (status in ('pending', 'accepted', 'completed', 'cancelled'));
+
+-- Enable Supabase Realtime for live waiter calls and kitchen sync
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    begin
+      alter publication supabase_realtime add table public.waiter_requests;
+    exception when duplicate_object then null;
+    end;
+    begin
+      alter publication supabase_realtime add table public.store_staff;
+    exception when duplicate_object then null;
+    end;
+  end if;
+end $$;
+
+-- ============================================================================
+-- 17. Sales Agents, Store Approval/Ban Governance, Reviews & Quality Notices
+-- ============================================================================
+
+-- 17a. Sales Agents / Resellers table
+create table if not exists public.sales_agents (
+  id uuid primary key default gen_random_uuid(),
+  auth_user_id uuid references auth.users(id) on delete set null,
+  name text not null,
+  email text not null,
+  phone text not null default '',
+  referral_code text not null unique,
+  password_hash text not null default '',
+  is_active boolean not null default true,
+  is_banned boolean not null default false,
+  ban_reason text not null default '',
+  total_leads integer not null default 0,
+  total_approved integer not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create unique index if not exists idx_sales_agents_email_lower
+  on public.sales_agents (lower(email));
+
+create index if not exists idx_sales_agents_active
+  on public.sales_agents (is_active, is_banned);
+
+grant select, insert, update, delete on table public.sales_agents to authenticated;
+grant select on table public.sales_agents to anon;
+alter table public.sales_agents enable row level security;
+
+drop policy if exists "Super admin manages sales agents" on public.sales_agents;
+create policy "Super admin manages sales agents"
+  on public.sales_agents for all
+  using (public.is_super_admin())
+  with check (public.is_super_admin());
+
+drop policy if exists "Sales agents read own profile" on public.sales_agents;
+create policy "Sales agents read own profile"
+  on public.sales_agents for select
+  using (
+    public.is_super_admin()
+    or auth.uid() = auth_user_id
+    or is_active = true
+  );
+
+-- 17b. Governance & Rating columns on public.shops
+alter table public.shops
+  add column if not exists approval_status text not null default 'approved'
+    check (approval_status in ('pending_approval', 'approved', 'rejected')),
+  add column if not exists onboarded_by_agent_id uuid references public.sales_agents(id) on delete set null,
+  add column if not exists is_banned boolean not null default false,
+  add column if not exists ban_reason text not null default '',
+  add column if not exists rejection_reason text not null default '',
+  add column if not exists approved_at timestamptz,
+  add column if not exists avg_rating numeric not null default 0,
+  add column if not exists review_count integer not null default 0;
+
+create index if not exists idx_shops_approval_status
+  on public.shops (approval_status);
+
+create index if not exists idx_shops_onboarded_by_agent
+  on public.shops (onboarded_by_agent_id)
+  where onboarded_by_agent_id is not null;
+
+create index if not exists idx_shops_avg_rating
+  on public.shops (avg_rating asc);
+
+create index if not exists idx_shops_is_banned
+  on public.shops (is_banned);
+
+-- 17c. Verified Customer Reviews (one unique review per order)
+create table if not exists public.store_reviews (
+  id uuid primary key default gen_random_uuid(),
+  store_id uuid not null references public.shops(id) on delete cascade,
+  order_id uuid not null unique references public.orders(id) on delete cascade,
+  customer_name text not null default 'Customer',
+  customer_phone text not null default '',
+  rating integer not null check (rating between 1 and 5),
+  comment text not null default '',
+  tags text[] not null default '{}',
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_store_reviews_store_created
+  on public.store_reviews (store_id, created_at desc);
+
+create index if not exists idx_store_reviews_rating
+  on public.store_reviews (store_id, rating);
+
+-- Trigger function to automatically sync shops.avg_rating & shops.review_count
+create or replace function public.sync_shop_rating_stats()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  target_store_id uuid;
+begin
+  target_store_id := coalesce(new.store_id, old.store_id);
+  update public.shops s
+  set
+    avg_rating = coalesce(
+      (select round(avg(r.rating)::numeric, 2) from public.store_reviews r where r.store_id = target_store_id),
+      0
+    ),
+    review_count = (
+      select count(*)::integer from public.store_reviews r where r.store_id = target_store_id
+    )
+  where s.id = target_store_id;
+  return coalesce(new, old);
+end;
+$$;
+
+drop trigger if exists trg_sync_shop_rating_stats on public.store_reviews;
+create trigger trg_sync_shop_rating_stats
+  after insert or update or delete on public.store_reviews
+  for each row execute function public.sync_shop_rating_stats();
+
+grant select, insert on table public.store_reviews to anon, authenticated;
+grant delete on table public.store_reviews to authenticated;
+alter table public.store_reviews enable row level security;
+
+drop policy if exists "Public can read store reviews" on public.store_reviews;
+create policy "Public can read store reviews"
+  on public.store_reviews for select
+  using (true);
+
+drop policy if exists "Customers can submit verified review for delivered order" on public.store_reviews;
+create policy "Customers can submit verified review for delivered order"
+  on public.store_reviews for insert
+  with check (
+    rating between 1 and 5
+    and exists (
+      select 1 from public.orders o
+      where o.id = store_reviews.order_id
+        and o.shop_id = store_reviews.store_id
+        and o.status = 'delivered'
+    )
+  );
+
+drop policy if exists "Super admin can delete spam reviews" on public.store_reviews;
+create policy "Super admin can delete spam reviews"
+  on public.store_reviews for delete
+  using (public.is_super_admin());
+
+-- 17d. Admin Improvement & Upgrade Notices
+create table if not exists public.store_improvement_notices (
+  id uuid primary key default gen_random_uuid(),
+  store_id uuid not null references public.shops(id) on delete cascade,
+  title text not null,
+  message text not null,
+  priority text not null default 'warning'
+    check (priority in ('info', 'warning', 'critical')),
+  status text not null default 'open'
+    check (status in ('open', 'acknowledged', 'resolved')),
+  created_by text not null default 'SnapOrder Admin',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_store_notices_store_status
+  on public.store_improvement_notices (store_id, status, created_at desc);
+
+grant select, insert, update, delete on table public.store_improvement_notices to authenticated;
+alter table public.store_improvement_notices enable row level security;
+
+drop policy if exists "Admin manages improvement notices" on public.store_improvement_notices;
+create policy "Admin manages improvement notices"
+  on public.store_improvement_notices for all
+  using (public.is_super_admin())
+  with check (public.is_super_admin());
+
+drop policy if exists "Owners read own improvement notices" on public.store_improvement_notices;
+create policy "Owners read own improvement notices"
+  on public.store_improvement_notices for select
+  using (
+    public.is_super_admin()
+    or exists (
+      select 1 from public.shops s
+      where s.id = store_improvement_notices.store_id
+        and s.owner_id = auth.uid()
+    )
+  );
+
+drop policy if exists "Owners acknowledge own improvement notices" on public.store_improvement_notices;
+create policy "Owners acknowledge own improvement notices"
+  on public.store_improvement_notices for update
+  using (
+    exists (
+      select 1 from public.shops s
+      where s.id = store_improvement_notices.store_id
+        and s.owner_id = auth.uid()
+    )
+  )
+  with check (status in ('acknowledged', 'resolved'));
+
+-- Enable Supabase Realtime for reviews and notices
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    begin
+      alter publication supabase_realtime add table public.store_reviews;
+    exception when duplicate_object then null;
+    end;
+    begin
+      alter publication supabase_realtime add table public.store_improvement_notices;
+    exception when duplicate_object then null;
+    end;
+    begin
+      alter publication supabase_realtime add table public.sales_agents;
+    exception when duplicate_object then null;
+    end;
+  end if;
+end $$;
+

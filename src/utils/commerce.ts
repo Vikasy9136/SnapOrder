@@ -6,6 +6,7 @@ import type {
   OrderStatus,
   Shop,
 } from '../types';
+import { normalizeIndianWhatsAppPhone } from './whatsapp';
 
 export interface DeliveryCalculation {
   subtotal: number;
@@ -276,9 +277,11 @@ export function getOrderStatusLabel(status: OrderStatus, isDineIn = false): stri
 }
 
 export function buildWhatsAppLink(phone: string, message: string): string {
-  const digits = phone.replace(/\D/g, '');
-  const withCountry = digits.length === 10 ? `91${digits}` : digits;
-  return `https://wa.me/${withCountry}?text=${encodeURIComponent(message)}`;
+  const normalized = normalizeIndianWhatsAppPhone(phone);
+  const encoded = encodeURIComponent(message || '');
+  return normalized
+    ? `https://wa.me/${normalized}?text=${encoded}`
+    : `https://wa.me/?text=${encoded}`;
 }
 
 export function buildOrderCustomerWhatsAppMessage(order: Order, shop: Shop): string {

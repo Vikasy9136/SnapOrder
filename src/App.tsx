@@ -973,7 +973,7 @@ function AppContent() {
     }
   ) => {
     const supportEmail =
-      resolveSiteSettings(db.siteSettings).contact.supportEmail || 'snaporder.support@gmail.com';
+      resolveSiteSettings(db.siteSettings).contact.supportEmail || 'vikashometv91@gmail.com';
     let finalShop: Shop = { ...shop, approvalStatus: shop.approvalStatus || 'approved', isBanned: false };
     let authNotice: string | undefined;
     let authCreated = false;
@@ -1664,7 +1664,7 @@ function AppContent() {
       }
 
       const supportEmail =
-        resolveSiteSettings(db.siteSettings).contact.supportEmail || 'snaporder.support@gmail.com';
+        resolveSiteSettings(db.siteSettings).contact.supportEmail || 'vikashometv91@gmail.com';
       const emailNotifications = overrideResult.emailSent
         ? renderStoreEmailUpdatedPreviews({
             shopName: params.shop.name,

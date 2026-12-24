@@ -5,6 +5,7 @@ import {
   Clock,
   Copy,
   Check,
+  Download,
   Loader2,
   MessageCircle,
   PackageCheck,
@@ -29,6 +30,7 @@ import { getPaymentStatusMeta, validateUtrNumber } from '../utils/subscriptions'
 import { formatQueueCode } from '../utils/orderQueue';
 import { isTableOrder, formatTableBadgeLabel, resolveEnableTableOrdering } from '../utils/tableOrdering';
 import { buildNewOrderAlertMessage, buildWaMeUrl } from '../utils/whatsapp';
+import { buildReceiptShareMessage, downloadOrderReceiptPdf } from '../utils/receiptPdf';
 import { CallWaiterWidget } from './CallWaiterWidget';
 import { OrderReviewCard } from './StoreReviews';
 import { SnapOrderLogo } from './SnapOrderLogo';
@@ -620,24 +622,45 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
                             </div>
                           )}
 
-                          {/* WhatsApp Store Contact */}
-                          {store?.phoneWhatsApp && (
+                          {/* Receipt PDF Download & WhatsApp Store Contact */}
+                          {store && (
                             <div className="flex flex-wrap items-center gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => downloadOrderReceiptPdf(order, store)}
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[#111827] px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer"
+                              >
+                                <Download className="w-3.5 h-3.5 text-[#FF6B00]" aria-hidden="true" />
+                                Download Receipt PDF
+                              </button>
+                              {store.phoneWhatsApp && (
+                                <a
+                                  href={buildWaMeUrl(
+                                    store.phoneWhatsApp,
+                                    buildNewOrderAlertMessage(
+                                      order,
+                                      store,
+                                      `${getStorefrontUrl(store.slug)}/dashboard?tab=orders`
+                                    )
+                                  )}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0C831F] hover:bg-[#096c19] text-white px-3.5 py-2 text-xs font-bold transition-colors"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                                  WhatsApp {store.name}
+                                </a>
+                              )}
                               <a
                                 href={buildWaMeUrl(
-                                  store.phoneWhatsApp,
-                                  buildNewOrderAlertMessage(
-                                    order,
-                                    store,
-                                    `${getStorefrontUrl(store.slug)}/dashboard?tab=orders`
-                                  )
+                                  '',
+                                  buildReceiptShareMessage(order, store, getStorefrontUrl(store.slug))
                                 )}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0C831F] hover:bg-[#096c19] text-white px-3.5 py-2 text-xs font-bold transition-colors"
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-[#ECFDF5] hover:bg-emerald-100 text-[#065F46] px-3 py-2 text-xs font-bold transition-colors"
                               >
-                                <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                                WhatsApp {store.name}
+                                Share Receipt
                               </a>
                             </div>
                           )}

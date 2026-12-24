@@ -6,9 +6,11 @@ import {
   CheckCircle2,
   ClipboardList,
   Copy,
+  Download,
   Gift,
   Loader2,
   Lock,
+  Mail,
   MapPin,
   MessageCircle,
   Minus,
@@ -85,6 +87,9 @@ import { QRCodeCard, QRCodeImage } from './QRCodeCanvas';
 import { CallWaiterWidget } from './CallWaiterWidget';
 import { StoreRatingBadge, StoreReviewsDrawer } from './StoreReviews';
 import { getShopRatingDisplay } from '../utils/governance';
+import { isValidEmail } from '../utils/auth';
+import { downloadOrderReceiptPdf } from '../utils/receiptPdf';
+import { sendOrderReceiptPdfEmail } from '../services/receiptEmailService';
 import type { StoreReview } from '../types';
 
 export interface SplitOrderSubmitInput {
@@ -366,7 +371,14 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
   );
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState(() => loadLastCustomerPhone());
+  const [customerEmail, setCustomerEmail] = useState('');
   const [customerAddress, setCustomerAddress] = useState('');
+  const [receiptEmailStatus, setReceiptEmailStatus] = useState<{
+    sending: boolean;
+    sent: boolean;
+    targetEmail?: string;
+    error?: string | null;
+  } | null>(null);
   const [tableNumber, setTableNumber] = useState(() =>
     tableOrderingEnabled ? activeTableFromQr : ''
   );
@@ -612,6 +624,11 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
         );
         return;
       }
+      const cleanEmail = customerEmail.trim().toLowerCase();
+      if (cleanEmail && !isValidEmail(cleanEmail)) {
+        setCheckoutError('Enter a valid email address or leave email blank.');
+        return;
+      }
       setPlacingOrder(true);
       try {
         const cleanPhone = normalizePhone(customerPhone);
@@ -636,6 +653,29 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
         setSplitUtrErrors({});
         setSplitUtrSaved({});
         setStep('confirmed');
+
+        // Async non-blocking Receipt PDF email dispatch for each split sub-order
+        setReceiptEmailStatus({ sending: true, sent: false, targetEmail: cleanEmail || undefined });
+        void Promise.all(
+          createdOrders.map((sub) => {
+            const targetShop = allShops.find((s) => s.id === sub.shopId) || shop;
+            return sendOrderReceiptPdfEmail({
+              order: sub,
+              shop: targetShop,
+              customerEmail: cleanEmail || undefined,
+              sendToOwner: true,
+            });
+          })
+        ).then((results) => {
+          const anySent = results.some((r) => r.sent);
+          const firstErr = results.find((r) => r.error)?.error || null;
+          setReceiptEmailStatus({
+            sending: false,
+            sent: anySent,
+            targetEmail: cleanEmail || undefined,
+            error: anySent ? null : firstErr,
+          });
+        });
       } catch (err) {
         setCheckoutError(
           err instanceof Error ? err.message : 'Unable to place your combined order right now.'
@@ -688,6 +728,12 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
       normalizedUtr = utrCheck.normalized || undefined;
     }
 
+    const cleanEmail = customerEmail.trim().toLowerCase();
+    if (cleanEmail && !isValidEmail(cleanEmail)) {
+      setCheckoutError('Enter a valid email address or leave email blank.');
+      return;
+    }
+
     setPlacingOrder(true);
     try {
       const cleanPhone = normalizePhone(customerPhone);
@@ -719,7 +765,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
       );
 
       setConfirmedSplitOrders([]);
-      setConfirmedOrder(order);
+      setConfirmedOrder(cleanEmail ? { ...order, customerEmail: cleanEmail } : order);
       setCart([]);
       setUtrNumber('');
       setUtrError('');
@@ -727,6 +773,22 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
       setRequestedPoints(0);
       setIdempotencyKey(generateIdempotencyKey());
       setStep('confirmed');
+
+      // Async non-blocking Receipt PDF email dispatch (checkout stays instant)
+      setReceiptEmailStatus({ sending: true, sent: false, targetEmail: cleanEmail || undefined });
+      void sendOrderReceiptPdfEmail({
+        order,
+        shop: primaryCartShop,
+        customerEmail: cleanEmail || undefined,
+        sendToOwner: true,
+      }).then((res) => {
+        setReceiptEmailStatus({
+          sending: false,
+          sent: res.sent,
+          targetEmail: cleanEmail || undefined,
+          error: res.sent ? null : res.error,
+        });
+      });
     } catch (err) {
       setCheckoutError(
         err instanceof Error ? err.message : 'Unable to place your order right now. Please try again.'
@@ -2117,6 +2179,20 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                     )}
                   </div>
 
+                  <div>
+                    <label htmlFor="chk-email" className="block text-xs font-semibold text-slate-700 mb-1">
+                      Email Address (optional — get Receipt PDF)
+                    </label>
+                    <input
+                      id="chk-email"
+                      type="email"
+                      value={customerEmail}
+                      onChange={(e) => setCustomerEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-slate-500"
+                    />
+                  </div>
+
                   {fulfillmentType === 'home_delivery' && (
                     <div>
                       <label htmlFor="chk-addr" className="block text-xs font-semibold text-slate-700 mb-1">
@@ -2684,6 +2760,53 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                       </div>
                     )}
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => downloadOrderReceiptPdf(confirmedOrder, shop)}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-4 py-2.5 text-sm font-bold text-[#111827] transition-colors cursor-pointer"
+                  >
+                    <Download className="w-4 h-4 text-[#FF6B00]" aria-hidden="true" />
+                    Download Receipt PDF
+                  </button>
+
+                  {receiptEmailStatus && (
+                    <div
+                      className={`rounded-xl border px-3 py-2 text-xs text-left leading-relaxed ${
+                        receiptEmailStatus.sending
+                          ? 'bg-slate-50 border-slate-200 text-slate-600'
+                          : receiptEmailStatus.sent
+                            ? 'bg-[#ECFDF5] border-emerald-200 text-[#065F46]'
+                            : 'bg-amber-50 border-amber-200 text-amber-900'
+                      }`}
+                    >
+                      {receiptEmailStatus.sending ? (
+                        <span className="inline-flex items-center gap-1.5 font-semibold">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                          Sending Receipt PDF email...
+                        </span>
+                      ) : receiptEmailStatus.sent ? (
+                        <span className="font-semibold">
+                          ✅ Receipt PDF sent
+                          {receiptEmailStatus.targetEmail
+                            ? ` to ${receiptEmailStatus.targetEmail}`
+                            : ' to store owner'}
+                        </span>
+                      ) : (
+                        <div className="space-y-0.5">
+                          <div className="inline-flex items-center gap-1 font-semibold">
+                            <Mail className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>Receipt PDF email not sent</span>
+                          </div>
+                          {receiptEmailStatus.error && (
+                            <p className="text-[11px] font-mono break-words opacity-90">
+                              {receiptEmailStatus.error}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <a
                     href={buildWaMeUrl(

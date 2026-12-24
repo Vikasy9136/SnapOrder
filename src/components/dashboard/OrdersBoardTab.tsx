@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, CheckCircle2, Clock, Flame, MessageCircle, ShieldCheck } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Clock, Download, Flame, Loader2, Mail, MessageCircle, ShieldCheck } from 'lucide-react';
+import { sendOrderReceiptPdfEmail } from '../../services/receiptEmailService';
+import { downloadOrderReceiptPdf } from '../../utils/receiptPdf';
 import type { Order, OrderStatus, Shop } from '../../types';
 import {
   formatINR,
@@ -49,7 +51,45 @@ export const OrdersBoardTab: React.FC<OrdersBoardTabProps> = ({
 }) => {
   const [statusFilter, setStatusFilter] = useState<'all' | OrderStatus>('all');
   const [viewMode, setViewMode] = useState<'kanban' | 'list'>('kanban');
+  const [receiptEmailOpenId, setReceiptEmailOpenId] = useState<string | null>(null);
+  const [receiptEmailDrafts, setReceiptEmailDrafts] = useState<Record<string, string>>({});
+  const [receiptEmailSending, setReceiptEmailSending] = useState<Record<string, boolean>>({});
+  const [receiptEmailFeedback, setReceiptEmailFeedback] = useState<
+    Record<string, { sent: boolean; message: string }>
+  >({});
   const busyModeOn = (shop.busyModeExtraMins || 0) > 0;
+
+  const handleSendReceiptPdf = async (order: Order, targetEmail?: string) => {
+    const cleanEmail = (targetEmail || order.customerEmail || '').trim().toLowerCase();
+    setReceiptEmailSending((p) => ({ ...p, [order.id]: true }));
+    setReceiptEmailFeedback((p) => {
+      const next = { ...p };
+      delete next[order.id];
+      return next;
+    });
+    try {
+      const res = await sendOrderReceiptPdfEmail({
+        order,
+        shop,
+        customerEmail: cleanEmail || undefined,
+        sendToOwner: true,
+      });
+      setReceiptEmailFeedback((p) => ({
+        ...p,
+        [order.id]: res.sent
+          ? {
+              sent: true,
+              message: `✅ Receipt PDF sent${cleanEmail ? ` to ${cleanEmail}` : shop.ownerEmail ? ` to ${shop.ownerEmail}` : ''}`,
+            }
+          : {
+              sent: false,
+              message: res.error || 'Could not send Receipt PDF email.',
+            },
+      }));
+    } finally {
+      setReceiptEmailSending((p) => ({ ...p, [order.id]: false }));
+    }
+  };
 
   const sortedOrders = useMemo(() => sortOrdersByQueueAndTime(orders), [orders]);
 
@@ -266,7 +306,80 @@ export const OrdersBoardTab: React.FC<OrdersBoardTabProps> = ({
               ✅ Paid
             </a>
           )}
+          <button
+            type="button"
+            onClick={() => downloadOrderReceiptPdf(order, shop)}
+            className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700 hover:border-[#FED7AA] hover:text-[#FF6B00] cursor-pointer"
+            title="Download Receipt PDF"
+          >
+            <Download className="w-2.5 h-2.5" aria-hidden="true" />
+            PDF
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setReceiptEmailOpenId((prev) => (prev === order.id ? null : order.id))
+            }
+            className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-[#FFF5EB] px-2 py-0.5 text-[10px] font-bold text-[#C2410C] hover:bg-orange-100 cursor-pointer"
+            title="Email Receipt PDF attachment"
+          >
+            <Mail className="w-2.5 h-2.5" aria-hidden="true" />
+            Email PDF
+          </button>
         </div>
+
+        {receiptEmailOpenId === order.id && (
+          <div className="rounded-xl border border-orange-200 bg-[#FFFBF7] p-2.5 space-y-2">
+            <label
+              htmlFor={`receipt-email-${order.id}`}
+              className="block text-[10px] font-bold text-slate-700"
+            >
+              Send Receipt PDF to Customer (also copies store owner)
+            </label>
+            <div className="flex gap-1.5">
+              <input
+                id={`receipt-email-${order.id}`}
+                type="email"
+                value={receiptEmailDrafts[order.id] ?? order.customerEmail ?? ''}
+                onChange={(e) =>
+                  setReceiptEmailDrafts((p) => ({ ...p, [order.id]: e.target.value }))
+                }
+                placeholder="customer@example.com (optional)"
+                className="flex-1 min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] focus:outline-none focus:border-[#FF6B00]"
+              />
+              <button
+                type="button"
+                disabled={receiptEmailSending[order.id]}
+                onClick={() =>
+                  void handleSendReceiptPdf(
+                    order,
+                    receiptEmailDrafts[order.id] ?? order.customerEmail
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-lg bg-[#FF6B00] hover:bg-[#E65A00] text-white px-2.5 py-1.5 text-[11px] font-bold shrink-0 cursor-pointer disabled:opacity-60"
+              >
+                {receiptEmailSending[order.id] ? (
+                  <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Mail className="w-3 h-3" aria-hidden="true" />
+                )}
+                Send
+              </button>
+            </div>
+          </div>
+        )}
+
+        {receiptEmailFeedback[order.id] && (
+          <p
+            className={`text-[11px] rounded-lg px-2.5 py-1.5 border break-words ${
+              receiptEmailFeedback[order.id].sent
+                ? 'bg-[#ECFDF5] border-emerald-200 text-[#065F46] font-semibold'
+                : 'bg-red-50 border-red-200 text-red-700 font-mono'
+            }`}
+          >
+            {receiptEmailFeedback[order.id].message}
+          </p>
+        )}
       </article>
     );
   };

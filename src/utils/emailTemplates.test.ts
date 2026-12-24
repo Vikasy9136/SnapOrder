@@ -95,7 +95,7 @@ test('all 6 branded email templates render HTML with SnapOrder branding and esca
   assert.match(onboarding.html, /Snap@Ab12&lt;Cd&gt;/);
   assert.match(onboarding.html, /&lt;Indiranagar&gt;/);
   assert.match(onboarding.html, /set a new password immediately after your first login/i);
-  assert.match(onboarding.html, /snaporder\.support@gmail\.com/);
+  assert.match(onboarding.html, /vikashometv91@gmail\.com/);
   assert.match(onboarding.html, /View Live Store/);
 
   const receipt = buildSubscriptionReceiptEmail({

@@ -289,10 +289,10 @@ export const ForcePasswordChangeGate: React.FC<ForcePasswordChangeGateProps> = (
             <p className="text-[11px] text-center text-slate-500 leading-relaxed">
               This security step cannot be skipped. Need help? Contact{' '}
               <a
-                href="mailto:snaporder.support@gmail.com"
+                href="mailto:vikashometv91@gmail.com"
                 className="font-semibold text-[#FF6B00] hover:underline"
               >
-                snaporder.support@gmail.com
+                vikashometv91@gmail.com
               </a>
               .
             </p>

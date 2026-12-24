@@ -3,6 +3,7 @@ import type {
   SiteContactSettings,
   SiteSettings,
 } from '../types';
+import { normalizeIndianWhatsAppPhone } from './whatsapp';
 
 export const DEFAULT_SITE_CONTACT: SiteContactSettings = {
   supportEmail: 'support@snaporder.app',
@@ -188,10 +189,8 @@ export function parseDemoVideoEmbed(rawUrl?: string | null): ParsedDemoVideo {
 }
 
 export function buildSupportWhatsAppUrl(phone: string, message?: string): string | null {
-  const digits = phone.replace(/\D/g, '');
-  if (digits.length < 10) return null;
-  // Avoid linking placeholder numbers like 9876500000 if desired, still valid wa.me format
-  const withCountry = digits.length === 10 ? `91${digits}` : digits;
+  const normalized = normalizeIndianWhatsAppPhone(phone);
+  if (normalized.length < 10) return null;
   const text = message || 'Hi SnapOrder team, I need help with my storefront.';
-  return `https://wa.me/${withCountry}?text=${encodeURIComponent(text)}`;
+  return `https://wa.me/${normalized}?text=${encodeURIComponent(text)}`;
 }

@@ -45,7 +45,7 @@ export async function sendOnboardingWelcomeEmail(params: {
       tempPassword: params.tempPassword,
       storefrontUrl: `${baseOrigin}/${params.shopSlug}`,
       ownerLoginUrl: `${baseOrigin}/${params.shopSlug}/login`,
-      supportEmail: params.supportEmail || 'snaporder.support@gmail.com',
+      supportEmail: params.supportEmail || 'vikashometv91@gmail.com',
     },
     { siteUrl: baseOrigin }
   );
@@ -183,7 +183,7 @@ export function renderStoreEmailUpdatedPreviews(params: {
     params.origin ||
     (typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.app')
   ).replace(/\/+$/, '');
-  const supportEmail = params.supportEmail || 'snaporder.support@gmail.com';
+  const supportEmail = params.supportEmail || 'vikashometv91@gmail.com';
 
   const newRendered = buildStoreEmailUpdatedConfirmationEmail(
     {
@@ -248,7 +248,7 @@ export async function sendStoreEmailUpdatedNotifications(params: {
     params.origin ||
     (typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.app')
   ).replace(/\/+$/, '');
-  const supportEmail = params.supportEmail || 'snaporder.support@gmail.com';
+  const supportEmail = params.supportEmail || 'vikashometv91@gmail.com';
 
   const newRendered = buildStoreEmailUpdatedConfirmationEmail(
     {

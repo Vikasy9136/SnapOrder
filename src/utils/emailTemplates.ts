@@ -544,7 +544,7 @@ export function buildShopOnboardingEmail(
     '2. Upload your logo, add products/menu items, and configure your direct UPI ID.',
     '3. Download your Store or Table QR Standee from QR Studio.',
     '',
-    `Support: ${data.supportEmail || options?.supportEmail || 'snaporder.support@gmail.com'}`,
+    `Support: ${data.supportEmail || options?.supportEmail || 'vikashometv91@gmail.com'}`,
   ].filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''));
 
   return {
@@ -559,7 +559,7 @@ export function buildShopOnboardingEmail(
       ctaUrl: data.ownerLoginUrl,
       options: {
         ...options,
-        supportEmail: data.supportEmail || options?.supportEmail || 'snaporder.support@gmail.com',
+        supportEmail: data.supportEmail || options?.supportEmail || 'vikashometv91@gmail.com',
         isEssential: true,
       },
     }),
@@ -636,7 +636,7 @@ export function buildStoreEmailUpdatedConfirmationEmail(
   options?: EmailBrandOptions
 ): RenderedEmail {
   const safeLoginUrl = safeEmailUrl(data.ownerLoginUrl);
-  const supportEmail = data.supportEmail || options?.supportEmail || 'snaporder.support@gmail.com';
+  const supportEmail = data.supportEmail || options?.supportEmail || 'vikashometv91@gmail.com';
   const tempBlock = data.tempPassword
     ? `<div style="margin-top:10px;padding-top:10px;border-top:1px dashed #6EE7B7;">
         <strong style="color:#111827;">New Temporary Password:</strong><br />
@@ -697,7 +697,7 @@ export function buildStoreEmailChangedSecurityAlertEmail(
   },
   options?: EmailBrandOptions
 ): RenderedEmail {
-  const supportEmail = data.supportEmail || options?.supportEmail || 'snaporder.support@gmail.com';
+  const supportEmail = data.supportEmail || options?.supportEmail || 'vikashometv91@gmail.com';
   const bodyHtml = `
     <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#4B5563;">
       This is a security alert to inform you that the registered owner login email for <strong style="color:#111827;">${escapeHtml(data.shopName)}</strong> (<span style="font-family:'JetBrains Mono',monospace;">/${escapeHtml(data.shopSlug)}</span>) has been changed by SnapOrder Admin.

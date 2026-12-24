@@ -281,6 +281,7 @@ export interface Order {
   shopId: string;
   customerName: string;
   customerPhone: string;
+  customerEmail?: string;
   customerAddress: string;
   tableNumber?: string;
   fulfillmentType: FulfillmentType;

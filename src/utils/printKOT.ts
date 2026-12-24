@@ -204,15 +204,28 @@ export function printKotTicket(
     frameDoc.close();
 
     window.setTimeout(() => {
+      const cleanup = () => {
+        try {
+          iframe.remove();
+        } catch {
+          // already removed
+        }
+      };
+      const fallbackTimer = window.setTimeout(cleanup, 60000);
       try {
+        iframe.contentWindow?.addEventListener(
+          'afterprint',
+          () => {
+            window.clearTimeout(fallbackTimer);
+            cleanup();
+          },
+          { once: true }
+        );
         iframe.contentWindow?.focus();
         iframe.contentWindow?.print();
       } catch {
-        // silent fallback if print blocked
-      } finally {
-        window.setTimeout(() => {
-          iframe.remove();
-        }, 1200);
+        window.clearTimeout(fallbackTimer);
+        cleanup();
       }
     }, 150);
 

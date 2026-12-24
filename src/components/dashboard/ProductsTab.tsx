@@ -1,24 +1,26 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Camera,
   CheckCircle2,
   History,
+  Image as ImageIcon,
   Loader2,
   Minus,
   Pencil,
   Plus,
+  RotateCcw,
   Sparkles,
   Trash2,
-  Upload,
   X,
   Zap,
 } from 'lucide-react';
-import { uploadMediaFile } from '../../lib/mediaUpload';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import {
   contributeManualMasterImage,
   findProductImage,
   lookupCachedMasterImage,
+  uploadStoreProductImage,
 } from '../../services/productImageService';
 import { adjustProductStockInSupabase } from '../../services/stockService';
 import type { DietaryType, Product, Shop } from '../../types';
@@ -34,8 +36,18 @@ import {
   type StockFilterOption,
   type StockSortOption,
 } from '../../utils/productHelpers';
+import {
+  blobToDataUrl,
+  compressProductImage,
+  formatBytesCompact,
+  isLikelyMobileDevice,
+  shouldDefaultShareToMaster,
+  validateRawProductImageFile,
+  type CompressedProductImage,
+} from '../../utils/productImageUpload';
 import { DietaryMark, ProductImage } from '../ProductImage';
 import { useToast } from '../Toast';
+import { CameraCaptureModal } from './CameraCaptureModal';
 import { StockHistoryModal } from './StockHistoryModal';
 
 interface ProductsTabProps {
@@ -94,11 +106,45 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
   const [uploadingImage, setUploadingImage] = useState(false);
   const [findingImage, setFindingImage] = useState(false);
   const [autoImageStatus, setAutoImageStatus] = useState<AutoImageStatus | null>(null);
+  const [cameraModalOpen, setCameraModalOpen] = useState(false);
+  const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
+  const [compressionMeta, setCompressionMeta] = useState<string | null>(null);
+  const [shareToMaster, setShareToMaster] = useState<boolean>(() =>
+    shouldDefaultShareToMaster(shop.businessType)
+  );
+
+  // Dedicated hidden file inputs: camera (capture="environment") vs gallery (no capture)
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const localPreviewRef = useRef<string | null>(null);
+  const uploadSeqRef = useRef(0);
+  const lastUploadWasManualRef = useRef(false);
+  const contributedUrlRef = useRef<string | null>(null);
 
   // Manual override flags so 400ms auto-detection never fights user choices
   const manualCategoryRef = useRef(false);
   const manualUnitRef = useRef(false);
   const manualDescRef = useRef(false);
+  const manualShareRef = useRef(false);
+
+  const revokeLocalPreview = () => {
+    if (localPreviewRef.current) {
+      URL.revokeObjectURL(localPreviewRef.current);
+      localPreviewRef.current = null;
+    }
+    setLocalPreviewUrl(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (localPreviewRef.current) {
+        URL.revokeObjectURL(localPreviewRef.current);
+        localPreviewRef.current = null;
+      }
+    };
+  }, []);
+
+  const isMobile = useMemo(() => isLikelyMobileDevice(), []);
 
   const { showToast } = useToast();
 
@@ -201,6 +247,9 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
           description: nextDesc,
         };
       });
+      if (!manualShareRef.current && detectedCat) {
+        setShareToMaster(shouldDefaultShareToMaster(shop.businessType, detectedCat));
+      }
     }, 400);
 
     return () => window.clearTimeout(timer);
@@ -253,13 +302,22 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
   };
 
   const openNew = () => {
+    const initialCategory = categoryOptions[0] || defaultCategory;
     manualCategoryRef.current = false;
     manualUnitRef.current = false;
     manualDescRef.current = false;
+    manualShareRef.current = false;
+    lastUploadWasManualRef.current = false;
+    contributedUrlRef.current = null;
+    uploadSeqRef.current += 1;
+    revokeLocalPreview();
+    setCompressionMeta(null);
+    setUploadingImage(false);
+    setShareToMaster(shouldDefaultShareToMaster(shop.businessType, initialCategory));
     setForm({
       name: '',
       brand: '',
-      category: categoryOptions[0] || defaultCategory,
+      category: initialCategory,
       description: '',
       price: '',
       unit: shop.businessType === 'restaurant' ? 'Full Plate' : '1 pc',
@@ -279,6 +337,14 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
     manualCategoryRef.current = true;
     manualUnitRef.current = true;
     manualDescRef.current = Boolean(product.description?.trim());
+    manualShareRef.current = false;
+    lastUploadWasManualRef.current = false;
+    contributedUrlRef.current = null;
+    uploadSeqRef.current += 1;
+    revokeLocalPreview();
+    setCompressionMeta(null);
+    setUploadingImage(false);
+    setShareToMaster(shouldDefaultShareToMaster(shop.businessType, product.category));
     setForm({
       id: product.id,
       name: product.name,
@@ -297,6 +363,150 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
     });
     setAutoImageStatus(null);
     setModalOpen(true);
+  };
+
+  const closeProductModal = () => {
+    uploadSeqRef.current += 1;
+    revokeLocalPreview();
+    setUploadingImage(false);
+    setCameraModalOpen(false);
+    setModalOpen(false);
+  };
+
+  const uploadCompressedProductPhoto = async (
+    compressed: CompressedProductImage,
+    origin: 'camera' | 'gallery'
+  ) => {
+    const seq = uploadSeqRef.current + 1;
+    uploadSeqRef.current = seq;
+
+    // Show instant local preview before upload completes
+    revokeLocalPreview();
+    const previewUrl = URL.createObjectURL(compressed.file);
+    localPreviewRef.current = previewUrl;
+    setLocalPreviewUrl(previewUrl);
+    setCompressionMeta(
+      `${compressed.width}×${compressed.height} · ${formatBytesCompact(compressed.compressedSize)}`
+    );
+    setAutoImageStatus(null);
+    setUploadingImage(true);
+
+    try {
+      if (!isSupabaseConfigured) {
+        const dataUrl = await blobToDataUrl(compressed.file);
+        if (uploadSeqRef.current !== seq) return;
+        setForm((p) => ({ ...p, imageUrl: dataUrl }));
+        revokeLocalPreview();
+        lastUploadWasManualRef.current = false;
+        setAutoImageStatus({
+          kind: 'fetched',
+          message: `Optimized (${formatBytesCompact(compressed.originalSize)} → ${formatBytesCompact(compressed.compressedSize)}). Saved for preview.`,
+        });
+        showToast({
+          title: origin === 'camera' ? 'Photo captured & optimized' : 'Photo optimized',
+          description: 'Connect Supabase Storage to save photos permanently online.',
+          variant: 'info',
+        });
+        return;
+      }
+
+      const uploaded = await uploadStoreProductImage({
+        file: compressed.file,
+        storeId: shop.id,
+        storeSlug: shop.slug,
+        productName: form.name.trim() || 'product',
+      });
+
+      if (uploadSeqRef.current !== seq) return;
+
+      setForm((p) => ({ ...p, imageUrl: uploaded.url }));
+      revokeLocalPreview();
+      lastUploadWasManualRef.current = true;
+
+      if (shareToMaster && form.name.trim()) {
+        const shared = await contributeManualMasterImage({
+          productName: form.name,
+          brand: form.brand,
+          imageUrl: uploaded.url,
+        });
+        if (shared) {
+          contributedUrlRef.current = uploaded.url;
+        }
+      }
+
+      const savedMsg = `Uploaded (${formatBytesCompact(compressed.originalSize)} → ${formatBytesCompact(compressed.compressedSize)})`;
+      setAutoImageStatus({
+        kind: 'fetched',
+        message: uploaded.fallbackUsed
+          ? `${savedMsg}. Saved to backup media bucket.`
+          : `${savedMsg} to product-images Storage.`,
+      });
+      showToast({
+        title: origin === 'camera' ? 'Camera photo uploaded!' : 'Gallery photo uploaded!',
+        description:
+          compressed.originalSize > compressed.compressedSize
+            ? `Compressed ${formatBytesCompact(compressed.originalSize)} → ${formatBytesCompact(compressed.compressedSize)}`
+            : undefined,
+        variant: 'success',
+      });
+    } catch (err) {
+      if (uploadSeqRef.current !== seq) return;
+      revokeLocalPreview();
+      setCompressionMeta(null);
+      showToast({
+        title: 'Photo upload failed',
+        description:
+          err instanceof Error ? err.message : 'Please try again or paste an image URL.',
+        variant: 'error',
+      });
+    } finally {
+      if (uploadSeqRef.current === seq) {
+        setUploadingImage(false);
+      }
+    }
+  };
+
+  const handleSelectedFile = async (file: File, origin: 'camera' | 'gallery') => {
+    const validationError = validateRawProductImageFile(file);
+    if (validationError) {
+      showToast({ title: 'Invalid photo', description: validationError, variant: 'error' });
+      return;
+    }
+
+    setUploadingImage(true);
+    try {
+      const compressed = await compressProductImage(file, {
+        productName: form.name.trim() || 'product',
+      });
+      await uploadCompressedProductPhoto(compressed, origin);
+    } catch (err) {
+      setUploadingImage(false);
+      showToast({
+        title: 'Could not process photo',
+        description: err instanceof Error ? err.message : 'Try capturing a JPG or PNG image.',
+        variant: 'error',
+      });
+    }
+  };
+
+  const handleTriggerCamera = () => {
+    if (uploadingImage || findingImage) return;
+    if (isMobile) {
+      cameraInputRef.current?.click();
+    } else {
+      setCameraModalOpen(true);
+    }
+  };
+
+  const handleRemoveImage = () => {
+    uploadSeqRef.current += 1;
+    revokeLocalPreview();
+    setUploadingImage(false);
+    setCompressionMeta(null);
+    setAutoImageStatus(null);
+    lastUploadWasManualRef.current = false;
+    contributedUrlRef.current = null;
+    setForm((p) => ({ ...p, imageUrl: '' }));
   };
 
   const handleAutoWriteDescription = () => {
@@ -356,6 +566,9 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
         storeId: shop.id,
       });
       if (res.found && res.imageUrl) {
+        revokeLocalPreview();
+        setCompressionMeta(null);
+        lastUploadWasManualRef.current = false;
         setForm((prev) => ({ ...prev, imageUrl: res.imageUrl || '' }));
         const sourceLabel =
           res.source === 'wikimedia' ? 'Wikimedia / Wikipedia' : 'Open Food Facts';
@@ -374,7 +587,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
       } else {
         setAutoImageStatus({
           kind: 'not_found',
-          message: res.message || 'No exact free match found. Please upload a photo.',
+          message: res.message || 'No exact free match found. Please click or upload a photo.',
         });
       }
     } finally {
@@ -431,7 +644,23 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
         isBestseller: form.isBestseller,
       });
     }
-    setModalOpen(false);
+    const trimmedImageUrl = form.imageUrl.trim();
+    if (
+      shareToMaster &&
+      lastUploadWasManualRef.current &&
+      trimmedImageUrl &&
+      /^https:\/\//i.test(trimmedImageUrl) &&
+      contributedUrlRef.current !== trimmedImageUrl
+    ) {
+      contributedUrlRef.current = trimmedImageUrl;
+      void contributeManualMasterImage({
+        productName: form.name.trim(),
+        brand: form.brand.trim() || undefined,
+        imageUrl: trimmedImageUrl,
+      });
+    }
+
+    closeProductModal();
   };
 
   const unitSelectValue = UNIT_PRESETS.includes(form.unit as (typeof UNIT_PRESETS)[number])
@@ -727,7 +956,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
               </h3>
               <button
                 type="button"
-                onClick={() => setModalOpen(false)}
+                onClick={closeProductModal}
                 aria-label="Close modal"
                 className="p-1 rounded-md text-slate-500 hover:bg-slate-100 cursor-pointer"
               >
@@ -778,48 +1007,228 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                 </div>
               </div>
 
-              {/* Multi-Source Free Auto-Find Image Bar */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-orange-100 bg-[#FFF5EB] px-3 py-2">
-                <p className="text-[11px] font-medium text-slate-700 leading-snug">
-                  Searches Shared Library, Open Food Facts India/Global &amp; Wikimedia free photos.
-                </p>
-                <button
-                  type="button"
-                  disabled={findingImage || uploadingImage || !form.name.trim()}
-                  onClick={handleAutoFindImage}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#FF6B00] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#E65A00] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-                >
-                  {findingImage ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                      Finding...
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                      Auto-Find Image
-                    </>
+              {/* Product Photo Preview + 3 Input Options (Camera / Gallery / Auto-Find) */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-800">Product Photo</span>
+                  {compressionMeta && (
+                    <span className="text-[11px] font-mono text-slate-500">{compressionMeta}</span>
                   )}
-                </button>
-              </div>
-              {autoImageStatus && (
-                <div
-                  className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs font-medium ${
-                    autoImageStatus.kind === 'cached'
-                      ? 'border-emerald-200 bg-emerald-50 text-[#0C831F]'
-                      : autoImageStatus.kind === 'fetched'
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                      : 'border-amber-200 bg-amber-50 text-amber-800'
-                  }`}
-                >
-                  {autoImageStatus.kind === 'cached' ? (
-                    <Zap className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
-                  ) : autoImageStatus.kind === 'fetched' ? (
-                    <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
-                  ) : null}
-                  <span>{autoImageStatus.message}</span>
                 </div>
-              )}
+
+                {/* Hidden dedicated file inputs */}
+                <input
+                  ref={cameraInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  disabled={uploadingImage || findingImage}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) void handleSelectedFile(file, 'camera');
+                  }}
+                  className="sr-only"
+                  aria-label="Capture photo with rear camera"
+                />
+                <input
+                  ref={galleryInputRef}
+                  type="file"
+                  accept="image/*"
+                  disabled={uploadingImage || findingImage}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) void handleSelectedFile(file, 'gallery');
+                  }}
+                  className="sr-only"
+                  aria-label="Upload product photo from gallery"
+                />
+
+                {/* Preview Box */}
+                {(() => {
+                  const previewSrc = localPreviewUrl || form.imageUrl.trim();
+                  return (
+                    <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-white p-2.5">
+                      <div className="relative w-20 h-20 rounded-lg overflow-hidden border border-slate-200 shrink-0 bg-slate-50 flex items-center justify-center">
+                        {previewSrc ? (
+                          <ProductImage
+                            src={previewSrc}
+                            alt={form.name.trim() || 'Product preview'}
+                            category={form.category}
+                          />
+                        ) : (
+                          <div className="flex flex-col items-center justify-center gap-1 text-slate-400">
+                            <Camera className="w-6 h-6" aria-hidden="true" />
+                            <span className="text-[10px] font-medium">No photo</span>
+                          </div>
+                        )}
+                        {uploadingImage && (
+                          <div className="absolute inset-0 bg-white/80 flex flex-col items-center justify-center gap-1 text-[#FF6B00]">
+                            <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+                            <span className="text-[9px] font-bold uppercase tracking-wide">
+                              Saving
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1 space-y-2">
+                        {previewSrc ? (
+                          <>
+                            <p className="text-xs font-medium text-slate-700 leading-snug">
+                              {uploadingImage
+                                ? 'Compressing & uploading photo...'
+                                : 'Ready for your storefront listing.'}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={uploadingImage || findingImage}
+                                onClick={handleTriggerCamera}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                              >
+                                <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                                Retake Photo
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleRemoveImage}
+                                className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" aria-hidden="true" />
+                                Remove
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <p className="text-[11px] text-slate-500 leading-relaxed">
+                            Click a fresh photo directly with your camera, upload from gallery, or
+                            auto-find a free matched image below.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* 3 Clear Photo Input Buttons */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    disabled={uploadingImage || findingImage}
+                    onClick={handleTriggerCamera}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer transition-colors whitespace-nowrap"
+                  >
+                    <Camera className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    Click Photo
+                  </button>
+                  <button
+                    type="button"
+                    disabled={uploadingImage || findingImage}
+                    onClick={() => galleryInputRef.current?.click()}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 cursor-pointer transition-colors whitespace-nowrap"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5 shrink-0 text-[#0C831F]" aria-hidden="true" />
+                    Upload from Gallery
+                  </button>
+                  <button
+                    type="button"
+                    disabled={findingImage || uploadingImage || !form.name.trim()}
+                    onClick={handleAutoFindImage}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#FF6B00] px-3 py-2 text-xs font-semibold text-white hover:bg-[#E65A00] disabled:opacity-50 cursor-pointer transition-colors whitespace-nowrap"
+                  >
+                    {findingImage ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                        Finding...
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        Auto-Find Free Image
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {/* Live Webcam fallback link for mobile browsers that ignore capture="environment" */}
+                {isMobile && (
+                  <div className="flex items-center justify-between text-[11px] text-slate-500">
+                    <span>Opens rear camera directly</span>
+                    <button
+                      type="button"
+                      disabled={uploadingImage || findingImage}
+                      onClick={() => setCameraModalOpen(true)}
+                      className="font-semibold text-[#FF6B00] hover:underline cursor-pointer"
+                    >
+                      Use Live Camera Preview
+                    </button>
+                  </div>
+                )}
+
+                {autoImageStatus && (
+                  <div
+                    className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs font-medium ${
+                      autoImageStatus.kind === 'cached'
+                        ? 'border-emerald-200 bg-emerald-50 text-[#0C831F]'
+                        : autoImageStatus.kind === 'fetched'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        : 'border-amber-200 bg-amber-50 text-amber-800'
+                    }`}
+                  >
+                    {autoImageStatus.kind === 'cached' ? (
+                      <Zap className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+                    ) : autoImageStatus.kind === 'fetched' ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+                    ) : null}
+                    <span>{autoImageStatus.message}</span>
+                  </div>
+                )}
+
+                {/* Optional Master Library sharing checkbox */}
+                <label className="flex items-start gap-2 pt-0.5 text-[11px] font-medium text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={shareToMaster}
+                    onChange={(e) => {
+                      manualShareRef.current = true;
+                      setShareToMaster(e.target.checked);
+                    }}
+                    className="mt-0.5 accent-[#0C831F]"
+                  />
+                  <span>
+                    Share this photo to SnapOrder Master Library{' '}
+                    <span className="text-slate-400">
+                      (helps other stores auto-match packaged items faster)
+                    </span>
+                  </span>
+                </label>
+
+                {/* Optional direct Image URL paste input */}
+                <div>
+                  <label
+                    htmlFor="prod-img"
+                    className="block text-[11px] font-medium text-slate-500 mb-1"
+                  >
+                    Or paste direct image URL (optional)
+                  </label>
+                  <input
+                    id="prod-img"
+                    type="text"
+                    value={form.imageUrl}
+                    onChange={(e) => {
+                      revokeLocalPreview();
+                      setCompressionMeta(null);
+                      lastUploadWasManualRef.current = false;
+                      setForm((p) => ({ ...p, imageUrl: e.target.value }));
+                      if (autoImageStatus) setAutoImageStatus(null);
+                    }}
+                    placeholder="https://... or /src/assets/images/..."
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs focus:outline-none focus:border-[#FF6B00]"
+                  />
+                </div>
+              </div>
 
               {/* Smart Category Dropdown + Price */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -831,8 +1240,12 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                     id="prod-cat"
                     value={form.category}
                     onChange={(e) => {
+                      const nextCat = e.target.value;
                       manualCategoryRef.current = true;
-                      setForm((p) => ({ ...p, category: e.target.value }));
+                      setForm((p) => ({ ...p, category: nextCat }));
+                      if (!manualShareRef.current) {
+                        setShareToMaster(shouldDefaultShareToMaster(shop.businessType, nextCat));
+                      }
                     }}
                     className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                   >
@@ -947,91 +1360,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                 />
               </div>
 
-              {/* Image URL + Preview + Upload */}
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <label htmlFor="prod-img" className="block text-xs font-semibold text-slate-700">
-                    Image URL (optional)
-                  </label>
-                  {isSupabaseConfigured && (
-                    <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0C831F] hover:underline cursor-pointer">
-                      {uploadingImage ? (
-                        <>
-                          <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-                          Uploading...
-                        </>
-                      ) : (
-                        <>
-                          <Upload className="w-3 h-3" aria-hidden="true" />
-                          Upload to Storage
-                        </>
-                      )}
-                      <input
-                        type="file"
-                        accept="image/*"
-                        disabled={uploadingImage}
-                        onChange={async (e) => {
-                          const file = e.target.files?.[0];
-                          e.target.value = '';
-                          if (!file) return;
-                          setUploadingImage(true);
-                          try {
-                            const res = await uploadMediaFile(file, 'products', shop.slug);
-                            setForm((p) => ({ ...p, imageUrl: res.url }));
-                            setAutoImageStatus(null);
-                            if (form.name.trim()) {
-                              void contributeManualMasterImage({
-                                productName: form.name,
-                                brand: form.brand,
-                                imageUrl: res.url,
-                              });
-                            }
-                            showToast({ title: 'Product image uploaded', variant: 'success' });
-                          } catch (err) {
-                            showToast({
-                              title: 'Upload failed',
-                              description:
-                                err instanceof Error
-                                  ? err.message
-                                  : 'You can paste an image URL instead.',
-                              variant: 'error',
-                            });
-                          } finally {
-                            setUploadingImage(false);
-                          }
-                        }}
-                        className="sr-only"
-                      />
-                    </label>
-                  )}
-                </div>
-                <div className="flex items-center gap-2.5">
-                  {form.imageUrl.trim() && (
-                    <div className="w-11 h-11 rounded-lg overflow-hidden border border-slate-200 shrink-0 bg-slate-50">
-                      <ProductImage
-                        src={form.imageUrl.trim()}
-                        alt={form.name.trim() || 'Product preview'}
-                        category={form.category}
-                      />
-                    </div>
-                  )}
-                  <input
-                    id="prod-img"
-                    type="text"
-                    value={form.imageUrl}
-                    onChange={(e) => {
-                      setForm((p) => ({ ...p, imageUrl: e.target.value }));
-                      if (autoImageStatus) setAutoImageStatus(null);
-                    }}
-                    placeholder={
-                      isSupabaseConfigured
-                        ? 'Auto-Find above, upload, or paste image URL...'
-                        : 'https://... or /src/assets/images/...'
-                    }
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
-                  />
-                </div>
-              </div>
+              {/* Direct Image URL input moved into the Product Photo card above */}
 
               {/* Real-Time Stock Tracking */}
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-3">
@@ -1102,16 +1431,24 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
               <div className="pt-3 border-t border-slate-100 flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setModalOpen(false)}
+                  onClick={closeProductModal}
                   className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="rounded-lg bg-[#FF6B00] px-5 py-2 text-sm font-semibold text-white hover:bg-[#E65A00] cursor-pointer"
+                  disabled={uploadingImage}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#FF6B00] px-5 py-2 text-sm font-semibold text-white hover:bg-[#E65A00] disabled:opacity-60 cursor-pointer"
                 >
-                  Save Item
+                  {uploadingImage ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                      Uploading Photo...
+                    </>
+                  ) : (
+                    'Save Item'
+                  )}
                 </button>
               </div>
             </form>
@@ -1215,6 +1552,14 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
         storeId={shop.id}
         products={products}
         onClose={() => setHistoryOpen(false)}
+      />
+
+      <CameraCaptureModal
+        open={cameraModalOpen}
+        productName={form.name.trim() || 'product'}
+        onClose={() => setCameraModalOpen(false)}
+        onCapture={(result) => void uploadCompressedProductPhoto(result, 'camera')}
+        onFallbackFilePick={() => galleryInputRef.current?.click()}
       />
     </div>
   );

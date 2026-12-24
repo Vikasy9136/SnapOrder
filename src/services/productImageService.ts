@@ -1,6 +1,10 @@
+import { uploadMediaFile } from '../lib/mediaUpload';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { normalizeEdgeFunctionSlug } from '../utils/edgeFunction';
 import { buildNormalizedProductKey } from '../utils/productImageMatcher';
+import { buildStoreProductImagePath } from '../utils/productImageUpload';
+
+export const PRODUCT_IMAGES_BUCKET = 'product-images';
 
 export type ProductImageSource =
   | 'open_food_facts'
@@ -249,4 +253,85 @@ export async function contributeManualMasterImage(params: {
   } catch {
     return false;
   }
+}
+
+export interface UploadStoreProductImageResult {
+  url: string;
+  path: string;
+  bucket: string;
+  fallbackUsed: boolean;
+}
+
+/**
+ * Uploads an already-compressed product photo (JPEG <= 800px) directly to the
+ * public Supabase Storage bucket:
+ *   product-images/stores/{storeId}/{timestamp}-{slug}.jpg
+ *
+ * If the `product-images` bucket policy for `stores/*` hasn't been applied yet
+ * in Supabase SQL Editor, falls back cleanly to `snaporder-media` so store owners
+ * can keep adding products without interruption.
+ */
+export async function uploadStoreProductImage(params: {
+  file: File;
+  storeId: string;
+  storeSlug?: string;
+  productName: string;
+}): Promise<UploadStoreProductImageResult> {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error(
+      'Supabase Storage is not configured yet. Please paste a direct image URL instead.'
+    );
+  }
+
+  const path = buildStoreProductImagePath(params.storeId, params.productName, Date.now(), 'jpg');
+
+  const { error: uploadError } = await supabase.storage
+    .from(PRODUCT_IMAGES_BUCKET)
+    .upload(path, params.file, {
+      cacheControl: '31536000',
+      contentType: params.file.type || 'image/jpeg',
+      upsert: false,
+    });
+
+  if (!uploadError) {
+    const { data } = supabase.storage.from(PRODUCT_IMAGES_BUCKET).getPublicUrl(path);
+    if (!data?.publicUrl) {
+      throw new Error('Image uploaded, but no public URL was returned by Supabase Storage.');
+    }
+    return {
+      url: data.publicUrl,
+      path,
+      bucket: PRODUCT_IMAGES_BUCKET,
+      fallbackUsed: false,
+    };
+  }
+
+  // Detect RLS / policy / missing bucket errors and attempt graceful fallback to snaporder-media
+  const msg = String(uploadError.message || '').toLowerCase();
+  const isPolicyOrBucketIssue =
+    msg.includes('row-level security') ||
+    msg.includes('policy') ||
+    msg.includes('permission') ||
+    msg.includes('unauthorized') ||
+    msg.includes('not found') ||
+    msg.includes('bucket');
+
+  if (isPolicyOrBucketIssue) {
+    const fallback = await uploadMediaFile(
+      params.file,
+      'products',
+      params.storeSlug || params.storeId,
+      5 * 1024 * 1024
+    );
+    return {
+      url: fallback.url,
+      path: fallback.path || path,
+      bucket: 'snaporder-media',
+      fallbackUsed: true,
+    };
+  }
+
+  throw new Error(
+    uploadError.message || 'Could not upload photo to Supabase Storage. Please try again.'
+  );
 }

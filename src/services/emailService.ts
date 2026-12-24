@@ -166,6 +166,71 @@ async function invokeSendEmail(params: {
   }
 }
 
+export function renderStoreEmailUpdatedPreviews(params: {
+  shopName: string;
+  shopSlug: string;
+  oldEmail: string;
+  newEmail: string;
+  tempPassword?: string;
+  reason?: string;
+  supportEmail?: string;
+  origin?: string;
+}): {
+  newEmailResult: OnboardingEmailResult;
+  oldEmailResult: OnboardingEmailResult | null;
+} {
+  const baseOrigin = (
+    params.origin ||
+    (typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.app')
+  ).replace(/\/+$/, '');
+  const supportEmail = params.supportEmail || 'snaporder.support@gmail.com';
+
+  const newRendered = buildStoreEmailUpdatedConfirmationEmail(
+    {
+      shopName: params.shopName,
+      shopSlug: params.shopSlug,
+      newEmail: params.newEmail,
+      ownerLoginUrl: `${baseOrigin}/${params.shopSlug}/login`,
+      tempPassword: params.tempPassword,
+      reason: params.reason,
+      supportEmail,
+    },
+    { siteUrl: baseOrigin }
+  );
+
+  const oldRendered =
+    params.oldEmail && params.oldEmail.includes('@')
+      ? buildStoreEmailChangedSecurityAlertEmail(
+          {
+            shopName: params.shopName,
+            shopSlug: params.shopSlug,
+            oldEmail: params.oldEmail,
+            newEmail: params.newEmail,
+            reason: params.reason,
+            supportEmail,
+          },
+          { siteUrl: baseOrigin }
+        )
+      : null;
+
+  return {
+    newEmailResult: {
+      sent: true,
+      mode: 'edge_function',
+      rendered: newRendered,
+      note: `Confirmation email sent to ${params.newEmail}.`,
+    },
+    oldEmailResult: oldRendered
+      ? {
+          sent: true,
+          mode: 'edge_function',
+          rendered: oldRendered,
+          note: `Security notice sent to ${params.oldEmail}.`,
+        }
+      : null,
+  };
+}
+
 export async function sendStoreEmailUpdatedNotifications(params: {
   shopName: string;
   shopSlug: string;

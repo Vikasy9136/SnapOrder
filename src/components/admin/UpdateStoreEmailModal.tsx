@@ -184,19 +184,54 @@ export const UpdateStoreEmailModal: React.FC<UpdateStoreEmailModalProps> = ({
           <div className="mt-5 space-y-4" data-testid="update-email-success">
             <div className="rounded-2xl bg-[#ECFDF5] border border-[#A7F3D0] p-4 flex items-start gap-3">
               <CheckCircle2 className="w-5 h-5 text-[#0C831F] shrink-0 mt-0.5" aria-hidden="true" />
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-bold text-[#065F46]">
-                  Owner email replaced with {result.newEmail}
+              <div className="min-w-0 flex-1 space-y-2">
+                <div>
+                  <div className="text-sm font-bold text-[#065F46]">
+                    Owner email updated for {shop.name}
+                  </div>
+                  <p className="text-xs text-[#065F46] mt-0.5 leading-relaxed">
+                    {result.overrideResult.notice}
+                  </p>
                 </div>
-                <p className="text-xs text-[#065F46] mt-0.5 leading-relaxed">
-                  {result.overrideResult.notice}
-                </p>
-                <div className="mt-2 flex flex-wrap gap-2">
+
+                <ul className="space-y-1 text-xs font-semibold">
+                  <li
+                    className={
+                      result.overrideResult.authUpdated ? 'text-[#065F46]' : 'text-amber-800'
+                    }
+                  >
+                    {result.overrideResult.authUpdated
+                      ? `✅ Auth Email Overridden for ${shop.name}`
+                      : `⚠️ Auth Email not synced (preview/undeployed Edge Function)`}
+                  </li>
+                  <li className="text-[#065F46]">
+                    ✅ Old email replaced in DB (strictly store <span className="font-mono">/{shop.slug}</span>)
+                  </li>
+                  <li
+                    className={
+                      result.overrideResult.emailSent || result.newEmailResult?.sent
+                        ? 'text-[#065F46]'
+                        : 'text-amber-800'
+                    }
+                  >
+                    {result.overrideResult.emailSent || result.newEmailResult?.sent
+                      ? `✅ Confirmation Emails Sent${
+                          result.overrideResult.oldEmailSent === false && result.oldEmail
+                            ? ' (new email sent; old email notice pending)'
+                            : ''
+                        }`
+                      : `⚠️ Email delivery not active: ${
+                          result.overrideResult.emailError ||
+                          result.newEmailResult?.note ||
+                          'Use Gmail compose below to notify the owner.'
+                        }`}
+                  </li>
+                </ul>
+
+                <div className="pt-0.5 flex flex-wrap gap-2">
                   <span className="inline-flex items-center gap-1 rounded-full bg-white border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-[#065F46]">
                     <ShieldCheck className="w-3 h-3" aria-hidden="true" />
-                    {result.overrideResult.authUpdated
-                      ? 'Supabase Auth Synced'
-                      : 'Audit Logged'}
+                    {result.overrideResult.authUpdated ? 'Supabase Auth Synced' : 'Audit Logged'}
                   </span>
                   {result.resetPassword && (
                     <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
@@ -338,12 +373,28 @@ export const UpdateStoreEmailModal: React.FC<UpdateStoreEmailModalProps> = ({
               </div>
             )}
 
-            <div className="rounded-xl bg-[#FFF5EB] border border-[#FED7AA] px-3.5 py-3 text-xs">
-              <div className="text-[#9A3412] font-semibold uppercase tracking-wide text-[10px]">
-                Current Owner Email (Read-Only)
+            <div className="rounded-xl bg-[#FFF5EB] border border-[#FED7AA] px-3.5 py-3 text-xs space-y-1.5">
+              <div>
+                <div className="text-[#9A3412] font-semibold uppercase tracking-wide text-[10px]">
+                  Current Owner Email (Read-Only)
+                </div>
+                <div className="mt-0.5 font-mono font-bold text-[#111827] break-all">
+                  {currentEmail || 'No email assigned yet'}
+                </div>
               </div>
-              <div className="mt-0.5 font-mono font-bold text-[#111827] break-all">
-                {currentEmail || 'No email assigned yet'}
+              <div className="pt-1.5 border-t border-[#FED7AA]/70 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="text-[#9A3412] font-medium">
+                  Store ID: <span className="font-mono">{shop.id.slice(0, 8)}…</span>
+                </span>
+                {shop.ownerId ? (
+                  <span className="font-semibold text-[#065F46]">
+                    Auth UUID linked: <span className="font-mono">{shop.ownerId.slice(0, 8)}…</span>
+                  </span>
+                ) : (
+                  <span className="font-semibold text-amber-800">
+                    Legacy store (no Auth UUID linked)
+                  </span>
+                )}
               </div>
             </div>
 

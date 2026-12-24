@@ -487,12 +487,15 @@ export const SetupGuideTab: React.FC<SetupGuideTabProps> = ({
 
           <div className="rounded-xl bg-slate-900 border border-slate-800 p-3 flex flex-wrap items-center justify-between gap-2">
             <code className="font-mono text-[11px] sm:text-xs text-slate-100 break-all">
-              supabase functions deploy admin-create-store
+              supabase functions deploy admin-create-store admin-update-store-email
             </code>
             <button
               type="button"
               onClick={() =>
-                void copyValue('supabase functions deploy admin-create-store', 'deploy-fn')
+                void copyValue(
+                  'supabase functions deploy admin-create-store admin-update-store-email',
+                  'deploy-fn'
+                )
               }
               className="inline-flex items-center gap-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 px-2.5 py-1.5 text-[11px] font-bold shrink-0 cursor-pointer"
             >

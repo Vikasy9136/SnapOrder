@@ -92,6 +92,7 @@ import type {
 } from './types';
 import {
   sendOnboardingWelcomeEmail,
+  renderStoreEmailUpdatedPreviews,
   sendStoreEmailUpdatedNotifications,
 } from './services/emailService';
 import {
@@ -1533,6 +1534,7 @@ function AppContent() {
     }) => {
       const overrideResult = await invokeAdminUpdateStoreEmail({
         storeId: params.shop.id,
+        ownerUserId: params.shop.ownerId,
         storeName: params.shop.name,
         storeSlug: params.shop.slug,
         oldEmail: params.oldEmail,
@@ -1567,10 +1569,10 @@ function AppContent() {
 
       setUsers((prev) =>
         prev.map((u) => {
-          const matchesOwner =
-            u.id === params.shop.ownerId ||
-            (u.role === 'owner' && u.shopSlug === params.shop.slug) ||
-            (params.oldEmail && u.email.toLowerCase() === params.oldEmail.toLowerCase());
+          // Strictly target ONLY the linked owner UUID (or owner of this exact slug in local mode)
+          const matchesOwner = params.shop.ownerId
+            ? u.id === params.shop.ownerId
+            : u.role === 'owner' && u.shopSlug === params.shop.slug;
           if (!matchesOwner) return u;
           return {
             ...u,
@@ -1593,20 +1595,36 @@ function AppContent() {
 
       const supportEmail =
         resolveSiteSettings(db.siteSettings).contact.supportEmail || 'snaporder.support@gmail.com';
-      const emailNotifications = await sendStoreEmailUpdatedNotifications({
-        shopName: params.shop.name,
-        shopSlug: params.shop.slug,
-        oldEmail: params.oldEmail,
-        newEmail: params.newEmail,
-        tempPassword: params.resetPassword ? params.tempPassword : undefined,
-        reason: params.reason,
-        supportEmail,
-      });
+      const emailNotifications = overrideResult.emailSent
+        ? renderStoreEmailUpdatedPreviews({
+            shopName: params.shop.name,
+            shopSlug: params.shop.slug,
+            oldEmail: params.oldEmail,
+            newEmail: params.newEmail,
+            tempPassword: params.resetPassword
+              ? overrideResult.tempPassword || params.tempPassword
+              : undefined,
+            reason: params.reason,
+            supportEmail,
+          })
+        : await sendStoreEmailUpdatedNotifications({
+            shopName: params.shop.name,
+            shopSlug: params.shop.slug,
+            oldEmail: params.oldEmail,
+            newEmail: params.newEmail,
+            tempPassword: params.resetPassword
+              ? overrideResult.tempPassword || params.tempPassword
+              : undefined,
+            reason: params.reason,
+            supportEmail,
+          });
 
       showToast({
         title: `Email updated for ${params.shop.name}`,
         description: overrideResult.authUpdated
-          ? 'Auth login, store record, and audit log synced.'
+          ? overrideResult.emailSent
+            ? 'Auth login, store record, audit log, and confirmation emails synced.'
+            : 'Auth login, store record, and audit log synced.'
           : 'Store record updated & logged.',
         variant: 'success',
       });

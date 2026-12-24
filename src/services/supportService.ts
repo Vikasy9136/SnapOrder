@@ -225,18 +225,70 @@ export async function fetchStoreEmailAuditLogsFromSupabase(): Promise<StoreEmail
 export interface AdminEmailOverrideResult {
   ok: boolean;
   mode: 'edge_function' | 'local_fallback';
+  storeId?: string;
+  ownerUserId?: string;
+  oldEmail?: string;
+  newEmail?: string;
   authUpdated: boolean;
+  dbUpdated?: boolean;
+  emailSent?: boolean;
+  oldEmailSent?: boolean;
+  emailError?: string;
+  tempPassword?: string;
   auditLog?: StoreEmailAuditLog;
   notice?: string;
   error?: string;
 }
 
+async function extractEdgeFunctionError(error: unknown): Promise<{
+  status?: number;
+  serverMessage?: string;
+  isUnreachable: boolean;
+}> {
+  const errObj = error as {
+    name?: string;
+    message?: string;
+    context?: Response | { status?: number; json?: () => Promise<unknown> };
+  };
+  const msg = String(errObj?.message || '');
+  const msgLower = msg.toLowerCase();
+  const ctx = errObj?.context;
+  const status = typeof ctx?.status === 'number' ? ctx.status : undefined;
+
+  let serverMessage: string | undefined;
+  if (ctx && typeof ctx.json === 'function') {
+    try {
+      const cloned =
+        typeof (ctx as Response).clone === 'function' ? (ctx as Response).clone() : ctx;
+      const body =
+        typeof cloned.json === 'function'
+          ? ((await cloned.json()) as { error?: string; message?: string })
+          : null;
+      if (body && (body.error || body.message)) {
+        serverMessage = String(body.error || body.message);
+      }
+    } catch {
+      // non-JSON response body
+    }
+  }
+
+  const isUnreachable =
+    !serverMessage &&
+    (errObj?.name === 'FunctionsFetchError' ||
+      msgLower.includes('failed to send a request') ||
+      (status === 404 && !serverMessage));
+
+  return { status, serverMessage, isUnreachable };
+}
+
 /**
  * Calls the secure `admin-update-store-email` Supabase Edge Function when deployed,
- * or falls back gracefully in local/preview mode without exposing any service role key.
+ * strictly targeting the single store (`storeId`) and its linked Auth UUID (`ownerUserId`).
+ * Falls back gracefully ONLY when Supabase is unconfigured or the function is undeployed.
  */
 export async function invokeAdminUpdateStoreEmail(params: {
   storeId: string;
+  ownerUserId?: string;
   storeName: string;
   storeSlug: string;
   oldEmail: string;
@@ -263,10 +315,17 @@ export async function invokeAdminUpdateStoreEmail(params: {
     return {
       ok: true,
       mode: 'local_fallback',
+      storeId: params.storeId,
+      ownerUserId: params.ownerUserId,
+      oldEmail: params.oldEmail,
+      newEmail: params.newEmail,
       authUpdated: false,
+      dbUpdated: true,
+      emailSent: false,
+      emailError: 'Local preview mode — deploy admin-update-store-email for live Auth & SMTP sync.',
       auditLog: fallbackLog,
       notice:
-        'Updated locally in preview mode. Deploy the admin-update-store-email Edge Function to sync Supabase Auth automatically.',
+        'Updated locally in preview mode. Deploy the admin-update-store-email Edge Function to sync Supabase Auth and send confirmation emails.',
     };
   }
 
@@ -274,21 +333,20 @@ export async function invokeAdminUpdateStoreEmail(params: {
     const { data, error } = await supabase.functions.invoke('admin-update-store-email', {
       body: {
         storeId: params.storeId,
-        oldEmail: params.oldEmail,
+        ownerUserId: params.ownerUserId || undefined,
         newEmail: params.newEmail,
         reason: params.reason,
+        resetTempPassword: params.resetPassword,
         resetPassword: params.resetPassword,
         tempPassword: params.resetPassword ? params.tempPassword : undefined,
       },
     });
 
     if (error) {
-      const msg = (error.message || '').toLowerCase();
-      const status = (error as { context?: { status?: number } }).context?.status;
-      // Only fall back when the Edge Function itself is undeployed/unreachable
-      if (status === 404 || msg.includes('failed to send a request') || msg.includes('not found')) {
-        // Still update owner_email in public.shops gracefully so DB stays in sync
-        await supabase
+      const parsed = await extractEdgeFunctionError(error);
+      if (parsed.isUnreachable) {
+        // Function not deployed/reachable yet: update strictly this store row in public.shops
+        const { error: dbErr } = await supabase
           .from('shops')
           .update({
             owner_email: params.newEmail,
@@ -296,52 +354,85 @@ export async function invokeAdminUpdateStoreEmail(params: {
             updated_at: new Date().toISOString(),
           })
           .eq('id', params.storeId);
+        if (dbErr) {
+          return {
+            ok: false,
+            mode: 'local_fallback',
+            authUpdated: false,
+            dbUpdated: false,
+            error: `Could not update store record: ${dbErr.message}`,
+          };
+        }
         saveLocalEmailAuditLogs([fallbackLog, ...loadLocalEmailAuditLogs()]);
         return {
           ok: true,
           mode: 'local_fallback',
+          storeId: params.storeId,
+          ownerUserId: params.ownerUserId,
+          oldEmail: params.oldEmail,
+          newEmail: params.newEmail,
           authUpdated: false,
+          dbUpdated: true,
+          emailSent: false,
+          emailError:
+            'admin-update-store-email Edge Function is not deployed yet (Auth email & SMTP not synced).',
           auditLog: fallbackLog,
           notice:
-            'Store record updated, but the admin-update-store-email Edge Function is not deployed yet so Supabase Auth email must be deployed/synced via the Edge Function.',
+            'Store record updated, but the admin-update-store-email Edge Function is not deployed yet so Supabase Auth email must be synced after deploying it.',
         };
       }
       return {
         ok: false,
         mode: 'edge_function',
         authUpdated: false,
-        error: error.message || 'Could not update store owner email.',
+        dbUpdated: false,
+        error: parsed.serverMessage || error.message || 'Could not update store owner email.',
       };
     }
 
-    if (data?.error) {
+    if (!data || data.success === false || data.error) {
       return {
         ok: false,
         mode: 'edge_function',
         authUpdated: false,
-        error: String(data.error),
+        dbUpdated: false,
+        error: String(data?.error || 'Could not update store owner email.'),
       };
     }
 
-    const mappedAudit = data?.auditLog ? mapAuditRow(data.auditLog as Row) : fallbackLog;
+    const mappedAudit = data.auditLog ? mapAuditRow(data.auditLog as Row) : fallbackLog;
+    const emailSent = Boolean(data.emailSent);
+    const oldEmailSent = Boolean(data.oldEmailSent);
     return {
       ok: true,
       mode: 'edge_function',
-      authUpdated: Boolean(data?.authUpdated),
+      storeId: String(data.storeId || params.storeId),
+      ownerUserId: data.ownerUserId ? String(data.ownerUserId) : params.ownerUserId,
+      oldEmail: data.oldEmail ? String(data.oldEmail) : params.oldEmail,
+      newEmail: data.newEmail ? String(data.newEmail) : params.newEmail,
+      authUpdated: Boolean(data.authUpdated),
+      dbUpdated: data.dbUpdated !== false,
+      emailSent,
+      oldEmailSent,
+      emailError: data.emailError ? String(data.emailError) : undefined,
+      tempPassword: data.tempPassword ? String(data.tempPassword) : params.tempPassword,
       auditLog: {
         ...mappedAudit,
         storeName: params.storeName,
         storeSlug: params.storeSlug,
       },
-      notice: data?.authUpdated
-        ? 'Supabase Auth login email, store record, and audit log updated.'
-        : 'Store record and audit log updated (no linked Auth user ID found).',
+      notice: data.authUpdated
+        ? emailSent
+          ? 'Supabase Auth login email, store record, audit log, and confirmation emails completed.'
+          : 'Supabase Auth login email, store record, and audit log updated.'
+        : 'Store record and audit log updated.',
     };
   } catch (err) {
     return {
       ok: false,
       mode: 'edge_function',
       authUpdated: false,
+      dbUpdated: false,
       error: err instanceof Error ? err.message : 'Unexpected error updating store email.',
     };
   }

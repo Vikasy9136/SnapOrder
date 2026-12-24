@@ -5,6 +5,7 @@ import {
   Clock,
   Loader2,
   MessageCircle,
+  RefreshCw,
   Store,
   X,
   XCircle,
@@ -23,6 +24,10 @@ interface AdminApprovalsTabProps {
     error?: string;
   }>;
   onRejectStore: (shop: Shop, reason: string) => Promise<void>;
+  onResendWelcomeEmail?: (
+    shop: Shop,
+    options?: { tempPassword?: string }
+  ) => Promise<{ emailSent: boolean; note: string; emailError?: string }>;
 }
 
 export const AdminApprovalsTab: React.FC<AdminApprovalsTabProps> = ({
@@ -30,8 +35,10 @@ export const AdminApprovalsTab: React.FC<AdminApprovalsTabProps> = ({
   agents,
   onApproveStore,
   onRejectStore,
+  onResendWelcomeEmail,
 }) => {
   const [approvingId, setApprovingId] = useState<string | null>(null);
+  const [retryingEmailId, setRetryingEmailId] = useState<string | null>(null);
   const [approvedInfo, setApprovedInfo] = useState<
     Record<
       string,
@@ -112,32 +119,70 @@ export const AdminApprovalsTab: React.FC<AdminApprovalsTabProps> = ({
               key={entry.shop.id}
               className="rounded-2xl border border-emerald-200 bg-[#ECFDF5] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
             >
-              <div className="min-w-0 text-xs sm:text-sm text-[#065F46]">
+              <div className="min-w-0 flex-1 text-xs sm:text-sm text-[#065F46]">
                 <div className="font-bold flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4 text-[#0C831F]" />
                   {entry.shop.name} is now Approved &amp; Live!
                 </div>
-                <p className="text-xs mt-0.5">
-                  {entry.emailSent
-                    ? `Welcome email sent to ${entry.shop.ownerEmail}.`
-                    : `Email not sent (${entry.emailError || 'SMTP not configured'}) — share credentials via WhatsApp below.`}
-                </p>
+                {entry.emailSent ? (
+                  <p className="text-xs mt-0.5 font-semibold text-[#0C831F]">
+                    ✅ Welcome Email Sent to {entry.shop.ownerEmail}
+                  </p>
+                ) : (
+                  <p className="text-xs mt-1 font-mono break-words rounded-lg bg-red-50 border border-red-200 px-2.5 py-1.5 text-red-800">
+                    Email Error: {entry.emailError || 'SMTP not configured'}
+                  </p>
+                )}
               </div>
-              <a
-                href={buildApprovalWhatsAppUrl({
-                  phone: entry.shop.phoneWhatsApp || entry.shop.ownerPhone || '',
-                  shopName: entry.shop.name,
-                  shopSlug: entry.shop.slug,
-                  ownerEmail: entry.shop.ownerEmail || '',
-                  tempPassword: entry.tempPassword,
-                })}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0C831F] hover:bg-[#096c19] text-white px-3.5 py-2 text-xs font-bold shrink-0"
-              >
-                <MessageCircle className="w-4 h-4" />
-                Send on WhatsApp
-              </a>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {!entry.emailSent && onResendWelcomeEmail && (
+                  <button
+                    type="button"
+                    disabled={retryingEmailId === entry.shop.id}
+                    onClick={async () => {
+                      setRetryingEmailId(entry.shop.id);
+                      try {
+                        const retryRes = await onResendWelcomeEmail(entry.shop, {
+                          tempPassword: entry.tempPassword,
+                        });
+                        setApprovedInfo((prev) => ({
+                          ...prev,
+                          [entry.shop.id]: {
+                            ...entry,
+                            emailSent: retryRes.emailSent,
+                            emailError: retryRes.emailSent
+                              ? undefined
+                              : retryRes.emailError || retryRes.note,
+                          },
+                        }));
+                      } finally {
+                        setRetryingEmailId(null);
+                      }
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#FF6B00] hover:bg-[#E65A00] text-white px-3.5 py-2 text-xs font-bold disabled:opacity-60 cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${retryingEmailId === entry.shop.id ? 'animate-spin' : ''}`}
+                    />
+                    {retryingEmailId === entry.shop.id ? 'Retrying...' : 'Retry Email'}
+                  </button>
+                )}
+                <a
+                  href={buildApprovalWhatsAppUrl({
+                    phone: entry.shop.phoneWhatsApp || entry.shop.ownerPhone || '',
+                    shopName: entry.shop.name,
+                    shopSlug: entry.shop.slug,
+                    ownerEmail: entry.shop.ownerEmail || '',
+                    tempPassword: entry.tempPassword,
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0C831F] hover:bg-[#096c19] text-white px-3.5 py-2 text-xs font-bold shrink-0"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  Send on WhatsApp
+                </a>
+              </div>
             </div>
           ))}
         </div>

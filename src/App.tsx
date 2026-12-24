@@ -95,6 +95,7 @@ import {
   renderStoreEmailUpdatedPreviews,
   sendStoreEmailUpdatedNotifications,
 } from './services/emailService';
+import { buildShopOnboardingEmail } from './utils/emailTemplates';
 import {
   createSupportTicketInSupabase,
   fetchStoreEmailAuditLogsFromSupabase,
@@ -977,8 +978,11 @@ function AppContent() {
     let authNotice: string | undefined;
     let authCreated = false;
     let authError: string | undefined;
-    let emailError: string | undefined;
+    let emailError: string | null | undefined;
     let edgeEmailSent = false;
+    let edgeInvoked = false;
+    let smtpUserConfigured: boolean | undefined;
+    let smtpPassConfigured: boolean | undefined;
 
     if (isSupabaseConfigured) {
       try {
@@ -997,9 +1001,12 @@ function AppContent() {
         });
 
         if (edgeRes.success && edgeRes.store) {
+          edgeInvoked = true;
           authCreated = Boolean(edgeRes.authCreated || edgeRes.authAlreadyExists);
           edgeEmailSent = Boolean(edgeRes.emailSent);
-          emailError = edgeRes.emailError;
+          emailError = edgeRes.emailError ?? null;
+          smtpUserConfigured = edgeRes.smtpUserConfigured;
+          smtpPassConfigured = edgeRes.smtpPassConfigured;
           finalShop = {
             ...finalShop,
             id: String(edgeRes.store.id || finalShop.id),
@@ -1025,6 +1032,7 @@ function AppContent() {
           }
           // Fallback to direct DB insert when Edge Function is not yet deployed
           authError = edgeRes.error;
+          emailError = edgeRes.emailError || edgeRes.error || null;
           let saved = await createShopInSupabase(finalShop);
           if (onboardingMeta?.ownerEmail && onboardingMeta.tempPassword) {
             const provRes = await provisionOwnerAccountAsAdmin({
@@ -1076,25 +1084,50 @@ function AppContent() {
 
     let emailResult;
     if (onboardingMeta) {
-      emailResult = await sendOnboardingWelcomeEmail({
-        ownerEmail: onboardingMeta.ownerEmail,
-        ownerName: onboardingMeta.ownerName,
-        shopName: finalShop.name,
-        shopSlug: finalShop.slug,
-        category: onboardingMeta.categoryLabel,
-        registeredAddress: onboardingMeta.registeredAddress,
-        mobileNumber: onboardingMeta.mobileNumber,
-        tempPassword: onboardingMeta.tempPassword,
-        supportEmail,
-      });
-      if (edgeEmailSent) {
+      const baseOrigin = (
+        typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.app'
+      ).replace(/\/+$/, '');
+      const rendered = buildShopOnboardingEmail(
+        {
+          ownerName: onboardingMeta.ownerName,
+          shopName: finalShop.name,
+          category: onboardingMeta.categoryLabel,
+          registeredAddress: onboardingMeta.registeredAddress,
+          mobileNumber: onboardingMeta.mobileNumber,
+          ownerEmail: onboardingMeta.ownerEmail,
+          tempPassword: onboardingMeta.tempPassword,
+          storefrontUrl: `${baseOrigin}/${finalShop.slug}`,
+          ownerLoginUrl: `${baseOrigin}/${finalShop.slug}/login`,
+          supportEmail,
+        },
+        { siteUrl: baseOrigin }
+      );
+
+      if (edgeInvoked) {
+        // Use exact result from smooth-endpoint without calling undeployed send-email
         emailResult = {
-          ...emailResult,
-          sent: true,
-          note: `Welcome email sent via Gmail SMTP to ${onboardingMeta.ownerEmail}.`,
+          sent: edgeEmailSent,
+          mode: 'edge_function' as const,
+          rendered,
+          note: edgeEmailSent
+            ? `Welcome email sent to ${onboardingMeta.ownerEmail}.`
+            : emailError || 'SMTP delivery failed without an error message.',
         };
-      } else if (emailError && !emailResult.sent) {
-        emailResult = { ...emailResult, note: emailError };
+      } else {
+        emailResult = await sendOnboardingWelcomeEmail({
+          ownerEmail: onboardingMeta.ownerEmail,
+          ownerName: onboardingMeta.ownerName,
+          shopName: finalShop.name,
+          shopSlug: finalShop.slug,
+          category: onboardingMeta.categoryLabel,
+          registeredAddress: onboardingMeta.registeredAddress,
+          mobileNumber: onboardingMeta.mobileNumber,
+          tempPassword: onboardingMeta.tempPassword,
+          supportEmail,
+        });
+        if (emailError && !emailResult.sent) {
+          emailResult = { ...emailResult, note: emailError };
+        }
       }
     }
 
@@ -1102,8 +1135,8 @@ function AppContent() {
       title: `${finalShop.name} created!`,
       description: emailResult?.sent
         ? `Welcome email sent to ${onboardingMeta?.ownerEmail}.`
-        : 'Welcome kit ready — share via WhatsApp, Gmail, or Copy.',
-      variant: 'success',
+        : emailError || 'Store created — check email error in the modal or share via WhatsApp.',
+      variant: emailResult?.sent ? 'success' : 'info',
     });
 
     return {
@@ -1113,7 +1146,9 @@ function AppContent() {
       authNotice,
       authCreated,
       authError,
-      emailError,
+      emailError: emailError || undefined,
+      smtpUserConfigured,
+      smtpPassConfigured,
     };
   };
 
@@ -1190,6 +1225,7 @@ function AppContent() {
     const tempPassword = generateTempPassword();
     let emailSent = false;
     let emailError: string | undefined;
+    let edgeInvoked = false;
     let ownerId = shop.ownerId;
 
     if (isSupabaseConfigured && shop.ownerEmail) {
@@ -1205,12 +1241,13 @@ function AppContent() {
         mobileNumber: shop.phoneWhatsApp || shop.ownerPhone || '',
         shop,
       });
+      edgeInvoked = edgeRes.invoked;
       if (edgeRes.success) {
         emailSent = Boolean(edgeRes.emailSent);
-        emailError = edgeRes.emailError;
+        emailError = edgeRes.emailError || undefined;
         ownerId = edgeRes.authUserId || ownerId;
       } else {
-        emailError = edgeRes.error;
+        emailError = edgeRes.emailError || edgeRes.error;
       }
     }
 
@@ -1226,7 +1263,7 @@ function AppContent() {
     };
     handleUpdateShop(approvedShop);
 
-    if (!emailSent && shop.ownerEmail) {
+    if (!edgeInvoked && !emailSent && shop.ownerEmail) {
       const fallbackMail = await sendOnboardingWelcomeEmail({
         ownerEmail: shop.ownerEmail,
         ownerName: shop.name,
@@ -1245,8 +1282,8 @@ function AppContent() {
       title: `${shop.name} Approved & Live!`,
       description: emailSent
         ? `Welcome email sent to ${shop.ownerEmail}.`
-        : 'Store activated — share credentials via WhatsApp.',
-      variant: 'success',
+        : emailError || 'Store activated — share credentials via WhatsApp.',
+      variant: emailSent ? 'success' : 'info',
     });
 
     return { ok: true, tempPassword, emailSent, emailError };
@@ -1268,20 +1305,24 @@ function AppContent() {
     });
   };
 
-  const handleResendWelcomeEmail = async (shop: Shop) => {
+  const handleResendWelcomeEmail = async (
+    shop: Shop,
+    options?: { tempPassword?: string }
+  ) => {
     if (!shop.ownerEmail) {
       showToast({
         title: 'No owner email set',
         description: 'Add an owner email first before resending.',
         variant: 'error',
       });
-      return { emailSent: false, note: 'Missing owner email.' };
+      return { emailSent: false, note: 'Missing owner email.', emailError: 'Missing owner email.' };
     }
     const edgeRes = await invokeAdminCreateStore({
       mode: 'resend_welcome',
       existingStoreId: shop.id,
       ownerName: shop.name,
       ownerEmail: shop.ownerEmail,
+      tempPassword: options?.tempPassword,
       categoryLabel: shop.businessType === 'restaurant' ? 'Restaurant / Cafe' : 'Retail Shop',
       registeredAddress: shop.address,
       mobileNumber: shop.phoneWhatsApp || shop.ownerPhone || '',
@@ -1293,8 +1334,32 @@ function AppContent() {
         description: `Sent to ${shop.ownerEmail}.`,
         variant: 'success',
       });
-      return { emailSent: true, note: `Sent to ${shop.ownerEmail}` };
+      return {
+        emailSent: true,
+        note: `Sent to ${shop.ownerEmail}`,
+        emailError: undefined,
+        smtpUserConfigured: edgeRes.smtpUserConfigured,
+        smtpPassConfigured: edgeRes.smtpPassConfigured,
+      };
     }
+
+    if (edgeRes.invoked) {
+      const exactErr =
+        edgeRes.emailError || edgeRes.error || 'SMTP send failed without an error message.';
+      showToast({
+        title: 'Welcome email failed',
+        description: exactErr,
+        variant: 'error',
+      });
+      return {
+        emailSent: false,
+        note: exactErr,
+        emailError: exactErr,
+        smtpUserConfigured: edgeRes.smtpUserConfigured,
+        smtpPassConfigured: edgeRes.smtpPassConfigured,
+      };
+    }
+
     const fallback = await sendOnboardingWelcomeEmail({
       ownerEmail: shop.ownerEmail,
       ownerName: shop.name,
@@ -1303,13 +1368,18 @@ function AppContent() {
       category: shop.businessType === 'restaurant' ? 'Restaurant / Cafe' : 'Retail Shop',
       registeredAddress: shop.address,
       mobileNumber: shop.phoneWhatsApp || shop.ownerPhone || '',
+      tempPassword: options?.tempPassword,
     });
     showToast({
       title: fallback.sent ? 'Welcome email sent!' : 'Email not configured yet',
       description: edgeRes.emailError || fallback.note || 'Configure Gmail SMTP secrets to send live.',
       variant: fallback.sent ? 'success' : 'info',
     });
-    return { emailSent: fallback.sent, note: edgeRes.emailError || fallback.note || '' };
+    return {
+      emailSent: fallback.sent,
+      note: edgeRes.emailError || fallback.note || '',
+      emailError: edgeRes.emailError || fallback.note || undefined,
+    };
   };
 
   const handleSubmitReview = async (payload: {

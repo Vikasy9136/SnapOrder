@@ -427,7 +427,9 @@ export interface AdminCreateStoreEdgeResult {
   authCreated?: boolean;
   authAlreadyExists?: boolean;
   emailSent?: boolean;
-  emailError?: string;
+  emailError?: string | null;
+  smtpUserConfigured?: boolean;
+  smtpPassConfigured?: boolean;
   store?: Row;
   error?: string;
 }
@@ -437,6 +439,29 @@ const ADMIN_CREATE_STORE_FN =
     (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_ADMIN_CREATE_STORE_FN ||
       'smooth-endpoint'
   ).trim() || 'smooth-endpoint';
+
+async function extractEdgeErrorMessage(error: unknown): Promise<string | undefined> {
+  const errObj = error as {
+    context?: Response | { json?: () => Promise<unknown> };
+  };
+  const ctx = errObj?.context;
+  if (ctx && typeof ctx.json === 'function') {
+    try {
+      const cloned =
+        typeof (ctx as Response).clone === 'function' ? (ctx as Response).clone() : ctx;
+      const jsonFn = (cloned as { json?: () => Promise<unknown> }).json;
+      if (typeof jsonFn === 'function') {
+        const body = (await jsonFn.call(cloned)) as { error?: string; message?: string };
+        if (body?.error || body?.message) {
+          return String(body.error || body.message);
+        }
+      }
+    } catch {
+      // ignore non-JSON body
+    }
+  }
+  return undefined;
+}
 
 export async function invokeAdminCreateStore(params: {
   mode: 'create' | 'approve' | 'resend_welcome';
@@ -456,6 +481,8 @@ export async function invokeAdminCreateStore(params: {
       success: false,
       emailSent: false,
       emailError: 'Supabase is not connected yet; running in local mode.',
+      smtpUserConfigured: false,
+      smtpPassConfigured: false,
     };
   }
 
@@ -516,21 +543,29 @@ export async function invokeAdminCreateStore(params: {
     });
 
     if (error) {
+      const serverMsg = await extractEdgeErrorMessage(error);
       return {
         invoked: true,
         success: false,
         emailSent: false,
-        error: error.message || 'Edge Function invocation failed.',
+        emailError: serverMsg || error.message || 'Edge Function invocation failed.',
+        error: serverMsg || error.message || 'Edge Function invocation failed.',
       };
     }
 
     const payload = (data || {}) as Record<string, unknown>;
     if (!payload.success) {
+      const errText = String(payload.error || 'Store creation failed on server.');
       return {
         invoked: true,
         success: false,
         emailSent: false,
-        error: String(payload.error || 'Store creation failed on server.'),
+        emailError: errText,
+        smtpUserConfigured:
+          typeof payload.smtpUserConfigured === 'boolean' ? payload.smtpUserConfigured : undefined,
+        smtpPassConfigured:
+          typeof payload.smtpPassConfigured === 'boolean' ? payload.smtpPassConfigured : undefined,
+        error: errText,
       };
     }
 
@@ -541,15 +576,21 @@ export async function invokeAdminCreateStore(params: {
       authCreated: Boolean(payload.authCreated),
       authAlreadyExists: Boolean(payload.authAlreadyExists),
       emailSent: Boolean(payload.emailSent),
-      emailError: payload.emailError ? String(payload.emailError) : undefined,
+      emailError: payload.emailError ? String(payload.emailError) : null,
+      smtpUserConfigured:
+        typeof payload.smtpUserConfigured === 'boolean' ? payload.smtpUserConfigured : undefined,
+      smtpPassConfigured:
+        typeof payload.smtpPassConfigured === 'boolean' ? payload.smtpPassConfigured : undefined,
       store: (payload.store as Row) || undefined,
     };
   } catch (err) {
+    const errText = err instanceof Error ? err.message : 'Edge Function unreachable.';
     return {
       invoked: false,
       success: false,
       emailSent: false,
-      error: err instanceof Error ? err.message : 'Edge Function unreachable.',
+      emailError: errText,
+      error: errText,
     };
   }
 }

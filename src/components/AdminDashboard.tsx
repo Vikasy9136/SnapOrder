@@ -139,6 +139,8 @@ interface AdminDashboardProps {
     authCreated?: boolean;
     authError?: string;
     emailError?: string;
+    smtpUserConfigured?: boolean;
+    smtpPassConfigured?: boolean;
     error?: string;
   }> | void;
   onUpdateShop: (shop: Shop) => void;
@@ -198,7 +200,16 @@ interface AdminDashboardProps {
     priority: NoticePriority;
     createdBy: string;
   }) => Promise<StoreImprovementNotice>;
-  onResendWelcomeEmail?: (shop: Shop) => Promise<{ emailSent: boolean; note: string }>;
+  onResendWelcomeEmail?: (
+    shop: Shop,
+    options?: { tempPassword?: string }
+  ) => Promise<{
+    emailSent: boolean;
+    note: string;
+    emailError?: string;
+    smtpUserConfigured?: boolean;
+    smtpPassConfigured?: boolean;
+  }>;
 }
 
 interface ShopFormState {
@@ -329,12 +340,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [creatingStore, setCreatingStore] = useState(false);
   const [welcomeKit, setWelcomeKit] = useState<{
     details: WelcomeKitDetails;
+    shop?: Shop;
     emailResult?: OnboardingEmailResult;
     authNotice?: string;
     authCreated?: boolean;
     authError?: string;
     emailError?: string;
+    smtpUserConfigured?: boolean;
+    smtpPassConfigured?: boolean;
   } | null>(null);
+  const [retryingWelcomeEmail, setRetryingWelcomeEmail] = useState(false);
   const [emailPreviewOpen, setEmailPreviewOpen] = useState(false);
   const [copiedKey, setCopiedKey] = useState<'creds' | 'password' | 'email' | null>(null);
   const [emailModalTarget, setEmailModalTarget] = useState<{
@@ -764,11 +779,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           storefrontUrl: `${origin}/${savedSlug}`,
           ownerLoginUrl: `${origin}/${savedSlug}/login`,
         },
+        shop: createRes?.shop || newShop,
         emailResult: createRes?.emailResult,
         authNotice: createRes?.authNotice,
         authCreated: createRes?.authCreated,
         authError: createRes?.authError,
         emailError: createRes?.emailError,
+        smtpUserConfigured: createRes?.smtpUserConfigured,
+        smtpPassConfigured: createRes?.smtpPassConfigured,
       });
     } finally {
       setCreatingStore(false);
@@ -1109,6 +1127,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 (async () => ({ ok: false, error: 'Approval handler unavailable.' }))
               }
               onRejectStore={onRejectStore || (async () => {})}
+              onResendWelcomeEmail={onResendWelcomeEmail}
             />
           )}
 
@@ -1633,13 +1652,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                           welcomeKit.emailResult?.sent
                             ? 'bg-[#0C831F] text-white'
-                            : 'bg-amber-100 text-amber-800 border border-amber-200'
+                            : 'bg-red-100 text-red-800 border border-red-200'
                         }`}
                       >
                         <Mail className="w-3 h-3" aria-hidden="true" />
                         {welcomeKit.emailResult?.sent
-                          ? `Welcome Email Sent to ${welcomeKit.details.ownerEmail}`
-                          : `Email Failed: ${(welcomeKit.emailError || welcomeKit.emailResult?.note || 'Preview mode').slice(0, 65)}`}
+                          ? `✅ Welcome Email Sent to ${welcomeKit.details.ownerEmail}`
+                          : 'Welcome Email Not Sent'}
                       </span>
                       <span className="inline-flex items-center gap-1 rounded-full bg-white border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-[#065F46]">
                         <KeyRound className="w-3 h-3" aria-hidden="true" />
@@ -1668,6 +1687,96 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </button>
                   </div>
                 </div>
+
+                {!welcomeKit.emailResult?.sent && (
+                  <div
+                    role="alert"
+                    className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-red-900 space-y-2"
+                    data-testid="welcome-email-error-box"
+                  >
+                    <div className="font-bold text-red-800">
+                      Welcome Email Error (exact server response):
+                    </div>
+                    <p className="font-mono text-[11px] leading-relaxed break-words bg-white/80 border border-red-100 rounded-lg px-2.5 py-2 text-red-800">
+                      {welcomeKit.emailError ||
+                        welcomeKit.emailResult?.note ||
+                        'Email delivery did not complete. Check Supabase Edge Function logs for [SMTP_ERROR].'}
+                    </p>
+                    {(typeof welcomeKit.smtpUserConfigured === 'boolean' ||
+                      typeof welcomeKit.smtpPassConfigured === 'boolean') && (
+                      <div className="flex flex-wrap gap-2 text-[11px] font-semibold">
+                        <span
+                          className={`rounded-full px-2 py-0.5 border ${
+                            welcomeKit.smtpUserConfigured
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                              : 'bg-red-100 border-red-300 text-red-900'
+                          }`}
+                        >
+                          SMTP_USER: {welcomeKit.smtpUserConfigured ? 'Configured' : 'Missing'}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 border ${
+                            welcomeKit.smtpPassConfigured
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                              : 'bg-red-100 border-red-300 text-red-900'
+                          }`}
+                        >
+                          SMTP_PASS: {welcomeKit.smtpPassConfigured ? 'Configured' : 'Missing'}
+                        </span>
+                      </div>
+                    )}
+                    {onResendWelcomeEmail && welcomeKit.shop && (
+                      <div className="pt-0.5">
+                        <button
+                          type="button"
+                          disabled={retryingWelcomeEmail}
+                          onClick={async () => {
+                            if (!welcomeKit.shop) return;
+                            setRetryingWelcomeEmail(true);
+                            try {
+                              const retryRes = await onResendWelcomeEmail(welcomeKit.shop, {
+                                tempPassword: welcomeKit.details.tempPassword,
+                              });
+                              setWelcomeKit((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      emailError: retryRes.emailSent
+                                        ? undefined
+                                        : retryRes.emailError || retryRes.note,
+                                      smtpUserConfigured:
+                                        retryRes.smtpUserConfigured ?? prev.smtpUserConfigured,
+                                      smtpPassConfigured:
+                                        retryRes.smtpPassConfigured ?? prev.smtpPassConfigured,
+                                      emailResult: prev.emailResult
+                                        ? {
+                                            ...prev.emailResult,
+                                            sent: retryRes.emailSent,
+                                            note: retryRes.note,
+                                          }
+                                        : undefined,
+                                    }
+                                  : prev
+                              );
+                            } finally {
+                              setRetryingWelcomeEmail(false);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#FF6B00] hover:bg-[#E65A00] disabled:opacity-60 px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
+                          data-testid="retry-welcome-email-btn"
+                        >
+                          <RefreshCw
+                            className={`w-3.5 h-3.5 ${retryingWelcomeEmail ? 'animate-spin' : ''}`}
+                            aria-hidden="true"
+                          />
+                          {retryingWelcomeEmail
+                            ? 'Retrying Welcome Email...'
+                            : '🔄 Retry Send Welcome Email'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {welcomeKit.authNotice && (
                   <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900 leading-relaxed">

@@ -1,11 +1,12 @@
-// Supabase Edge Function: admin-create-store
+// Supabase Edge Function: admin-create-store (deployed as `smooth-endpoint`)
 // Atomically creates/links a store owner in Supabase Auth (service role),
 // inserts or approves the store record in public.shops (with rollback on failure),
 // and sends the branded SnapOrder HTML Welcome Email via Gmail SMTP.
 //
 // SECURITY:
-//   - SUPABASE_SERVICE_ROLE_KEY, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SITE_URL
+//   - SUPABASE_SERVICE_ROLE_KEY, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SITE_URL, ALLOWED_ORIGINS
 //     are read EXCLUSIVELY from server-side Deno.env secrets.
+//   - Never logs or returns SMTP_PASS.
 //   - Caller MUST present a valid authenticated Super Admin JWT (app_metadata.role === 'admin').
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -53,9 +54,42 @@ function wrapBase64(b64: string): string {
   return b64.match(/.{1,76}/g)?.join('\r\n') || b64;
 }
 
+function isOriginAllowed(origin: string, allowedList: string[]): boolean {
+  if (!origin) return false;
+  const normalized = origin.trim().replace(/\/+$/, '');
+  if (allowedList.includes(normalized)) return true;
+
+  // Allow explicitly configured wildcard patterns like https://ais-dev-*.run.app
+  for (const pattern of allowedList) {
+    if (pattern.includes('*')) {
+      const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[a-z0-9-]+');
+      if (new RegExp(`^${escaped}$`, 'i').test(normalized)) {
+        return true;
+      }
+    }
+  }
+
+  // Safely allow AI Studio Cloud Run preview origins (ais-dev-* / ais-pre-*)
+  try {
+    const parsed = new URL(normalized);
+    if (
+      parsed.protocol === 'https:' &&
+      parsed.hostname.endsWith('.run.app') &&
+      (parsed.hostname.startsWith('ais-dev-') || parsed.hostname.startsWith('ais-pre-'))
+    ) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+
+  return false;
+}
+
 /**
- * Minimal, zero-dependency SMTP client over TLS (port 465) or STARTTLS (port 587)
+ * Minimal, zero-dependency SMTP client over SSL/TLS (port 465) or STARTTLS (port 587)
  * designed for Gmail SMTP (`smtp.gmail.com`) in Supabase Deno Edge Runtime.
+ * Never logs or returns `params.pass`.
  */
 async function sendMailViaSmtp(params: {
   host: string;
@@ -67,17 +101,34 @@ async function sendMailViaSmtp(params: {
   subject: string;
   html: string;
   text: string;
-}): Promise<{ sent: boolean; error?: string }> {
+}): Promise<{ sent: boolean; error: string | null }> {
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
 
   let conn: Deno.Conn | null = null;
   let buffer = '';
+  let step = 'connect';
+
+  const withTimeout = <T>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(new Error(`SMTP ${label} timed out after ${ms / 1000}s`));
+      }, ms);
+      promise.then(
+        (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        (err) => {
+          clearTimeout(timer);
+          reject(err);
+        }
+      );
+    });
 
   const readResponse = async (): Promise<string> => {
     while (true) {
       const lines = buffer.split(/\r?\n/);
-      // Check if we have a complete SMTP reply (3 digits followed by space)
       for (let i = 0; i < lines.length - 1; i += 1) {
         const line = lines[i];
         if (/^\d{3} /.test(line)) {
@@ -87,7 +138,7 @@ async function sendMailViaSmtp(params: {
         }
       }
       const chunk = new Uint8Array(4096);
-      const n = await conn!.read(chunk);
+      const n = await withTimeout(conn!.read(chunk), 15000, `${step} read`);
       if (n === null) {
         const remaining = buffer;
         buffer = '';
@@ -98,21 +149,31 @@ async function sendMailViaSmtp(params: {
   };
 
   const sendLine = async (line: string): Promise<void> => {
-    await conn!.write(encoder.encode(`${line}\r\n`));
+    await withTimeout(conn!.write(encoder.encode(`${line}\r\n`)), 15000, `${step} write`);
   };
 
-  const expectCode = async (prefixes: string[], step: string): Promise<void> => {
+  const expectCode = async (prefixes: string[], currentStep: string): Promise<void> => {
+    step = currentStep;
     const resp = await readResponse();
     if (!prefixes.some((p) => resp.startsWith(p))) {
-      throw new Error(`SMTP ${step} failed: ${resp.trim().slice(0, 180)}`);
+      throw new Error(`SMTP ${currentStep} failed: ${resp.trim().slice(0, 220) || 'empty reply'}`);
     }
   };
 
   try {
+    step = `connect (${params.host}:${params.port})`;
     if (params.port === 465) {
-      conn = await Deno.connectTls({ hostname: params.host, port: params.port });
+      conn = await withTimeout(
+        Deno.connectTls({ hostname: params.host, port: params.port }),
+        15000,
+        'TLS connect'
+      );
     } else {
-      conn = await Deno.connect({ hostname: params.host, port: params.port });
+      conn = await withTimeout(
+        Deno.connect({ hostname: params.host, port: params.port }),
+        15000,
+        'TCP connect'
+      );
     }
 
     await expectCode(['220'], 'greeting');
@@ -122,18 +183,22 @@ async function sendMailViaSmtp(params: {
     if (params.port !== 465) {
       await sendLine('STARTTLS');
       await expectCode(['220'], 'STARTTLS');
-      conn = await Deno.startTls(conn as Deno.TcpConn, { hostname: params.host });
+      conn = await withTimeout(
+        Deno.startTls(conn as Deno.TcpConn, { hostname: params.host }),
+        15000,
+        'STARTTLS upgrade'
+      );
       buffer = '';
       await sendLine('EHLO snaporder.local');
-      await expectCode(['250'], 'EHLO TLS');
+      await expectCode(['250'], 'EHLO after TLS');
     }
 
     await sendLine('AUTH LOGIN');
     await expectCode(['334'], 'AUTH LOGIN');
     await sendLine(btoa(params.user));
-    await expectCode(['334'], 'SMTP_USER');
+    await expectCode(['334'], 'AUTH USER');
     await sendLine(btoa(params.pass));
-    await expectCode(['235'], 'SMTP_PASS');
+    await expectCode(['235'], 'AUTH PASS (check 16-char Gmail App Password)');
 
     const safeFrom = sanitizeHeaderValue(params.user);
     const safeTo = sanitizeHeaderValue(params.to);
@@ -148,7 +213,7 @@ async function sendMailViaSmtp(params: {
     await expectCode(['354'], 'DATA');
 
     const encodedSubject = `=?UTF-8?B?${base64EncodeUtf8(safeSubject)}?=`;
-    const body = [
+    const messageBody = [
       `From: ${sanitizeHeaderValue(params.fromName)} <${safeFrom}>`,
       `To: <${safeTo}>`,
       `Subject: ${encodedSubject}`,
@@ -172,15 +237,28 @@ async function sendMailViaSmtp(params: {
       `.`,
     ].join('\r\n');
 
-    await conn.write(encoder.encode(`${body}\r\n`));
+    step = 'DATA write';
+    await withTimeout(conn.write(encoder.encode(`${messageBody}\r\n`)), 20000, 'DATA write');
     await expectCode(['250'], 'message delivery');
-    await sendLine('QUIT');
-    return { sent: true };
+    try {
+      await sendLine('QUIT');
+    } catch {
+      // ignore QUIT errors after 250 OK
+    }
+    return { sent: true, error: null };
   } catch (err) {
-    return {
-      sent: false,
-      error: err instanceof Error ? err.message : 'SMTP delivery failed.',
-    };
+    const rawMsg = err instanceof Error ? err.message : String(err || 'SMTP delivery failed.');
+    // Ensure password is never echoed if an unexpected error includes it
+    const safeMsg = params.pass ? rawMsg.split(params.pass).join('[REDACTED]') : rawMsg;
+    console.error('[SMTP_ERROR]', {
+      host: params.host,
+      port: params.port,
+      user: params.user,
+      to: params.to,
+      step,
+      error: safeMsg,
+    });
+    return { sent: false, error: safeMsg };
   } finally {
     try {
       conn?.close();
@@ -316,18 +394,30 @@ function buildBrandedWelcomeEmail(params: {
   return { subject, html, text };
 }
 
+function jsonResponse(
+  body: Record<string, unknown>,
+  status: number,
+  corsHeaders: Record<string, string>
+): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+}
+
 Deno.serve(async (req: Request) => {
-  const siteUrl = safeUrl(Deno.env.get('SITE_URL'), 'https://snaporder.ai.studio');
-  const reqOrigin = req.headers.get('Origin') || '';
+  const siteUrl = safeUrl((Deno.env.get('SITE_URL') || '').trim(), 'https://snaporder.ai.studio');
+  const reqOrigin = (req.headers.get('Origin') || '').trim();
   const extraOrigins = (Deno.env.get('ALLOWED_ORIGINS') || '')
     .split(',')
-    .map((o) => safeUrl(o, ''))
+    .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean);
-  const allowedOrigins = Array.from(new Set([siteUrl, ...extraOrigins].filter(Boolean)));
-  const allowOriginHeader =
-    reqOrigin && allowedOrigins.includes(reqOrigin.replace(/\/+$/, '')) ? reqOrigin : siteUrl;
+  const allowedOrigins = Array.from(
+    new Set([siteUrl, 'https://snaporder.ai.studio', ...extraOrigins].filter(Boolean))
+  );
+  const allowOriginHeader = isOriginAllowed(reqOrigin, allowedOrigins) ? reqOrigin : siteUrl;
 
-  const corsHeaders = {
+  const corsHeaders: Record<string, string> = {
     'Access-Control-Allow-Origin': allowOriginHeader,
     'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
@@ -335,37 +425,32 @@ Deno.serve(async (req: Request) => {
   };
 
   if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
+    return new Response('ok', { status: 200, headers: corsHeaders });
   }
   if (req.method !== 'POST') {
-    return new Response(JSON.stringify({ success: false, error: 'Method not allowed.' }), {
-      status: 405,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+    return jsonResponse({ success: false, error: 'Method not allowed.' }, 405, corsHeaders);
   }
 
   try {
-    const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
-    const anonKey = Deno.env.get('SUPABASE_ANON_KEY') || '';
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+    const supabaseUrl = (Deno.env.get('SUPABASE_URL') || '').trim();
+    const anonKey = (Deno.env.get('SUPABASE_ANON_KEY') || '').trim();
+    const serviceRoleKey = (Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '').trim();
 
     if (!supabaseUrl || !serviceRoleKey) {
-      return new Response(
-        JSON.stringify({
+      return jsonResponse(
+        {
           success: false,
           error: 'Server environment is missing SUPABASE_SERVICE_ROLE_KEY.',
-        }),
-        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        },
+        500,
+        corsHeaders
       );
     }
 
     // 1. Verify caller is an authenticated Super Admin
     const authHeader = req.headers.get('Authorization') || '';
     if (!authHeader.toLowerCase().startsWith('bearer ')) {
-      return new Response(
-        JSON.stringify({ success: false, error: 'Authentication required.' }),
-        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
+      return jsonResponse({ success: false, error: 'Authentication required.' }, 401, corsHeaders);
     }
 
     const callerClient = createClient(supabaseUrl, anonKey || serviceRoleKey, {
@@ -373,16 +458,18 @@ Deno.serve(async (req: Request) => {
     });
     const { data: callerData, error: callerErr } = await callerClient.auth.getUser();
     if (callerErr || !callerData?.user) {
-      return new Response(
-        JSON.stringify({ success: false, error: 'Invalid or expired admin session.' }),
-        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      return jsonResponse(
+        { success: false, error: 'Invalid or expired admin session.' },
+        401,
+        corsHeaders
       );
     }
     const callerRole = String(callerData.user.app_metadata?.role || '').toLowerCase();
     if (callerRole !== 'admin') {
-      return new Response(
-        JSON.stringify({ success: false, error: 'Forbidden: Super Admin access required.' }),
-        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      return jsonResponse(
+        { success: false, error: 'Forbidden: Super Admin access required.' },
+        403,
+        corsHeaders
       );
     }
 
@@ -410,7 +497,8 @@ Deno.serve(async (req: Request) => {
     const ownerName = String(body.ownerName || body.store?.name || 'Store Owner').trim();
     const tempPassword = String(body.tempPassword || '').trim();
     const categoryLabel = String(
-      body.categoryLabel || (body.store?.business_type === 'restaurant' ? 'Restaurant / Cafe' : 'Retail Shop')
+      body.categoryLabel ||
+        (body.store?.business_type === 'restaurant' ? 'Restaurant / Cafe' : 'Retail Shop')
     ).trim();
     const registeredAddress = String(body.registeredAddress || body.store?.address || '').trim();
     const mobileNumber = String(body.mobileNumber || body.store?.phone_whatsapp || '').trim();
@@ -418,19 +506,27 @@ Deno.serve(async (req: Request) => {
     const storeName = String(body.store?.name || ownerName).trim();
 
     if (!isValidEmail(ownerEmail)) {
-      return new Response(
-        JSON.stringify({ success: false, error: 'A valid owner email address is required.' }),
-        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      return jsonResponse(
+        { success: false, error: 'A valid owner email address is required.' },
+        400,
+        corsHeaders
       );
     }
 
-    // SMTP config reader
-    const smtpHost = Deno.env.get('SMTP_HOST') || '';
-    const smtpPort = Number(Deno.env.get('SMTP_PORT') || 465);
-    const smtpUser = Deno.env.get('SMTP_USER') || '';
-    const smtpPass = Deno.env.get('SMTP_PASS') || '';
+    // Clean SMTP config parsing (strip ALL whitespace from Gmail App Password)
+    const smtpHost = (Deno.env.get('SMTP_HOST') || '').trim() || 'smtp.gmail.com';
+    const parsedPort = Number((Deno.env.get('SMTP_PORT') || '').trim() || '465');
+    const smtpPort = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 465;
+    const smtpUser = (Deno.env.get('SMTP_USER') || '').trim();
+    const smtpPass = (Deno.env.get('SMTP_PASS') || '').replace(/\s+/g, '');
+    const smtpUserConfigured = smtpUser.length > 0;
+    const smtpPassConfigured = smtpPass.length > 0;
 
-    const trySendWelcome = async (slugForEmail: string, nameForEmail: string, pwd?: string) => {
+    const trySendWelcome = async (
+      slugForEmail: string,
+      nameForEmail: string,
+      pwd?: string
+    ): Promise<{ emailSent: boolean; emailError: string | null }> => {
       const rendered = buildBrandedWelcomeEmail({
         siteUrl,
         shopName: nameForEmail,
@@ -442,47 +538,62 @@ Deno.serve(async (req: Request) => {
         ownerEmail,
         tempPassword: pwd,
       });
-      if (!smtpHost || !smtpUser || !smtpPass) {
-        return {
-          emailSent: false,
-          emailError: 'Gmail SMTP secrets (SMTP_HOST, SMTP_USER, SMTP_PASS) are not configured yet.',
-        };
+
+      if (!smtpUserConfigured || !smtpPassConfigured) {
+        const missing: string[] = [];
+        if (!smtpUserConfigured) missing.push('SMTP_USER');
+        if (!smtpPassConfigured) missing.push('SMTP_PASS');
+        const msg = `Missing Supabase Edge Function secret(s): ${missing.join(', ')}. Configure Gmail SMTP secrets and redeploy.`;
+        console.error('[SMTP_ERROR]', { step: 'config', error: msg });
+        return { emailSent: false, emailError: msg };
       }
-      const smtpRes = await sendMailViaSmtp({
-        host: smtpHost,
-        port: Number.isFinite(smtpPort) && smtpPort > 0 ? smtpPort : 465,
-        user: smtpUser,
-        pass: smtpPass,
-        fromName: 'SnapOrder',
-        to: ownerEmail,
-        subject: rendered.subject,
-        html: rendered.html,
-        text: rendered.text,
-      });
-      return { emailSent: smtpRes.sent, emailError: smtpRes.error };
+
+      try {
+        const smtpRes = await sendMailViaSmtp({
+          host: smtpHost,
+          port: smtpPort,
+          user: smtpUser,
+          pass: smtpPass,
+          fromName: 'SnapOrder',
+          to: ownerEmail,
+          subject: rendered.subject,
+          html: rendered.html,
+          text: rendered.text,
+        });
+        return { emailSent: smtpRes.sent, emailError: smtpRes.error };
+      } catch (err) {
+        const rawMsg = err instanceof Error ? err.message : String(err || 'SMTP send failed.');
+        const safeMsg = smtpPass ? rawMsg.split(smtpPass).join('[REDACTED]') : rawMsg;
+        console.error('[SMTP_ERROR]', { step: 'unexpected', error: safeMsg });
+        return { emailSent: false, emailError: safeMsg };
+      }
     };
 
-    // Mode: Resend welcome email for an existing store
+    // Mode: Resend / Retry welcome email for an existing store
     if (mode === 'resend_welcome') {
       const mailRes = await trySendWelcome(storeSlug, storeName, tempPassword || undefined);
-      return new Response(
-        JSON.stringify({
+      return jsonResponse(
+        {
           success: true,
           mode,
           emailSent: mailRes.emailSent,
           emailError: mailRes.emailError,
-        }),
-        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+          smtpUserConfigured,
+          smtpPassConfigured,
+        },
+        200,
+        corsHeaders
       );
     }
 
     if (!tempPassword || tempPassword.length < 8) {
-      return new Response(
-        JSON.stringify({
+      return jsonResponse(
+        {
           success: false,
           error: 'Temporary password must be at least 8 characters long.',
-        }),
-        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        },
+        400,
+        corsHeaders
       );
     }
 
@@ -517,12 +628,10 @@ Deno.serve(async (req: Request) => {
             (u) => String(u.email || '').toLowerCase() === ownerEmail
           );
           if (!existing) {
-            return new Response(
-              JSON.stringify({
-                success: false,
-                error: 'User with this email already exists in Auth',
-              }),
-              { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+            return jsonResponse(
+              { success: false, error: 'User with this email already exists in Auth' },
+              409,
+              corsHeaders
             );
           }
           authUserId = existing.id;
@@ -539,21 +648,17 @@ Deno.serve(async (req: Request) => {
             },
           });
         } else {
-          return new Response(
-            JSON.stringify({
-              success: false,
-              error: 'User with this email already exists in Auth',
-            }),
-            { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+          return jsonResponse(
+            { success: false, error: 'User with this email already exists in Auth' },
+            409,
+            corsHeaders
           );
         }
       } else {
-        return new Response(
-          JSON.stringify({
-            success: false,
-            error: `Auth creation failed: ${createUserErr.message}`,
-          }),
-          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        return jsonResponse(
+          { success: false, error: `Auth creation failed: ${createUserErr.message}` },
+          400,
+          corsHeaders
         );
       }
     } else if (createdUserRes?.user) {
@@ -585,12 +690,13 @@ Deno.serve(async (req: Request) => {
         if (authCreated && authUserId) {
           await admin.auth.admin.deleteUser(authUserId);
         }
-        return new Response(
-          JSON.stringify({
+        return jsonResponse(
+          {
             success: false,
             error: `Store approval DB update failed: ${updateErr?.message || 'Unknown error'}`,
-          }),
-          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+          },
+          500,
+          corsHeaders
         );
       }
       savedStore = updated as Record<string, unknown>;
@@ -612,16 +718,16 @@ Deno.serve(async (req: Request) => {
         .single();
 
       if (insertErr || !inserted) {
-        // Rollback newly created Auth user so no orphan account remains
         if (authCreated && authUserId) {
           await admin.auth.admin.deleteUser(authUserId);
         }
-        return new Response(
-          JSON.stringify({
+        return jsonResponse(
+          {
             success: false,
             error: `Store DB insert failed (Auth account rolled back): ${insertErr?.message || 'Unknown error'}`,
-          }),
-          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+          },
+          500,
+          corsHeaders
         );
       }
       savedStore = inserted as Record<string, unknown>;
@@ -641,15 +747,15 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    // 4. Send Branded Welcome Email via Gmail SMTP
+    // 4. Send Branded Welcome Email via Gmail SMTP (explicitly log & return errors)
     const mailRes = await trySendWelcome(
       String(savedStore.slug || storeSlug),
       String(savedStore.name || storeName),
       tempPassword
     );
 
-    return new Response(
-      JSON.stringify({
+    return jsonResponse(
+      {
         success: true,
         mode,
         store: savedStore,
@@ -658,16 +764,15 @@ Deno.serve(async (req: Request) => {
         authAlreadyExists,
         emailSent: mailRes.emailSent,
         emailError: mailRes.emailError,
-      }),
-      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        smtpUserConfigured,
+        smtpPassConfigured,
+      },
+      200,
+      corsHeaders
     );
   } catch (err) {
-    return new Response(
-      JSON.stringify({
-        success: false,
-        error: err instanceof Error ? err.message : 'Unexpected server error.',
-      }),
-      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-    );
+    const msg = err instanceof Error ? err.message : 'Unexpected server error.';
+    console.error('[ADMIN_CREATE_STORE_ERROR]', msg);
+    return jsonResponse({ success: false, error: msg }, 500, corsHeaders);
   }
 });

@@ -1,11 +1,12 @@
-// Supabase Edge Function: admin-update-store-email
+// Supabase Edge Function: admin-update-store-email (deployed as `hyper-handler`)
 // Securely overrides a single store owner's login email in BOTH Supabase Auth (strictly by UUID)
 // and public.shops (strictly by store id), with rollback protection, audit logging, and
-// Gmail SMTP confirmation + security notice emails.
+// branded responsive Gmail SMTP confirmation + security notice emails.
 //
 // SECURITY:
-//   - SUPABASE_SERVICE_ROLE_KEY, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SITE_URL
+//   - SUPABASE_SERVICE_ROLE_KEY, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SITE_URL, ALLOWED_ORIGINS
 //     are read EXCLUSIVELY from server-side Deno.env secrets.
+//   - Never logs or returns SMTP_PASS.
 //   - Caller MUST present a valid authenticated Super Admin JWT (app_metadata.role === 'admin').
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -68,9 +69,40 @@ function generateCryptoTempPassword(): string {
   return `Snap@${suffix}`;
 }
 
+function isOriginAllowed(origin: string, allowedList: string[]): boolean {
+  if (!origin) return false;
+  const normalized = origin.trim().replace(/\/+$/, '');
+  if (allowedList.includes(normalized)) return true;
+
+  for (const pattern of allowedList) {
+    if (pattern.includes('*')) {
+      const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[a-z0-9-]+');
+      if (new RegExp(`^${escaped}$`, 'i').test(normalized)) {
+        return true;
+      }
+    }
+  }
+
+  try {
+    const parsed = new URL(normalized);
+    if (
+      parsed.protocol === 'https:' &&
+      parsed.hostname.endsWith('.run.app') &&
+      (parsed.hostname.startsWith('ais-dev-') || parsed.hostname.startsWith('ais-pre-'))
+    ) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+
+  return false;
+}
+
 /**
- * Minimal, zero-dependency SMTP client over TLS (port 465) or STARTTLS (port 587)
+ * Minimal, zero-dependency SMTP client over SSL/TLS (port 465) or STARTTLS (port 587)
  * designed for Gmail SMTP (`smtp.gmail.com`) in Supabase Deno Edge Runtime.
+ * Never logs or returns `params.pass`.
  */
 async function sendMailViaSmtp(params: {
   host: string;
@@ -82,12 +114,30 @@ async function sendMailViaSmtp(params: {
   subject: string;
   html: string;
   text: string;
-}): Promise<{ sent: boolean; error?: string }> {
+}): Promise<{ sent: boolean; error: string | null }> {
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
 
   let conn: Deno.Conn | null = null;
   let buffer = '';
+  let step = 'connect';
+
+  const withTimeout = <T>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(new Error(`SMTP ${label} timed out after ${ms / 1000}s`));
+      }, ms);
+      promise.then(
+        (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        (err) => {
+          clearTimeout(timer);
+          reject(err);
+        }
+      );
+    });
 
   const readResponse = async (): Promise<string> => {
     while (true) {
@@ -101,7 +151,7 @@ async function sendMailViaSmtp(params: {
         }
       }
       const chunk = new Uint8Array(4096);
-      const n = await conn!.read(chunk);
+      const n = await withTimeout(conn!.read(chunk), 15000, `${step} read`);
       if (n === null) {
         const remaining = buffer;
         buffer = '';
@@ -112,21 +162,31 @@ async function sendMailViaSmtp(params: {
   };
 
   const sendLine = async (line: string): Promise<void> => {
-    await conn!.write(encoder.encode(`${line}\r\n`));
+    await withTimeout(conn!.write(encoder.encode(`${line}\r\n`)), 15000, `${step} write`);
   };
 
-  const expectCode = async (prefixes: string[], step: string): Promise<void> => {
+  const expectCode = async (prefixes: string[], currentStep: string): Promise<void> => {
+    step = currentStep;
     const resp = await readResponse();
     if (!prefixes.some((p) => resp.startsWith(p))) {
-      throw new Error(`SMTP ${step} failed: ${resp.trim().slice(0, 180)}`);
+      throw new Error(`SMTP ${currentStep} failed: ${resp.trim().slice(0, 220) || 'empty reply'}`);
     }
   };
 
   try {
+    step = `connect (${params.host}:${params.port})`;
     if (params.port === 465) {
-      conn = await Deno.connectTls({ hostname: params.host, port: params.port });
+      conn = await withTimeout(
+        Deno.connectTls({ hostname: params.host, port: params.port }),
+        15000,
+        'TLS connect'
+      );
     } else {
-      conn = await Deno.connect({ hostname: params.host, port: params.port });
+      conn = await withTimeout(
+        Deno.connect({ hostname: params.host, port: params.port }),
+        15000,
+        'TCP connect'
+      );
     }
 
     await expectCode(['220'], 'greeting');
@@ -136,18 +196,22 @@ async function sendMailViaSmtp(params: {
     if (params.port !== 465) {
       await sendLine('STARTTLS');
       await expectCode(['220'], 'STARTTLS');
-      conn = await Deno.startTls(conn as Deno.TcpConn, { hostname: params.host });
+      conn = await withTimeout(
+        Deno.startTls(conn as Deno.TcpConn, { hostname: params.host }),
+        15000,
+        'STARTTLS upgrade'
+      );
       buffer = '';
       await sendLine('EHLO snaporder.local');
-      await expectCode(['250'], 'EHLO TLS');
+      await expectCode(['250'], 'EHLO after TLS');
     }
 
     await sendLine('AUTH LOGIN');
     await expectCode(['334'], 'AUTH LOGIN');
     await sendLine(btoa(params.user));
-    await expectCode(['334'], 'SMTP_USER');
+    await expectCode(['334'], 'AUTH USER');
     await sendLine(btoa(params.pass));
-    await expectCode(['235'], 'SMTP_PASS');
+    await expectCode(['235'], 'AUTH PASS (check 16-char Gmail App Password)');
 
     const safeFrom = sanitizeHeaderValue(params.user);
     const safeTo = sanitizeHeaderValue(params.to);
@@ -186,15 +250,27 @@ async function sendMailViaSmtp(params: {
       `.`,
     ].join('\r\n');
 
-    await conn.write(encoder.encode(`${body}\r\n`));
+    step = 'DATA write';
+    await withTimeout(conn.write(encoder.encode(`${body}\r\n`)), 20000, 'DATA write');
     await expectCode(['250'], 'message delivery');
-    await sendLine('QUIT');
-    return { sent: true };
+    try {
+      await sendLine('QUIT');
+    } catch {
+      // ignore QUIT errors after 250 OK
+    }
+    return { sent: true, error: null };
   } catch (err) {
-    return {
-      sent: false,
-      error: err instanceof Error ? err.message : 'SMTP delivery failed.',
-    };
+    const rawMsg = err instanceof Error ? err.message : String(err || 'SMTP delivery failed.');
+    const safeMsg = params.pass ? rawMsg.split(params.pass).join('[REDACTED]') : rawMsg;
+    console.error('[SMTP_ERROR]', {
+      host: params.host,
+      port: params.port,
+      user: params.user,
+      to: params.to,
+      step,
+      error: safeMsg,
+    });
+    return { sent: false, error: safeMsg };
   } finally {
     try {
       conn?.close();
@@ -211,63 +287,82 @@ function buildNewEmailConfirmation(params: {
   newEmail: string;
   oldEmail: string;
   reason: string;
+  supportEmail: string;
   tempPassword?: string;
 }): { subject: string; html: string; text: string } {
   const loginUrl = `${params.siteUrl}/${params.slug}/login`;
   const subject = `SnapOrder Login Email Updated — ${params.shopName}`;
   const passwordRow = params.tempPassword
     ? `<tr>
-        <td style="padding:6px 0;color:#6B7280;font-size:13px;">Temporary Password</td>
-        <td style="padding:6px 0;font-family:monospace;font-weight:700;color:#111827;font-size:14px;">${esc(params.tempPassword)}</td>
+        <td style="padding:9px 0;color:#6B7280;font-size:13px;border-top:1px solid #F3F4F6;">Temporary Password</td>
+        <td style="padding:9px 0;font-family:'Courier New',monospace;font-weight:700;color:#111827;font-size:14px;border-top:1px solid #F3F4F6;word-break:break-all;">${esc(params.tempPassword)}</td>
       </tr>`
     : '';
 
   const html = `<!doctype html>
-<html>
-  <body style="margin:0;padding:0;background:#FFF5EB;font-family:Arial,Helvetica,sans-serif;color:#111827;">
-    <table width="100%" cellpadding="0" cellspacing="0" style="padding:24px 12px;">
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${esc(subject)}</title>
+    <style>
+      @media only screen and (max-width: 520px) {
+        .so-card-pad { padding: 20px 18px !important; }
+        .so-btn { display: block !important; width: 100% !important; text-align: center !important; box-sizing: border-box !important; }
+      }
+    </style>
+  </head>
+  <body style="margin:0;padding:0;background:#FFF5EB;font-family:Arial,Helvetica,sans-serif;color:#111827;-webkit-text-size-adjust:100%;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#FFF5EB;padding:24px 12px;">
       <tr>
         <td align="center">
-          <table width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#FFFFFF;border-radius:16px;overflow:hidden;border:1px solid #FED7AA;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#FFFFFF;border-radius:18px;overflow:hidden;border:1px solid #FED7AA;box-shadow:0 4px 18px rgba(17,24,39,0.06);">
             <tr>
-              <td style="background:#0C831F;padding:22px 28px;color:#FFFFFF;">
-                <div style="font-size:21px;font-weight:800;">SnapOrder</div>
-                <div style="font-size:13px;opacity:0.95;margin-top:4px;">Your store owner login email has been updated</div>
+              <td style="background:#FF6B00;padding:26px 28px;color:#FFFFFF;" class="so-card-pad">
+                <div style="font-size:24px;font-weight:800;letter-spacing:-0.02em;line-height:1.1;">SnapOrder</div>
+                <div style="font-size:13px;opacity:0.95;margin-top:6px;">Your store owner login email has been updated</div>
               </td>
             </tr>
             <tr>
-              <td style="padding:26px 28px;">
-                <h1 style="margin:0 0 10px;font-size:19px;color:#111827;">${esc(params.shopName)}</h1>
-                <p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#4B5563;">
-                  SnapOrder Admin has updated the owner login email for <strong>${esc(params.shopName)}</strong> (<code>/${esc(params.slug)}</code>) to this email address. Your previous login email is no longer linked to this store.
+              <td style="padding:28px;" class="so-card-pad">
+                <h1 style="margin:0 0 10px;font-size:20px;line-height:1.3;color:#111827;">${esc(params.shopName)}</h1>
+                <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#4B5563;">
+                  SnapOrder Admin has updated the owner login email for <strong>${esc(params.shopName)}</strong> (<code style="font-family:'Courier New',monospace;">/${esc(params.slug)}</code>) to this email address. Your previous login email is no longer linked to this store.
                 </p>
-                <table width="100%" cellpadding="0" cellspacing="0" style="background:#F9FAFB;border:1px solid #E5E7EB;border-radius:12px;padding:12px 16px;margin-bottom:18px;">
+
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F9FAFB;border:1px solid #E5E7EB;border-radius:12px;padding:6px 16px;margin-bottom:16px;">
                   <tr>
-                    <td style="padding:6px 0;color:#6B7280;font-size:13px;width:42%;">New Login Email</td>
-                    <td style="padding:6px 0;font-family:monospace;font-weight:700;font-size:13px;color:#0C831F;">${esc(params.newEmail)}</td>
+                    <td style="padding:9px 0;color:#6B7280;font-size:13px;width:40%;">New Login Email</td>
+                    <td style="padding:9px 0;font-family:'Courier New',monospace;font-weight:700;font-size:13px;color:#0C831F;word-break:break-all;">${esc(params.newEmail)}</td>
                   </tr>
                   ${passwordRow}
                   <tr>
-                    <td style="padding:6px 0;color:#6B7280;font-size:13px;">Reason</td>
-                    <td style="padding:6px 0;font-size:13px;color:#111827;">${esc(params.reason)}</td>
+                    <td style="padding:9px 0;color:#6B7280;font-size:13px;border-top:1px solid #F3F4F6;">Admin Note</td>
+                    <td style="padding:9px 0;font-size:13px;color:#111827;border-top:1px solid #F3F4F6;">${esc(params.reason)}</td>
                   </tr>
                 </table>
-                ${
-                  params.tempPassword
-                    ? `<div style="background:#ECFDF5;border:1px solid #A7F3D0;border-radius:10px;padding:11px 14px;margin-bottom:18px;font-size:12px;color:#065F46;">
-                        <strong>Security Note:</strong> You will be prompted to set a new private password immediately on your next login.
-                      </div>`
-                    : ''
-                }
-                <a href="${esc(loginUrl)}" style="display:inline-block;background:#FF6B00;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:13px;padding:12px 20px;border-radius:10px;">Open Owner Login</a>
+
+                <div style="background:#ECFDF5;border:1px solid #A7F3D0;border-radius:10px;padding:12px 14px;margin-bottom:20px;font-size:12px;line-height:1.5;color:#065F46;">
+                  <strong>Security Note:</strong> ${
+                    params.tempPassword
+                      ? 'You will be prompted to set a new private password immediately on your next login.'
+                      : 'Keep your login credentials confidential. If you did not request this update, contact SnapOrder Support immediately.'
+                  }
+                </div>
+
+                <a href="${esc(loginUrl)}" class="so-btn" style="display:inline-block;background:#0C831F;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:14px;padding:13px 24px;border-radius:10px;">Open Owner Login</a>
               </td>
             </tr>
             <tr>
-              <td style="background:#F9FAFB;padding:12px 28px;border-top:1px solid #E5E7EB;font-size:11px;color:#6B7280;">
-                If you did not request this update, contact SnapOrder Support immediately.
+              <td style="background:#F9FAFB;padding:16px 28px;border-top:1px solid #E5E7EB;font-size:12px;line-height:1.5;color:#6B7280;" class="so-card-pad">
+                Questions or didn't request this change? Contact SnapOrder Support at
+                <a href="mailto:${esc(params.supportEmail)}" style="color:#FF6B00;font-weight:600;text-decoration:none;">${esc(params.supportEmail)}</a>.
               </td>
             </tr>
           </table>
+          <div style="max-width:600px;margin:12px auto 0;font-size:11px;color:#9CA3AF;text-align:center;">
+            Zero-commission QR ordering · SnapOrder
+          </div>
         </td>
       </tr>
     </table>
@@ -282,13 +377,13 @@ function buildNewEmailConfirmation(params: {
     ...(params.tempPassword
       ? [
           `Temporary Password: ${params.tempPassword}`,
-          `You will be prompted to set a new password immediately on your next login.`,
+          `Security Note: You will be prompted to set a new private password immediately on your next login.`,
         ]
       : []),
     `Login URL: ${loginUrl}`,
-    `Reason: ${params.reason}`,
+    `Admin Note: ${params.reason}`,
     ``,
-    `If you did not request this update, please contact SnapOrder Support immediately.`,
+    `If you did not request this update, contact SnapOrder Support immediately at ${params.supportEmail}.`,
   ].join('\n');
 
   return { subject, html, text };
@@ -301,34 +396,73 @@ function buildOldEmailSecurityNotice(params: {
   oldEmail: string;
   newEmail: string;
   reason: string;
+  supportEmail: string;
 }): { subject: string; html: string; text: string } {
-  const subject = `Security Notice: Login email changed for ${params.shopName}`;
+  const subject = `Security Alert: Login email changed for ${params.shopName}`;
   const html = `<!doctype html>
-<html>
-  <body style="margin:0;padding:0;background:#FFF5EB;font-family:Arial,Helvetica,sans-serif;color:#111827;">
-    <table width="100%" cellpadding="0" cellspacing="0" style="padding:24px 12px;">
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${esc(subject)}</title>
+    <style>
+      @media only screen and (max-width: 520px) {
+        .so-card-pad { padding: 20px 18px !important; }
+        .so-btn { display: block !important; width: 100% !important; text-align: center !important; box-sizing: border-box !important; }
+      }
+    </style>
+  </head>
+  <body style="margin:0;padding:0;background:#FFF5EB;font-family:Arial,Helvetica,sans-serif;color:#111827;-webkit-text-size-adjust:100%;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#FFF5EB;padding:24px 12px;">
       <tr>
         <td align="center">
-          <table width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#FFFFFF;border-radius:16px;overflow:hidden;border:1px solid #FED7AA;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#FFFFFF;border-radius:18px;overflow:hidden;border:1px solid #FED7AA;box-shadow:0 4px 18px rgba(17,24,39,0.06);">
             <tr>
-              <td style="background:#FF6B00;padding:22px 28px;color:#FFFFFF;">
-                <div style="font-size:21px;font-weight:800;">SnapOrder Security Notice</div>
-                <div style="font-size:13px;opacity:0.95;margin-top:4px;">Store owner email address updated by Admin</div>
+              <td style="background:#FF6B00;padding:26px 28px;color:#FFFFFF;" class="so-card-pad">
+                <div style="font-size:24px;font-weight:800;letter-spacing:-0.02em;line-height:1.1;">SnapOrder</div>
+                <div style="font-size:13px;opacity:0.95;margin-top:6px;">Security Alert — Store Owner Email Changed</div>
               </td>
             </tr>
             <tr>
-              <td style="padding:26px 28px;">
-                <p style="margin:0 0 14px;font-size:14px;line-height:1.5;color:#374151;">
-                  The owner login email for <strong>${esc(params.shopName)}</strong> (<code>/${esc(params.slug)}</code>) was updated by SnapOrder Admin from <strong>${esc(params.oldEmail)}</strong> to <strong>${esc(params.newEmail)}</strong>.
+              <td style="padding:28px;" class="so-card-pad">
+                <h1 style="margin:0 0 10px;font-size:19px;line-height:1.3;color:#111827;">Login email updated for ${esc(params.shopName)}</h1>
+                <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#374151;">
+                  The owner login email for <strong>${esc(params.shopName)}</strong> (<code style="font-family:'Courier New',monospace;">/${esc(params.slug)}</code>) was changed by SnapOrder Admin.
                 </p>
-                <div style="background:#FEF2F2;border:1px solid #FECACA;border-radius:10px;padding:12px 14px;margin-bottom:16px;font-size:12px;color:#991B1B;">
-                  <strong>Important:</strong> This email address can no longer be used to sign in to <strong>${esc(params.shopName)}</strong>.
+
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F9FAFB;border:1px solid #E5E7EB;border-radius:12px;padding:6px 16px;margin-bottom:16px;">
+                  <tr>
+                    <td style="padding:9px 0;color:#6B7280;font-size:13px;width:40%;">Previous Email</td>
+                    <td style="padding:9px 0;font-family:'Courier New',monospace;font-size:13px;color:#111827;word-break:break-all;">${esc(params.oldEmail)}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:9px 0;color:#6B7280;font-size:13px;border-top:1px solid #F3F4F6;">New Email</td>
+                    <td style="padding:9px 0;font-family:'Courier New',monospace;font-weight:700;font-size:13px;color:#0C831F;border-top:1px solid #F3F4F6;word-break:break-all;">${esc(params.newEmail)}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:9px 0;color:#6B7280;font-size:13px;border-top:1px solid #F3F4F6;">Admin Reason / Note</td>
+                    <td style="padding:9px 0;font-size:13px;color:#111827;border-top:1px solid #F3F4F6;">${esc(params.reason)}</td>
+                  </tr>
+                </table>
+
+                <div style="background:#FEF2F2;border:1px solid #FECACA;border-radius:10px;padding:12px 14px;margin-bottom:20px;font-size:12px;line-height:1.5;color:#991B1B;">
+                  <strong>Unauthorized change?</strong> Your previous email (<strong>${esc(params.oldEmail)}</strong>) can no longer sign in to <strong>${esc(params.shopName)}</strong>. If you did not authorize this change, contact SnapOrder Support immediately at <a href="mailto:${esc(params.supportEmail)}" style="color:#991B1B;font-weight:700;">${esc(params.supportEmail)}</a>.
                 </div>
-                <p style="margin:0 0 10px;font-size:13px;color:#4B5563;"><strong>Admin Note:</strong> ${esc(params.reason)}</p>
-                <p style="margin:0;font-size:13px;color:#4B5563;">If you did not authorize this change, please contact SnapOrder Support immediately at <a href="${esc(params.siteUrl)}" style="color:#FF6B00;">${esc(params.siteUrl)}</a>.</p>
+
+                <a href="mailto:${esc(params.supportEmail)}?subject=${encodeURIComponent(`Unauthorized email change: ${params.shopName}`)}" class="so-btn" style="display:inline-block;background:#0C831F;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:14px;padding:13px 22px;border-radius:10px;">Contact SnapOrder Support</a>
+              </td>
+            </tr>
+            <tr>
+              <td style="background:#F9FAFB;padding:16px 28px;border-top:1px solid #E5E7EB;font-size:12px;line-height:1.5;color:#6B7280;" class="so-card-pad">
+                SnapOrder Security Team ·
+                <a href="mailto:${esc(params.supportEmail)}" style="color:#FF6B00;font-weight:600;text-decoration:none;">${esc(params.supportEmail)}</a>
+                · <a href="${esc(params.siteUrl)}" style="color:#6B7280;text-decoration:none;">${esc(params.siteUrl)}</a>
               </td>
             </tr>
           </table>
+          <div style="max-width:600px;margin:12px auto 0;font-size:11px;color:#9CA3AF;text-align:center;">
+            Zero-commission QR ordering · SnapOrder
+          </div>
         </td>
       </tr>
     </table>
@@ -336,15 +470,15 @@ function buildOldEmailSecurityNotice(params: {
 </html>`;
 
   const text = [
-    `SnapOrder Security Notice — ${params.shopName} (/${params.slug})`,
+    `SnapOrder Security Alert — ${params.shopName} (/${params.slug})`,
     ``,
-    `The owner login email for ${params.shopName} was updated by SnapOrder Admin.`,
+    `The owner login email for ${params.shopName} was changed by SnapOrder Admin.`,
     `Previous Email: ${params.oldEmail}`,
     `New Email: ${params.newEmail}`,
-    `Admin Note: ${params.reason}`,
+    `Admin Reason / Note: ${params.reason}`,
     ``,
     `This email address can no longer sign in to ${params.shopName}.`,
-    `If you did not authorize this change, contact SnapOrder Support immediately.`,
+    `If you did not authorize this change, contact SnapOrder Support immediately at ${params.supportEmail}.`,
   ].join('\n');
 
   return { subject, html, text };
@@ -362,15 +496,16 @@ function jsonResponse(
 }
 
 Deno.serve(async (req: Request) => {
-  const siteUrl = safeUrl(Deno.env.get('SITE_URL'), 'https://snaporder.ai.studio');
-  const reqOrigin = req.headers.get('Origin') || '';
+  const siteUrl = safeUrl((Deno.env.get('SITE_URL') || '').trim(), 'https://snaporder.ai.studio');
+  const reqOrigin = (req.headers.get('Origin') || '').trim();
   const extraOrigins = (Deno.env.get('ALLOWED_ORIGINS') || '')
     .split(',')
-    .map((o) => safeUrl(o, ''))
+    .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean);
-  const allowedOrigins = Array.from(new Set([siteUrl, ...extraOrigins].filter(Boolean)));
-  const allowOriginHeader =
-    reqOrigin && allowedOrigins.includes(reqOrigin.replace(/\/+$/, '')) ? reqOrigin : siteUrl;
+  const allowedOrigins = Array.from(
+    new Set([siteUrl, 'https://snaporder.ai.studio', ...extraOrigins].filter(Boolean))
+  );
+  const allowOriginHeader = isOriginAllowed(reqOrigin, allowedOrigins) ? reqOrigin : siteUrl;
 
   const corsHeaders: Record<string, string> = {
     'Access-Control-Allow-Origin': allowOriginHeader,
@@ -380,16 +515,16 @@ Deno.serve(async (req: Request) => {
   };
 
   if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
+    return new Response('ok', { status: 200, headers: corsHeaders });
   }
   if (req.method !== 'POST') {
     return jsonResponse({ success: false, error: 'Method not allowed.' }, 405, corsHeaders);
   }
 
   try {
-    const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
-    const anonKey = Deno.env.get('SUPABASE_ANON_KEY') || '';
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+    const supabaseUrl = (Deno.env.get('SUPABASE_URL') || '').trim();
+    const anonKey = (Deno.env.get('SUPABASE_ANON_KEY') || '').trim();
+    const serviceRoleKey = (Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '').trim();
 
     if (!supabaseUrl || !serviceRoleKey) {
       return jsonResponse(
@@ -513,7 +648,6 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Extra safety assertion if client passed expected owner_user_id
     if (expectedOwnerUserId && expectedOwnerUserId !== targetUserId) {
       return jsonResponse(
         {
@@ -526,7 +660,6 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Never allow store email override to mutate a Super Admin Auth account
     if (targetUserId === callerData.user.id) {
       return jsonResponse(
         {
@@ -538,7 +671,6 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Ensure newEmail is not already used by ANY other store (id != storeId)
     const { data: dupShop } = await admin
       .from('shops')
       .select('id, name, slug')
@@ -554,7 +686,6 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Confirm linked Auth user exists & is not a Super Admin
     const { data: authUserRes, error: authLookupErr } =
       await admin.auth.admin.getUserById(targetUserId);
 
@@ -655,7 +786,6 @@ Deno.serve(async (req: Request) => {
       .eq('id', storeId);
 
     if (shopUpdateErr) {
-      // Roll back Auth email so DB and Auth never drift out of sync
       if (previousAuthEmail && isValidEmail(previousAuthEmail)) {
         await admin.auth.admin.updateUserById(targetUserId, {
           email: previousAuthEmail,
@@ -688,11 +818,20 @@ Deno.serve(async (req: Request) => {
       .select('*')
       .single();
 
-    // 7. Confirmation Email (newEmail) + Security Notice (oldEmail) via Gmail SMTP secrets
-    const smtpHost = Deno.env.get('SMTP_HOST') || '';
-    const smtpPort = Number(Deno.env.get('SMTP_PORT') || 465);
-    const smtpUser = Deno.env.get('SMTP_USER') || '';
-    const smtpPass = Deno.env.get('SMTP_PASS') || '';
+    // 7. Confirmation Email (newEmail) + Security Alert (oldEmail) via Gmail SMTP secrets
+    const smtpHost = (Deno.env.get('SMTP_HOST') || '').trim() || 'smtp.gmail.com';
+    const parsedPort = Number((Deno.env.get('SMTP_PORT') || '').trim() || '465');
+    const smtpPort = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 465;
+    const smtpUser = (Deno.env.get('SMTP_USER') || '').trim();
+    const smtpPass = (Deno.env.get('SMTP_PASS') || '').replace(/\s+/g, '');
+    const supportEmail = (
+      Deno.env.get('SUPPORT_EMAIL') ||
+      smtpUser ||
+      'vikashometv91@gmail.com'
+    ).trim();
+    const smtpUserConfigured = smtpUser.length > 0;
+    const smtpPassConfigured = smtpPass.length > 0;
+
     const shopName = String(shopRow.name || 'Your Store');
     const shopSlug = String(shopRow.slug || '');
 
@@ -700,13 +839,14 @@ Deno.serve(async (req: Request) => {
     let oldEmailSent = false;
     const emailErrors: string[] = [];
 
-    if (!smtpHost || !smtpUser || !smtpPass) {
-      emailErrors.push(
-        'Gmail SMTP secrets (SMTP_HOST, SMTP_USER, SMTP_PASS) are not configured yet.'
-      );
+    if (!smtpUserConfigured || !smtpPassConfigured) {
+      const missing: string[] = [];
+      if (!smtpUserConfigured) missing.push('SMTP_USER');
+      if (!smtpPassConfigured) missing.push('SMTP_PASS');
+      const msg = `Missing Supabase Edge Function secret(s): ${missing.join(', ')}.`;
+      console.error('[SMTP_ERROR]', { step: 'config', error: msg });
+      emailErrors.push(msg);
     } else {
-      const port = Number.isFinite(smtpPort) && smtpPort > 0 ? smtpPort : 465;
-
       const newRendered = buildNewEmailConfirmation({
         siteUrl,
         shopName,
@@ -714,11 +854,12 @@ Deno.serve(async (req: Request) => {
         newEmail,
         oldEmail: resolvedOldEmail,
         reason,
+        supportEmail,
         tempPassword: resetTempPassword ? finalTempPassword : undefined,
       });
       const newMailRes = await sendMailViaSmtp({
         host: smtpHost,
-        port,
+        port: smtpPort,
         user: smtpUser,
         pass: smtpPass,
         fromName: 'SnapOrder',
@@ -732,11 +873,7 @@ Deno.serve(async (req: Request) => {
         emailErrors.push(`New email: ${newMailRes.error}`);
       }
 
-      if (
-        resolvedOldEmail &&
-        isValidEmail(resolvedOldEmail) &&
-        resolvedOldEmail !== newEmail
-      ) {
+      if (resolvedOldEmail && isValidEmail(resolvedOldEmail) && resolvedOldEmail !== newEmail) {
         const oldRendered = buildOldEmailSecurityNotice({
           siteUrl,
           shopName,
@@ -744,10 +881,11 @@ Deno.serve(async (req: Request) => {
           oldEmail: resolvedOldEmail,
           newEmail,
           reason,
+          supportEmail,
         });
         const oldMailRes = await sendMailViaSmtp({
           host: smtpHost,
-          port,
+          port: smtpPort,
           user: smtpUser,
           pass: smtpPass,
           fromName: 'SnapOrder Security',
@@ -758,7 +896,7 @@ Deno.serve(async (req: Request) => {
         });
         oldEmailSent = oldMailRes.sent;
         if (!oldMailRes.sent && oldMailRes.error) {
-          emailErrors.push(`Security notice: ${oldMailRes.error}`);
+          emailErrors.push(`Security alert: ${oldMailRes.error}`);
         }
       }
     }
@@ -776,7 +914,9 @@ Deno.serve(async (req: Request) => {
         mustChangePassword: resetTempPassword,
         emailSent,
         oldEmailSent,
-        ...(emailErrors.length > 0 ? { emailError: emailErrors.join(' | ') } : {}),
+        emailError: emailErrors.length > 0 ? emailErrors.join(' | ') : null,
+        smtpUserConfigured,
+        smtpPassConfigured,
         ...(generatedServerTempPassword && finalTempPassword
           ? { tempPassword: finalTempPassword }
           : {}),
@@ -786,13 +926,8 @@ Deno.serve(async (req: Request) => {
       corsHeaders
     );
   } catch (err) {
-    return jsonResponse(
-      {
-        success: false,
-        error: err instanceof Error ? err.message : 'Unexpected server error.',
-      },
-      500,
-      corsHeaders
-    );
+    const msg = err instanceof Error ? err.message : 'Unexpected server error.';
+    console.error('[ADMIN_UPDATE_EMAIL_ERROR]', msg);
+    return jsonResponse({ success: false, error: msg }, 500, corsHeaders);
   }
 });

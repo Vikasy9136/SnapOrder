@@ -10,6 +10,20 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'pwa-dev-hmr-guard',
+        apply: 'serve',
+        configureServer(server) {
+          if (process.env.DISABLE_HMR === 'true') {
+            server.middlewares.use('/@vite-plugin-pwa/pwa-entry-point-loaded', (_req, res) => {
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+              res.setHeader('Cache-Control', 'no-store');
+              res.end('export default function registerDevSW() {}\n');
+            });
+          }
+        },
+      },
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [

@@ -128,8 +128,8 @@ export async function adjustProductStockInSupabase(params: {
 }
 
 /**
- * Triggers atomic server-side stock deduction on online order creation (`restore=false`)
- * or automatic restoration on order cancellation (`restore=true`).
+ * Triggers atomic server-side stock deduction ONLY when an order is marked `delivered` (`restore=false`)
+ * or restoration when an already-delivered order is returned/restocked (`restore=true`).
  * Safe & non-blocking if the inventory SQL migration hasn't been executed yet.
  */
 export async function deductOrRestoreOrderStock(

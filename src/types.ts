@@ -269,7 +269,9 @@ export interface Product {
 
 export type StockLogReason =
   | 'online_order'
+  | 'online_order_delivered'
   | 'order_cancelled_restore'
+  | 'order_returned_restore'
   | 'offline_sale'
   | 'restock'
   | 'manual_adjustment';
@@ -334,6 +336,8 @@ export interface Order {
   queueDate?: string;
   prepTimeMins?: number;
   kotPrinted?: boolean;
+  stockDeducted?: boolean;
+  stockRestored?: boolean;
   createdAt: string;
 }
 

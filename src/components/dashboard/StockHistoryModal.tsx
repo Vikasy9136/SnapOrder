@@ -15,8 +15,16 @@ const REASON_META: Record<StockLogReason, { label: string; badgeClass: string }>
     label: 'Online Order',
     badgeClass: 'bg-sky-50 text-sky-700 border-sky-200',
   },
+  online_order_delivered: {
+    label: 'Delivered Order',
+    badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  },
   order_cancelled_restore: {
     label: 'Order Cancelled',
+    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  },
+  order_returned_restore: {
+    label: 'Returned / Restocked',
     badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   },
   offline_sale: {

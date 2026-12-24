@@ -477,13 +477,18 @@ Deno.serve(async (req: Request) => {
     .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean);
   const allowedOrigins = Array.from(
-    new Set([siteUrl, 'https://snaporder.ai.studio', ...extraOrigins].filter(Boolean))
+    new Set(
+      [siteUrl, 'https://snaporder.ai.studio', 'https://www.snaporder.ai.studio', ...extraOrigins].filter(
+        Boolean
+      )
+    )
   );
   const allowOriginHeader = isOriginAllowed(reqOrigin, allowedOrigins) ? reqOrigin : siteUrl;
 
   const corsHeaders: Record<string, string> = {
     'Access-Control-Allow-Origin': allowOriginHeader,
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Headers':
+      'authorization, x-client-info, apikey, content-type, x-retry-count, traceparent, tracestate, baggage',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     Vary: 'Origin',
   };
@@ -566,13 +571,39 @@ Deno.serve(async (req: Request) => {
     });
 
     // Strict tenant-scoped lookup (order must belong to storeId)
-    const { data: storeRow, error: storeErr } = await admin
+    let { data: storeRow, error: storeErr } = await admin
       .from('shops')
       .select('id, name, slug, owner_id, owner_email')
       .eq('id', storeId)
-      .single();
+      .maybeSingle();
 
-    if (storeErr || !storeRow) {
+    if (
+      storeErr &&
+      (storeErr.code === '42703' || storeErr.code === 'PGRST204' || /owner_email/i.test(storeErr.message || ''))
+    ) {
+      const retry = await admin
+        .from('shops')
+        .select('id, name, slug, owner_id')
+        .eq('id', storeId)
+        .maybeSingle();
+      storeRow = retry.data ? { ...retry.data, owner_email: null } : null;
+      storeErr = retry.error;
+    }
+
+    if (storeErr) {
+      console.error('[RECEIPT_EMAIL_STORE_ERROR]', storeErr.code, storeErr.message);
+      return jsonResponse(
+        {
+          success: false,
+          emailSent: false,
+          emailError: `Store lookup failed (${storeErr.code || 'DB'}): ${storeErr.message}`,
+        },
+        500,
+        corsHeaders
+      );
+    }
+
+    if (!storeRow) {
       return jsonResponse(
         { success: false, emailSent: false, emailError: 'Store not found.' },
         404,
@@ -587,9 +618,22 @@ Deno.serve(async (req: Request) => {
       )
       .eq('id', orderId)
       .eq('shop_id', storeId)
-      .single();
+      .maybeSingle();
 
-    if (orderErr || !orderRow) {
+    if (orderErr) {
+      console.error('[RECEIPT_EMAIL_ORDER_ERROR]', orderErr.code, orderErr.message);
+      return jsonResponse(
+        {
+          success: false,
+          emailSent: false,
+          emailError: `Order lookup failed (${orderErr.code || 'DB'}): ${orderErr.message}`,
+        },
+        500,
+        corsHeaders
+      );
+    }
+
+    if (!orderRow) {
       return jsonResponse(
         {
           success: false,

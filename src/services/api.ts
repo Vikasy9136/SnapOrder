@@ -418,6 +418,8 @@ export function mapOrderRow(row: Row): Order {
         ? Math.max(5, Math.floor(toNum(row.prep_time_mins, 15)))
         : undefined,
     kotPrinted: typeof row.kot_printed === 'boolean' ? row.kot_printed : false,
+    stockDeducted: typeof row.stock_deducted === 'boolean' ? row.stock_deducted : false,
+    stockRestored: typeof row.stock_restored === 'boolean' ? row.stock_restored : false,
     createdAt: String(row.created_at || new Date().toISOString()),
   };
 }
@@ -941,10 +943,7 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
   }
 
   const mapped = mapOrderRow(inserted as Row);
-  // Atomically deduct stock via Postgres RPC (safe & non-blocking if migration not run yet)
-  if (isUuid(mapped.id)) {
-    void supabase.rpc('deduct_order_stock', { p_order_id: mapped.id, p_restore: false });
-  }
+  // Stock is NOT deducted on order placement — only when the order is marked 'delivered'
   invalidateCachePrefix('stores:');
   invalidateCachePrefix('menu:');
   return {

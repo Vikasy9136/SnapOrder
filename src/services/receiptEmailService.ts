@@ -63,7 +63,7 @@ export async function sendOrderReceiptPdfEmail(params: {
     const { data, error } = await supabase.functions.invoke(RECEIPT_EMAIL_FN, {
       body: {
         orderId: params.order.id,
-        storeId: params.shop.id,
+        storeId: params.order.shopId || params.shop.id,
         customerEmail: params.customerEmail?.trim().toLowerCase() || undefined,
         customerPhone: params.order.customerPhone,
         pdfBase64: base64,

@@ -432,9 +432,12 @@ export const OrdersBoardTab: React.FC<OrdersBoardTabProps> = ({
               <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           ) : (
-            <span className="flex-1 inline-flex items-center justify-center gap-1 text-xs font-semibold text-[#0C831F] py-1.5">
+            <span className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-[#0C831F] py-1.5">
               <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
               Completed
+              {order.stockDeducted && !order.stockRestored && (
+                <span className="text-[10px] font-medium text-slate-500">· Stock Deducted</span>
+              )}
             </span>
           )}
           <a

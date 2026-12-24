@@ -1830,22 +1830,52 @@ function AppContent() {
     const prevOrders = db.orders;
     const prevProducts = db.products;
     const targetOrder = db.orders.find((o) => o.id === orderId);
+    const shouldDeductOnDelivery =
+      status === 'delivered' &&
+      Boolean(targetOrder) &&
+      targetOrder!.status !== 'delivered' &&
+      !targetOrder!.stockDeducted;
     const shouldRestoreStock =
-      status === 'cancelled' && targetOrder && targetOrder.status !== 'cancelled';
+      status === 'cancelled' &&
+      Boolean(targetOrder) &&
+      targetOrder!.status !== 'cancelled' &&
+      Boolean(targetOrder!.stockDeducted) &&
+      !targetOrder!.stockRestored;
 
     setDb((prev) => {
-      const nextOrders = prev.orders.map((o) => (o.id === orderId ? { ...o, status } : o));
-      if (!shouldRestoreStock || !targetOrder) {
+      const nextOrders = prev.orders.map((o) =>
+        o.id === orderId
+          ? {
+              ...o,
+              status,
+              ...(shouldDeductOnDelivery ? { stockDeducted: true } : {}),
+              ...(shouldRestoreStock ? { stockRestored: true } : {}),
+            }
+          : o
+      );
+      if ((!shouldDeductOnDelivery && !shouldRestoreStock) || !targetOrder) {
         return { ...prev, orders: nextOrders };
       }
-      const restoreMap = new Map<string, number>();
+
+      const qtyMap = new Map<string, number>();
       for (const item of targetOrder.items) {
-        restoreMap.set(item.productId, (restoreMap.get(item.productId) || 0) + item.quantity);
+        qtyMap.set(item.productId, (qtyMap.get(item.productId) || 0) + item.quantity);
       }
+
       const nextProducts = prev.products.map((p) => {
-        const addQty = restoreMap.get(p.id);
-        if (!addQty || !p.trackStock) return p;
-        const nextQty = Math.max(0, Math.floor(Number(p.stockQty ?? 0))) + addQty;
+        const delta = qtyMap.get(p.id);
+        if (!delta || !p.trackStock) return p;
+        const currentQty = Math.max(0, Math.floor(Number(p.stockQty ?? 0)));
+        if (shouldDeductOnDelivery) {
+          const nextQty = Math.max(0, currentQty - delta);
+          return {
+            ...p,
+            stockQty: nextQty,
+            isAvailable: nextQty === 0 ? false : p.isAvailable ?? p.inStock,
+            inStock: nextQty === 0 ? false : p.inStock,
+          };
+        }
+        const nextQty = currentQty + delta;
         return {
           ...p,
           stockQty: nextQty,
@@ -1859,11 +1889,25 @@ function AppContent() {
     if (isSupabaseConfigured) {
       void updateOrderStatusInSupabase(orderId, status)
         .then(async () => {
-          if (shouldRestoreStock) {
+          if (shouldDeductOnDelivery) {
+            const rpcRes = await deductOrRestoreOrderStock(orderId, false);
+            if (targetOrder && rpcRes.ok && !rpcRes.skipped) {
+              showToast({
+                title: 'Order delivered & stock updated',
+                description:
+                  rpcRes.updatedProducts && rpcRes.updatedProducts > 0
+                    ? `Deducted stock for ${rpcRes.updatedProducts} tracked item(s).`
+                    : 'Inventory updated.',
+                variant: 'success',
+              });
+            } else {
+              showToast({ title: 'Order marked Delivered', variant: 'success' });
+            }
+          } else if (shouldRestoreStock) {
             await deductOrRestoreOrderStock(orderId, true);
             showToast({
               title: 'Order cancelled & stock restored',
-              description: 'Tracked item quantities have been added back to inventory.',
+              description: 'Previously deducted quantities have been added back.',
               variant: 'info',
             });
           } else {
@@ -1878,6 +1922,11 @@ function AppContent() {
             variant: 'error',
           });
         });
+    } else if (shouldDeductOnDelivery) {
+      showToast({
+        title: 'Order delivered & stock deducted',
+        variant: 'success',
+      });
     } else if (shouldRestoreStock) {
       showToast({ title: 'Order cancelled & stock restored', variant: 'info' });
     }
@@ -2264,26 +2313,12 @@ function AppContent() {
         notes: payload.notes,
       });
 
-      const deductMap = new Map<string, number>();
-      for (const item of savedOrder.items) {
-        deductMap.set(item.productId, (deductMap.get(item.productId) || 0) + item.quantity);
-      }
+      // Stock is NOT deducted on order placement — only when marked 'delivered'
       setDb((prev) => ({
         ...prev,
         orders: prev.orders.some((o) => o.id === savedOrder.id)
           ? prev.orders
           : [savedOrder, ...prev.orders],
-        products: prev.products.map((p) => {
-          const subQty = deductMap.get(p.id);
-          if (!subQty || !p.trackStock) return p;
-          const nextQty = Math.max(0, Math.floor(Number(p.stockQty ?? 0)) - subQty);
-          return {
-            ...p,
-            stockQty: nextQty,
-            isAvailable: nextQty === 0 ? false : p.isAvailable ?? p.inStock,
-            inStock: nextQty === 0 ? false : p.inStock,
-          };
-        }),
       }));
       showToast({
         title: `Order ${savedOrder.orderCode} placed`,

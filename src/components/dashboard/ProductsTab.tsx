@@ -1,7 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { Loader2, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
+import { CheckCircle2, Loader2, Pencil, Plus, Sparkles, Trash2, Upload, X, Zap } from 'lucide-react';
 import { uploadMediaFile } from '../../lib/mediaUpload';
 import { isSupabaseConfigured } from '../../lib/supabase';
+import {
+  contributeManualMasterImage,
+  findProductImage,
+  lookupCachedMasterImage,
+} from '../../services/productImageService';
 import type { DietaryType, Product, Shop } from '../../types';
 import { formatINR } from '../../utils/commerce';
 import { DietaryMark, ProductImage } from '../ProductImage';
@@ -18,6 +23,7 @@ interface ProductsTabProps {
 interface ProductFormState {
   id?: string;
   name: string;
+  brand: string;
   category: string;
   description: string;
   price: string;
@@ -26,6 +32,11 @@ interface ProductFormState {
   dietary: DietaryType;
   inStock: boolean;
   isBestseller: boolean;
+}
+
+interface AutoImageStatus {
+  kind: 'cached' | 'fetched' | 'not_found';
+  message: string;
 }
 
 export const ProductsTab: React.FC<ProductsTabProps> = ({
@@ -38,9 +49,12 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [modalOpen, setModalOpen] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [findingImage, setFindingImage] = useState(false);
+  const [autoImageStatus, setAutoImageStatus] = useState<AutoImageStatus | null>(null);
   const { showToast } = useToast();
   const [form, setForm] = useState<ProductFormState>({
     name: '',
+    brand: '',
     category: shop.businessType === 'restaurant' ? 'Signature Curries' : 'Staples & Rice',
     description: '',
     price: '',
@@ -67,6 +81,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
   const openNew = () => {
     setForm({
       name: '',
+      brand: '',
       category: categories[1] || (shop.businessType === 'restaurant' ? 'Mains' : 'Groceries'),
       description: '',
       price: '',
@@ -76,6 +91,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
       inStock: true,
       isBestseller: false,
     });
+    setAutoImageStatus(null);
     setModalOpen(true);
   };
 
@@ -83,6 +99,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
     setForm({
       id: product.id,
       name: product.name,
+      brand: '',
       category: product.category,
       description: product.description,
       price: String(product.price),
@@ -92,7 +109,64 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
       inStock: product.inStock,
       isBestseller: !!product.isBestseller,
     });
+    setAutoImageStatus(null);
     setModalOpen(true);
+  };
+
+  const handleCacheCheckOnBlur = async () => {
+    if (form.imageUrl.trim() || form.name.trim().length < 3 || findingImage || uploadingImage) {
+      return;
+    }
+    const cached = await lookupCachedMasterImage({
+      productName: form.name,
+      brand: form.brand,
+    });
+    if (cached.found && cached.imageUrl) {
+      setForm((prev) => (prev.imageUrl.trim() ? prev : { ...prev, imageUrl: cached.imageUrl || '' }));
+      setAutoImageStatus({
+        kind: 'cached',
+        message: 'Instant match loaded from Shared Library.',
+      });
+    }
+  };
+
+  const handleAutoFindImage = async () => {
+    if (!form.name.trim()) {
+      showToast({
+        title: 'Enter product name first',
+        description: 'Type the item name (and optional brand) to find a matching image.',
+        variant: 'info',
+      });
+      return;
+    }
+    setFindingImage(true);
+    setAutoImageStatus(null);
+    try {
+      const res = await findProductImage({
+        productName: form.name,
+        brand: form.brand,
+        storeId: shop.id,
+      });
+      if (res.found && res.imageUrl) {
+        setForm((prev) => ({ ...prev, imageUrl: res.imageUrl || '' }));
+        setAutoImageStatus(
+          res.cached
+            ? { kind: 'cached', message: 'Instant match from Shared Master Library (cached).' }
+            : { kind: 'fetched', message: 'Exact match found & saved permanently to Storage.' }
+        );
+        showToast({
+          title: res.cached ? 'Matched from Shared Library!' : 'Product image found & cached!',
+          variant: 'success',
+        });
+      } else {
+        setAutoImageStatus({
+          kind: 'not_found',
+          message: res.message || 'No exact free match found. Please upload a photo.',
+        });
+      }
+    } finally {
+      setFindingImage(false);
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -271,19 +345,88 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
               </button>
             </div>
             <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-              <div>
-                <label htmlFor="prod-name" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Item Name *
-                </label>
-                <input
-                  id="prod-name"
-                  type="text"
-                  required
-                  value={form.name}
-                  onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label htmlFor="prod-name" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Item Name *
+                  </label>
+                  <input
+                    id="prod-name"
+                    type="text"
+                    required
+                    value={form.name}
+                    placeholder={
+                      shop.businessType === 'restaurant'
+                        ? 'e.g. Paneer Butter Masala'
+                        : 'e.g. Taaza Milk 500ml'
+                    }
+                    onChange={(e) => {
+                      setForm((p) => ({ ...p, name: e.target.value }));
+                      if (autoImageStatus) setAutoImageStatus(null);
+                    }}
+                    onBlur={handleCacheCheckOnBlur}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="prod-brand" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Brand (optional)
+                  </label>
+                  <input
+                    id="prod-brand"
+                    type="text"
+                    value={form.brand}
+                    placeholder="e.g. Amul"
+                    onChange={(e) => {
+                      setForm((p) => ({ ...p, brand: e.target.value }));
+                      if (autoImageStatus) setAutoImageStatus(null);
+                    }}
+                    onBlur={handleCacheCheckOnBlur}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
+                  />
+                </div>
               </div>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-orange-100 bg-[#FFF5EB] px-3 py-2">
+                <p className="text-[11px] font-medium text-slate-700 leading-snug">
+                  Match your exact brand photo from the shared SnapOrder library or free Open Food Facts catalog.
+                </p>
+                <button
+                  type="button"
+                  disabled={findingImage || uploadingImage || !form.name.trim()}
+                  onClick={handleAutoFindImage}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#FF6B00] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#E65A00] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                >
+                  {findingImage ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                      Finding...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                      Auto-Find Image
+                    </>
+                  )}
+                </button>
+              </div>
+              {autoImageStatus && (
+                <div
+                  className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs font-medium ${
+                    autoImageStatus.kind === 'cached'
+                      ? 'border-emerald-200 bg-emerald-50 text-[#0C831F]'
+                      : autoImageStatus.kind === 'fetched'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-amber-200 bg-amber-50 text-amber-800'
+                  }`}
+                >
+                  {autoImageStatus.kind === 'cached' ? (
+                    <Zap className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+                  ) : autoImageStatus.kind === 'fetched' ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+                  ) : null}
+                  <span>{autoImageStatus.message}</span>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="prod-cat" className="block text-xs font-semibold text-slate-700 mb-1">
@@ -385,6 +528,14 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                           try {
                             const res = await uploadMediaFile(file, 'products', shop.slug);
                             setForm((p) => ({ ...p, imageUrl: res.url }));
+                            setAutoImageStatus(null);
+                            if (form.name.trim()) {
+                              void contributeManualMasterImage({
+                                productName: form.name,
+                                brand: form.brand,
+                                imageUrl: res.url,
+                              });
+                            }
                             showToast({ title: 'Product image uploaded', variant: 'success' });
                           } catch (err) {
                             showToast({
@@ -404,14 +555,32 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                     </label>
                   )}
                 </div>
-                <input
-                  id="prod-img"
-                  type="text"
-                  value={form.imageUrl}
-                  onChange={(e) => setForm((p) => ({ ...p, imageUrl: e.target.value }))}
-                  placeholder={isSupabaseConfigured ? 'Upload above or paste image URL...' : 'https://... or /src/assets/images/...'}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
-                />
+                <div className="flex items-center gap-2.5">
+                  {form.imageUrl.trim() && (
+                    <div className="w-11 h-11 rounded-lg overflow-hidden border border-slate-200 shrink-0 bg-slate-50">
+                      <ProductImage
+                        src={form.imageUrl.trim()}
+                        alt={form.name.trim() || 'Product preview'}
+                        category={form.category}
+                      />
+                    </div>
+                  )}
+                  <input
+                    id="prod-img"
+                    type="text"
+                    value={form.imageUrl}
+                    onChange={(e) => {
+                      setForm((p) => ({ ...p, imageUrl: e.target.value }));
+                      if (autoImageStatus) setAutoImageStatus(null);
+                    }}
+                    placeholder={
+                      isSupabaseConfigured
+                        ? 'Auto-Find above, upload, or paste image URL...'
+                        : 'https://... or /src/assets/images/...'
+                    }
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
+                  />
+                </div>
               </div>
               <div className="flex items-center gap-5 pt-1">
                 <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">

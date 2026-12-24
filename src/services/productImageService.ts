@@ -1,0 +1,248 @@
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { normalizeEdgeFunctionSlug } from '../utils/edgeFunction';
+import { buildNormalizedProductKey } from '../utils/productImageMatcher';
+
+export type ProductImageSource = 'open_food_facts' | 'manual_upload' | 'admin_verified';
+
+export interface FindProductImageResult {
+  found: boolean;
+  cached: boolean;
+  imageUrl: string | null;
+  source?: ProductImageSource;
+  isVerified?: boolean;
+  normalizedKey: string;
+  message?: string;
+}
+
+const FIND_PRODUCT_IMAGE_FN = normalizeEdgeFunctionSlug(
+  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_FIND_PRODUCT_IMAGE_FN,
+  'find-product-image'
+);
+
+const FALLBACK_MESSAGE = 'No exact free match found. Please upload a photo.';
+
+async function extractEdgeMessage(error: unknown): Promise<string | undefined> {
+  const errObj = error as {
+    context?: Response | { json?: () => Promise<unknown> };
+  };
+  const ctx = errObj?.context;
+  if (ctx && typeof ctx.json === 'function') {
+    try {
+      const cloned =
+        typeof (ctx as Response).clone === 'function' ? (ctx as Response).clone() : ctx;
+      const jsonFn = (cloned as { json?: () => Promise<unknown> }).json;
+      if (typeof jsonFn === 'function') {
+        const body = (await jsonFn.call(cloned)) as { message?: string; error?: string };
+        if (body?.message || body?.error) {
+          return String(body.message || body.error);
+        }
+      }
+    } catch {
+      // ignore non-JSON body
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Lightweight cache-only lookup directly against `public.master_product_images`.
+ * Used on input blur so existing shared images appear instantaneously with zero
+ * external API requests or Edge Function cold starts.
+ */
+export async function lookupCachedMasterImage(params: {
+  productName: string;
+  brand?: string;
+}): Promise<FindProductImageResult> {
+  const normalizedKey = buildNormalizedProductKey(params.productName, params.brand);
+  if (!normalizedKey || normalizedKey.length < 2 || !isSupabaseConfigured || !supabase) {
+    return {
+      found: false,
+      cached: false,
+      imageUrl: null,
+      normalizedKey,
+    };
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('master_product_images')
+      .select('image_url, source, is_verified')
+      .eq('normalized_key', normalizedKey)
+      .maybeSingle();
+
+    if (error || !data?.image_url) {
+      return {
+        found: false,
+        cached: false,
+        imageUrl: null,
+        normalizedKey,
+      };
+    }
+
+    return {
+      found: true,
+      cached: true,
+      imageUrl: String(data.image_url),
+      source: (data.source as ProductImageSource) || 'open_food_facts',
+      isVerified: Boolean(data.is_verified),
+      normalizedKey,
+    };
+  } catch {
+    return {
+      found: false,
+      cached: false,
+      imageUrl: null,
+      normalizedKey,
+    };
+  }
+}
+
+/**
+ * Calls the `find-product-image` Edge Function:
+ * 1) Checks shared `master_product_images` cache first (increments usage_count on hit).
+ * 2) On cache miss, searches Open Food Facts with strict brand matching, caches the image
+ *    permanently in Supabase Storage (`product-images/master/...`), and saves the DB row.
+ * 3) Falls back cleanly so owners can upload a photo manually.
+ */
+export async function findProductImage(params: {
+  productName: string;
+  brand?: string;
+  storeId?: string;
+}): Promise<FindProductImageResult> {
+  const productName = params.productName.trim();
+  const brand = params.brand?.trim() || undefined;
+  const normalizedKey = buildNormalizedProductKey(productName, brand);
+
+  if (!normalizedKey || normalizedKey.length < 2) {
+    return {
+      found: false,
+      cached: false,
+      imageUrl: null,
+      normalizedKey: '',
+      message: 'Please enter a product name first.',
+    };
+  }
+
+  if (!isSupabaseConfigured || !supabase) {
+    return {
+      found: false,
+      cached: false,
+      imageUrl: null,
+      normalizedKey,
+      message: 'Connect Supabase and deploy find-product-image to auto-search free product images.',
+    };
+  }
+
+  try {
+    const { data, error } = await supabase.functions.invoke(FIND_PRODUCT_IMAGE_FN, {
+      body: {
+        productName,
+        brand,
+        storeId: params.storeId,
+      },
+    });
+
+    if (error) {
+      const serverMsg = await extractEdgeMessage(error);
+      // Graceful fallback: try direct read of shared cache table in case Edge Function is not deployed yet
+      const directCache = await lookupCachedMasterImage({ productName, brand });
+      if (directCache.found) {
+        return directCache;
+      }
+      return {
+        found: false,
+        cached: false,
+        imageUrl: null,
+        normalizedKey,
+        message: serverMsg || FALLBACK_MESSAGE,
+      };
+    }
+
+    const payload = (data || {}) as {
+      found?: boolean;
+      cached?: boolean;
+      imageUrl?: string | null;
+      source?: ProductImageSource;
+      isVerified?: boolean;
+      normalizedKey?: string;
+      message?: string;
+    };
+
+    if (payload.found && payload.imageUrl) {
+      return {
+        found: true,
+        cached: Boolean(payload.cached),
+        imageUrl: String(payload.imageUrl),
+        source: payload.source || 'open_food_facts',
+        isVerified: Boolean(payload.isVerified),
+        normalizedKey: payload.normalizedKey || normalizedKey,
+      };
+    }
+
+    return {
+      found: false,
+      cached: false,
+      imageUrl: null,
+      normalizedKey: payload.normalizedKey || normalizedKey,
+      message: payload.message || FALLBACK_MESSAGE,
+    };
+  } catch {
+    return {
+      found: false,
+      cached: false,
+      imageUrl: null,
+      normalizedKey,
+      message: FALLBACK_MESSAGE,
+    };
+  }
+}
+
+/**
+ * Optionally saves a store owner's manually uploaded product photo into the shared
+ * `master_product_images` table if that `normalized_key` is not already present.
+ * Non-blocking and silent on duplicate key or unmigrated DB.
+ */
+export async function contributeManualMasterImage(params: {
+  productName: string;
+  brand?: string;
+  imageUrl: string;
+}): Promise<boolean> {
+  const imageUrl = params.imageUrl.trim();
+  const productName = params.productName.trim();
+  const brand = params.brand?.trim() || null;
+  const normalizedKey = buildNormalizedProductKey(productName, brand);
+
+  if (
+    !isSupabaseConfigured ||
+    !supabase ||
+    !normalizedKey ||
+    normalizedKey.length < 2 ||
+    !/^https:\/\//i.test(imageUrl)
+  ) {
+    return false;
+  }
+
+  try {
+    const { data: existing } = await supabase
+      .from('master_product_images')
+      .select('id')
+      .eq('normalized_key', normalizedKey)
+      .maybeSingle();
+
+    if (existing?.id) return false;
+
+    const { error } = await supabase.from('master_product_images').insert({
+      normalized_key: normalizedKey,
+      brand,
+      product_name: productName,
+      image_url: imageUrl,
+      source: 'manual_upload',
+      is_verified: false,
+      usage_count: 1,
+    });
+
+    return !error;
+  } catch {
+    return false;
+  }
+}

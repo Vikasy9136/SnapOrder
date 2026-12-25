@@ -286,6 +286,8 @@ export interface Product {
   stockQty?: number;
   lowStockThreshold?: number;
   isBestseller?: boolean;
+  searchTags?: string[];
+  localNames?: string[];
 }
 
 export type StockLogReason =
@@ -600,6 +602,7 @@ export type AdminTab =
   | 'support'
   | 'setup_guide'
   | 'accounts'
+  | 'brand_settings'
   | 'settings';
 
 export type QrCodeStatus = 'unassigned' | 'active' | 'blocked';

@@ -9,6 +9,7 @@ import {
   validateStaffPin,
 } from '../utils/staffLogic';
 import { SnapOrderLogo } from './SnapOrderLogo';
+import { BrandFooterCredit } from './BrandFooterCredit';
 
 interface StaffLoginPageProps {
   shop: Shop;
@@ -157,6 +158,7 @@ export const StaffLoginPage: React.FC<StaffLoginPageProps> = ({
             <Bell className="w-3.5 h-3.5 text-[#0C831F]" /> Waiter → Calls
           </span>
         </div>
+        <BrandFooterCredit className="pt-2" />
       </div>
     </div>
   );

@@ -26,6 +26,7 @@ import {
 } from '../utils/auth';
 import { useResetCooldown } from '../hooks/useResetCooldown';
 import { SnapOrderLogo } from './SnapOrderLogo';
+import { BrandFooterCredit } from './BrandFooterCredit';
 
 interface AuthPageProps {
   initialMode?: AuthMode;
@@ -605,6 +606,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           )}
         </div>
       </main>
+      <footer className="py-5 px-4 border-t border-slate-100 bg-white">
+        <BrandFooterCredit />
+      </footer>
     </div>
   );
 };

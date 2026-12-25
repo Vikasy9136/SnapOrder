@@ -102,6 +102,7 @@ import { AdminSupportDeskTab } from './admin/AdminSupportDeskTab';
 import { AdminThemesTab } from './admin/AdminThemesTab';
 import { CampaignsManager } from './admin/CampaignsManager';
 import { MiniStorePreview } from './admin/MiniStorePreview';
+import { AdminBrandSettingsTab } from './admin/AdminBrandSettingsTab';
 import { AdminManageStorePanel } from './admin/AdminManageStorePanel';
 import { SetupGuideDrawer, SetupGuideTab } from './admin/SetupGuideTab';
 import { UpdateStoreEmailModal } from './admin/UpdateStoreEmailModal';
@@ -288,6 +289,7 @@ const NAV_ITEMS: { id: AdminTab; label: string; Icon: React.ElementType }[] = [
   { id: 'campaigns', label: 'Campaigns', Icon: Megaphone },
   { id: 'support', label: 'Support Desk', Icon: LifeBuoy },
   { id: 'setup_guide', label: 'Setup & Printer Guide', Icon: BookOpen },
+  { id: 'brand_settings', label: 'Brand & Contact', Icon: Palette },
   { id: 'settings', label: 'Site & Contact', Icon: Settings },
   { id: 'accounts', label: 'Admin & Accounts', Icon: ShieldCheck },
 ];
@@ -1251,6 +1253,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           )}
 
           {adminTab === 'setup_guide' && <SetupGuideTab shops={shops} />}
+
+          {adminTab === 'brand_settings' && <AdminBrandSettingsTab />}
 
           {adminTab === 'settings' && (
             <AdminSiteSettingsTab

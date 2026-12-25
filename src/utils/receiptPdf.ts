@@ -3,6 +3,17 @@ import type { Order, Shop } from '../types';
 import { formatQueueCode } from './orderQueue';
 import { getPaymentStatusMeta } from './subscriptions';
 import { formatTableBadgeLabel, isTableOrder } from './tableOrdering';
+import { getPlatformSettingsSnapshot } from '../contexts/PlatformSettingsContext';
+
+function hexToRgb(hex: string, fallback: [number, number, number]): [number, number, number] {
+  const clean = String(hex || '').trim().replace('#', '');
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return fallback;
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
+}
 
 /**
  * Formats INR using "Rs." prefix for built-in PDF Helvetica font compatibility
@@ -14,12 +25,15 @@ export function formatInrPdf(amount: number): string {
 }
 
 export function buildReceiptFilename(orderCode: string): string {
+  const brand = getPlatformSettingsSnapshot()
+    .brandName.replace(/[^a-zA-Z0-9]+/g, '')
+    .slice(0, 24) || 'SnapOrder';
   const safe = String(orderCode || 'ORDER')
     .trim()
     .replace(/[^a-zA-Z0-9_-]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 40) || 'ORDER';
-  return `SnapOrder-Receipt-${safe}.pdf`;
+  return `${brand}-Receipt-${safe}.pdf`;
 }
 
 export function getReceiptOrderDateLabel(iso: string): string {
@@ -73,14 +87,16 @@ export function buildOrderReceiptPdf(
     compress: true,
   });
 
-  // Brand Orange Header Band (#FF6B00)
-  doc.setFillColor(255, 107, 0);
+  // Global Brand Settings Header Band
+  const brand = getPlatformSettingsSnapshot();
+  const [pr, pg, pb] = hexToRgb(brand.primaryColor, [255, 107, 0]);
+  doc.setFillColor(pr, pg, pb);
   doc.rect(0, 0, pageWidth, 26, 'F');
 
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(17);
-  doc.text('SnapOrder', marginX, 11.5);
+  doc.text(brand.brandName || 'SnapOrder', marginX, 11.5);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
@@ -313,17 +329,28 @@ export function buildOrderReceiptPdf(
   doc.setLineWidth(0.3);
   doc.line(marginX, footerY - 5, pageWidth - marginX, footerY - 5);
 
+  const [sr, sg, sb] = hexToRgb(brand.secondaryColor, [12, 131, 31]);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8);
-  doc.setTextColor(12, 131, 31);
-  doc.text('Thank you for ordering directly — 0% Commission via SnapOrder!', pageWidth / 2, footerY, {
-    align: 'center',
-  });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.2);
-  doc.setTextColor(107, 114, 128);
+  doc.setTextColor(sr, sg, sb);
   doc.text(
-    'This is a computer-generated order receipt. No signature required.',
+    `Thank you for ordering directly — 0% Commission via ${brand.brandName || 'SnapOrder'}!`,
+    pageWidth / 2,
+    footerY,
+    { align: 'center' }
+  );
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7);
+  doc.setTextColor(107, 114, 128);
+  const supportLineParts = [
+    brand.supportEmail ? `Support: ${brand.supportEmail}` : '',
+    brand.supportPhone ? brand.supportPhone : '',
+    brand.developerCreditText || '',
+  ].filter(Boolean);
+  doc.text(
+    supportLineParts.length > 0
+      ? supportLineParts.join('  |  ')
+      : 'This is a computer-generated order receipt. No signature required.',
     pageWidth / 2,
     footerY + 4.2,
     { align: 'center' }

@@ -6,20 +6,27 @@ import {
   Check,
   CheckCircle2,
   Gift,
+  Instagram,
+  Languages,
+  Linkedin,
   LocateFixed,
   LogOut,
+  Mail,
   MapPin,
   Menu,
   MessageCircle,
   Milk,
+  Phone,
   Pill,
   Play,
   QrCode,
+  Search,
   ShoppingBasket,
   Sparkles,
   Store,
   UtensilsCrossed,
   X,
+  Youtube,
   Zap,
 } from 'lucide-react';
 import {
@@ -65,6 +72,12 @@ import { SnapOrderLogo } from './SnapOrderLogo';
 import { StoreLoginFinderModal } from './StoreLoginFinderModal';
 import { StoreRatingBadge } from './StoreReviews';
 import { getShopRatingDisplay, isStorePubliclyAvailable } from '../utils/governance';
+import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
+import {
+  MARKETPLACE_SEARCH_PLACEHOLDER,
+  matchesProductSearch,
+  NATIVE_SEARCH_EXAMPLES,
+} from '../utils/searchSynonyms';
 import type { StoreReview } from '../types';
 
 interface LandingPageProps {
@@ -119,7 +132,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onSignOut,
   onNavigate,
 }) => {
+  const { settings: brandSettings } = usePlatformSettings();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [marketplaceSearch, setMarketplaceSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilterKey>('all');
   const [radiusFilterKm, setRadiusFilterKm] = useState<number | 'all'>('all');
   const [localLocation, setLocalLocation] = useState<CustomerLocation | null>(() =>
@@ -276,7 +291,25 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
     // Always surface open nearby stores first (zero DB writes — evaluated client-side in IST)
     const now = new Date();
+    const trimmedSearch = marketplaceSearch.trim();
+    const searchLower = trimmedSearch.toLowerCase();
+    const shopMatchesSearch = (shop: Shop) => {
+      if (!trimmedSearch) return true;
+      if (
+        shop.name.toLowerCase().includes(searchLower) ||
+        shop.slug.toLowerCase().includes(searchLower) ||
+        (shop.tagline || '').toLowerCase().includes(searchLower) ||
+        (shop.area || '').toLowerCase().includes(searchLower) ||
+        (shop.city || '').toLowerCase().includes(searchLower)
+      ) {
+        return true;
+      }
+      return products.some(
+        (p) => p.shopId === shop.id && matchesProductSearch(p, trimmedSearch)
+      );
+    };
     return filtered
+      .filter((entry) => shopMatchesSearch(entry.shop))
       .map((entry) => ({
         ...entry,
         openStatus: getStoreOpenStatus(entry.shop, now),
@@ -287,7 +320,23 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         }
         return 0;
       });
-  }, [activeShops, categoryFilter, activeLocation, radiusFilterKm]);
+  }, [activeShops, categoryFilter, activeLocation, radiusFilterKm, marketplaceSearch, products]);
+
+  const matchingMarketplaceProducts = useMemo(() => {
+    const q = marketplaceSearch.trim();
+    if (!q) return [];
+    const activeMap = new Map(activeShops.map((s) => [s.id, s]));
+    const hits: Array<{ product: Product; shop: Shop }> = [];
+    for (const p of products) {
+      const shop = activeMap.get(p.shopId);
+      if (!shop) continue;
+      if (matchesProductSearch(p, q)) {
+        hits.push({ product: p, shop });
+      }
+      if (hits.length >= 8) break;
+    }
+    return hits;
+  }, [marketplaceSearch, activeShops, products]);
 
   const metricsByShop = useMemo(() => {
     const map = new Map<string, { products: number; orders: number }>();
@@ -833,8 +882,48 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         {/* Campaign Slider (Preserved Existing Feature) */}
         <CampaignSlider campaigns={activeCampaigns} onNavigate={onNavigate} />
 
+        {/* Hinglish / Native Indian Language Smart Search Callout */}
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 sm:pt-10">
+          <div className="rounded-2xl border border-[#FED7AA] bg-gradient-to-r from-[#FFF5EB] via-white to-[#ECFDF5] p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+            <div className="flex items-start gap-3.5 max-w-2xl">
+              <div className="w-11 h-11 rounded-xl bg-[#FF6B00] text-white flex items-center justify-center shrink-0 shadow-sm">
+                <Languages className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div className="space-y-1">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#0C831F]">
+                  Smart Bilingual Search · Zero Extra Typing
+                </p>
+                <h2 className="text-lg sm:text-xl font-bold text-[#111827] leading-snug">
+                  Apni Bhasha Mein Search Karein{' '}
+                  <span className="text-[#FF6B00] font-semibold">/ Search in English, Hindi &amp; Hinglish</span>
+                </h2>
+                <p className="text-xs sm:text-sm text-[#4B5563] leading-relaxed">
+                  Customers can easily search products using everyday local names like Doodh, Aloo, Dahi, Pyaaz, or Chawal — making shopping effortless for everyone.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {NATIVE_SEARCH_EXAMPLES.map((ex) => (
+                <button
+                  key={ex.local}
+                  type="button"
+                  onClick={() => {
+                    setMarketplaceSearch(ex.local);
+                    scrollToSection('live-stores');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#111827] hover:border-[#FF6B00] hover:bg-[#FFF5EB] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <span className="text-[#FF6B00] font-bold">{ex.local}</span>
+                  <span className="text-slate-400" aria-hidden="true">→</span>
+                  <span className="text-[#0C831F] font-semibold">{ex.english}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
         {/* 5. Live Store Directory (Smart Nearby Marketplace) */}
-        <section id="live-stores" className="scroll-mt-16 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-14">
+        <section id="live-stores" className="scroll-mt-16 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-5">
             <div>
               <p className="text-xs font-bold uppercase tracking-wider text-[#FF6B00] mb-1">
@@ -878,6 +967,63 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </button>
               )}
             </div>
+          </div>
+
+          {/* Global Marketplace Smart Search (Stores + Hinglish/English Products) */}
+          <div className="mb-4 space-y-3">
+            <div className="relative max-w-2xl">
+              <Search
+                className="w-4 h-4 text-[#9CA3AF] absolute left-3.5 top-1/2 -translate-y-1/2"
+                aria-hidden="true"
+              />
+              <label htmlFor="marketplace-smart-search" className="sr-only">
+                Search stores or products in English, Hindi, or Hinglish
+              </label>
+              <input
+                id="marketplace-smart-search"
+                type="text"
+                value={marketplaceSearch}
+                onChange={(e) => setMarketplaceSearch(e.target.value)}
+                placeholder={MARKETPLACE_SEARCH_PLACEHOLDER}
+                className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-white border border-[#E5E7EB] text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6B00]/20 focus:border-[#FF6B00]"
+              />
+              {marketplaceSearch && (
+                <button
+                  type="button"
+                  onClick={() => setMarketplaceSearch('')}
+                  aria-label="Clear search"
+                  className="p-1 rounded-md text-slate-400 hover:text-slate-700 absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            {matchingMarketplaceProducts.length > 0 && (
+              <div className="rounded-xl border border-emerald-200 bg-[#ECFDF5]/60 p-3 space-y-2">
+                <div className="text-[11px] font-bold uppercase tracking-wide text-[#065F46]">
+                  Matching Products ({matchingMarketplaceProducts.length})
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                  {matchingMarketplaceProducts.map(({ product, shop }) => (
+                    <button
+                      key={`${shop.id}-${product.id}`}
+                      type="button"
+                      onClick={() => go({ view: 'storefront', shopSlug: shop.slug })}
+                      className="rounded-lg border border-emerald-200/80 bg-white px-3 py-2 text-left hover:border-[#FF6B00] transition-colors cursor-pointer"
+                    >
+                      <div className="text-xs font-bold text-[#111827] truncate">{product.name}</div>
+                      <div className="text-[11px] text-[#6B7280] flex items-center justify-between gap-2 mt-0.5">
+                        <span className="truncate">{shop.name}</span>
+                        <span className="font-mono font-bold text-[#0C831F] shrink-0">
+                          {formatINR(product.price)}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Sticky Radius Filter Bar */}
@@ -1509,10 +1655,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   >
                     <span>
                       {pricing.isTrial
-                        ? 'Start Free Trial'
+                        ? 'Get Started'
                         : currentUser?.role === 'owner'
-                          ? `Upgrade to ${plan.name}`
-                          : `Choose ${plan.name}`}
+                          ? 'Upgrade Plan'
+                          : 'Choose Plan'}
                     </span>
                     <ArrowRight className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -1536,63 +1682,153 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </section>
       </main>
 
-      {/* Clean Compliance-Ready Footer */}
+      {/* Dynamic Global Brand & Developer Credit Footer */}
       <footer className="bg-[#F9FAFB] border-t border-[#E5E7EB]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-[#6B7280]">
-          <div className="flex items-center gap-3">
-            <SnapOrderLogo size="sm" />
-            <span>© 2026 SnapOrder · Zero-commission QR commerce</span>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-9 space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
+            <div className="md:col-span-5 space-y-2.5">
+              <SnapOrderLogo size="sm" />
+              <p className="text-xs text-[#6B7280] max-w-sm leading-relaxed">
+                {brandSettings.brandTagline || 'Smart QR Menu & Local Ordering'} · Zero-commission QR commerce.
+              </p>
+              {(brandSettings.socialLinks.instagram ||
+                brandSettings.socialLinks.youtube ||
+                brandSettings.socialLinks.whatsapp_channel ||
+                brandSettings.socialLinks.linkedin) && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {brandSettings.socialLinks.instagram && (
+                    <a
+                      href={brandSettings.socialLinks.instagram}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="Instagram"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#4B5563] hover:text-[#111827] hover:border-[#FF6B00]"
+                    >
+                      <Instagram className="w-3.5 h-3.5" aria-hidden="true" />
+                      Instagram
+                    </a>
+                  )}
+                  {brandSettings.socialLinks.youtube && (
+                    <a
+                      href={brandSettings.socialLinks.youtube}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="YouTube"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#4B5563] hover:text-[#111827] hover:border-[#FF6B00]"
+                    >
+                      <Youtube className="w-3.5 h-3.5" aria-hidden="true" />
+                      YouTube
+                    </a>
+                  )}
+                  {brandSettings.socialLinks.whatsapp_channel && (
+                    <a
+                      href={brandSettings.socialLinks.whatsapp_channel}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="WhatsApp Channel"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#4B5563] hover:text-[#0C831F] hover:border-[#0C831F]"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                      WhatsApp
+                    </a>
+                  )}
+                  {brandSettings.socialLinks.linkedin && (
+                    <a
+                      href={brandSettings.socialLinks.linkedin}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="LinkedIn"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#4B5563] hover:text-[#111827] hover:border-[#FF6B00]"
+                    >
+                      <Linkedin className="w-3.5 h-3.5" aria-hidden="true" />
+                      LinkedIn
+                    </a>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="md:col-span-4 space-y-1.5 text-xs text-[#6B7280]">
+              <div className="font-bold text-[#111827] text-[11px] uppercase tracking-wider mb-1">
+                Support &amp; Contact
+              </div>
+              {brandSettings.supportEmail && (
+                <a
+                  href={`mailto:${brandSettings.supportEmail}`}
+                  className="flex items-center gap-2 hover:text-[#111827]"
+                >
+                  <Mail className="w-3.5 h-3.5 text-[#FF6B00] shrink-0" aria-hidden="true" />
+                  <span className="truncate">{brandSettings.supportEmail}</span>
+                </a>
+              )}
+              {brandSettings.supportPhone && (
+                <a
+                  href={`tel:${brandSettings.supportPhone.replace(/\s+/g, '')}`}
+                  className="flex items-center gap-2 hover:text-[#111827]"
+                >
+                  <Phone className="w-3.5 h-3.5 text-[#0C831F] shrink-0" aria-hidden="true" />
+                  <span>{brandSettings.supportPhone}</span>
+                </a>
+              )}
+              {brandSettings.supportWhatsapp && (
+                <div className="flex items-center gap-2">
+                  <MessageCircle className="w-3.5 h-3.5 text-[#0C831F] shrink-0" aria-hidden="true" />
+                  <span>WhatsApp: {brandSettings.supportWhatsapp}</span>
+                </div>
+              )}
+              {brandSettings.officeAddress && (
+                <div className="flex items-center gap-2">
+                  <MapPin className="w-3.5 h-3.5 text-[#9CA3AF] shrink-0" aria-hidden="true" />
+                  <span>{brandSettings.officeAddress}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="md:col-span-3 flex flex-wrap md:flex-col items-start gap-x-4 gap-y-2 text-xs text-[#6B7280]">
+              <div className="font-bold text-[#111827] text-[11px] uppercase tracking-wider w-full">
+                Legal &amp; Info
+              </div>
+              <button type="button" onClick={() => go({ view: 'privacy' })} className="hover:text-[#111827] font-medium cursor-pointer">
+                Privacy Policy
+              </button>
+              <button type="button" onClick={() => go({ view: 'terms' })} className="hover:text-[#111827] font-medium cursor-pointer">
+                Terms &amp; Conditions
+              </button>
+              <button type="button" onClick={() => go({ view: 'refund-policy' })} className="hover:text-[#111827] font-medium cursor-pointer">
+                Refund Policy
+              </button>
+              <button type="button" onClick={() => go({ view: 'contact' })} className="hover:text-[#111827] font-medium cursor-pointer">
+                Contact Us
+              </button>
+              <button type="button" onClick={() => go({ view: 'delete-data' })} className="hover:text-[#111827] font-medium cursor-pointer">
+                Delete Data
+              </button>
+              <button type="button" onClick={() => go({ view: 'unsubscribe' })} className="hover:text-[#111827] font-medium cursor-pointer">
+                Unsubscribe
+              </button>
+              <button type="button" onClick={() => go({ view: 'developer' })} className="hover:text-[#111827] font-medium cursor-pointer">
+                Developer
+              </button>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
-            <button
-              type="button"
-              onClick={() => go({ view: 'privacy' })}
-              className="hover:text-[#111827] font-medium cursor-pointer"
-            >
-              Privacy Policy
-            </button>
-            <button
-              type="button"
-              onClick={() => go({ view: 'terms' })}
-              className="hover:text-[#111827] font-medium cursor-pointer"
-            >
-              Terms &amp; Conditions
-            </button>
-            <button
-              type="button"
-              onClick={() => go({ view: 'refund-policy' })}
-              className="hover:text-[#111827] font-medium cursor-pointer"
-            >
-              Refund Policy
-            </button>
-            <button
-              type="button"
-              onClick={() => go({ view: 'contact' })}
-              className="hover:text-[#111827] font-medium cursor-pointer"
-            >
-              Contact Us
-            </button>
-            <button
-              type="button"
-              onClick={() => go({ view: 'delete-data' })}
-              className="hover:text-[#111827] font-medium cursor-pointer"
-            >
-              Delete Data
-            </button>
-            <button
-              type="button"
-              onClick={() => go({ view: 'unsubscribe' })}
-              className="hover:text-[#111827] font-medium cursor-pointer"
-            >
-              Unsubscribe
-            </button>
-            <button
-              type="button"
-              onClick={() => go({ view: 'developer' })}
-              className="hover:text-[#111827] font-medium cursor-pointer"
-            >
-              Developer
-            </button>
+
+          <div className="pt-5 border-t border-[#E5E7EB] flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#6B7280]">
+            <span>© 2026 {brandSettings.brandName} · Zero-commission QR commerce</span>
+            <span className="font-semibold text-[#111827]">
+              {brandSettings.developerCreditUrl ? (
+                <a
+                  href={brandSettings.developerCreditUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hover:underline"
+                  style={{ color: brandSettings.primaryColor || '#FF6B00' }}
+                >
+                  {brandSettings.developerCreditText}
+                </a>
+              ) : (
+                brandSettings.developerCreditText
+              )}
+            </span>
           </div>
         </div>
       </footer>

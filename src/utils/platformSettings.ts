@@ -1,0 +1,173 @@
+export interface PlatformSocialLinks {
+  instagram?: string;
+  youtube?: string;
+  whatsapp_channel?: string;
+  linkedin?: string;
+}
+
+export interface PlatformSettings {
+  id: 1;
+  brandName: string;
+  brandTagline: string;
+  logoUrl: string;
+  supportEmail: string;
+  supportPhone: string;
+  supportWhatsapp: string;
+  officeAddress: string;
+  websiteUrl: string;
+  socialLinks: PlatformSocialLinks;
+  developerCreditText: string;
+  developerCreditUrl: string;
+  primaryColor: string;
+  secondaryColor: string;
+  updatedAt?: string;
+}
+
+export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
+  id: 1,
+  brandName: 'SnapOrder',
+  brandTagline: 'Smart QR Menu & Local Ordering',
+  logoUrl: '',
+  supportEmail: 'vikashometv91@gmail.com',
+  supportPhone: '',
+  supportWhatsapp: '',
+  officeAddress: '',
+  websiteUrl: '',
+  socialLinks: {
+    instagram: '',
+    youtube: '',
+    whatsapp_channel: '',
+    linkedin: '',
+  },
+  developerCreditText: 'Developed by Vikas Yadav',
+  developerCreditUrl: '',
+  primaryColor: '#FF6B00',
+  secondaryColor: '#0C831F',
+};
+
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+export function sanitizeHexColor(value: unknown, fallback: string): string {
+  const s = typeof value === 'string' ? value.trim() : '';
+  return HEX_COLOR_RE.test(s) ? s.toUpperCase() : fallback;
+}
+
+export function sanitizeExternalUrl(value: unknown): string {
+  const s = typeof value === 'string' ? value.trim() : '';
+  if (!s) return '';
+  if (s.startsWith('/') && !s.startsWith('//')) return s;
+  try {
+    const parsed = new URL(s);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function cleanStr(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value.trim() : fallback;
+}
+
+export function normalizePlatformSettings(
+  input?: Partial<PlatformSettings> | null
+): PlatformSettings {
+  const d = DEFAULT_PLATFORM_SETTINGS;
+  const rawSocial = input?.socialLinks || {};
+  return {
+    id: 1,
+    brandName: cleanStr(input?.brandName) || d.brandName,
+    brandTagline: cleanStr(input?.brandTagline) || d.brandTagline,
+    logoUrl: sanitizeExternalUrl(input?.logoUrl),
+    supportEmail: cleanStr(input?.supportEmail) || d.supportEmail,
+    supportPhone: cleanStr(input?.supportPhone),
+    supportWhatsapp: cleanStr(input?.supportWhatsapp),
+    officeAddress: cleanStr(input?.officeAddress),
+    websiteUrl: sanitizeExternalUrl(input?.websiteUrl),
+    socialLinks: {
+      instagram: sanitizeExternalUrl(rawSocial.instagram),
+      youtube: sanitizeExternalUrl(rawSocial.youtube),
+      whatsapp_channel: sanitizeExternalUrl(rawSocial.whatsapp_channel),
+      linkedin: sanitizeExternalUrl(rawSocial.linkedin),
+    },
+    developerCreditText: cleanStr(input?.developerCreditText) || d.developerCreditText,
+    developerCreditUrl: sanitizeExternalUrl(input?.developerCreditUrl),
+    primaryColor: sanitizeHexColor(input?.primaryColor, d.primaryColor),
+    secondaryColor: sanitizeHexColor(input?.secondaryColor, d.secondaryColor),
+    updatedAt: input?.updatedAt,
+  };
+}
+
+export function mapPlatformSettingsRow(row: Record<string, unknown>): PlatformSettings {
+  const rawSocial =
+    row.social_links && typeof row.social_links === 'object' && !Array.isArray(row.social_links)
+      ? (row.social_links as Record<string, unknown>)
+      : {};
+
+  return normalizePlatformSettings({
+    brandName: cleanStr(row.brand_name),
+    brandTagline: cleanStr(row.brand_tagline),
+    logoUrl: cleanStr(row.logo_url),
+    supportEmail: cleanStr(row.support_email),
+    supportPhone: cleanStr(row.support_phone),
+    supportWhatsapp: cleanStr(row.support_whatsapp),
+    officeAddress: cleanStr(row.office_address),
+    websiteUrl: cleanStr(row.website_url),
+    socialLinks: {
+      instagram: cleanStr(rawSocial.instagram),
+      youtube: cleanStr(rawSocial.youtube),
+      whatsapp_channel: cleanStr(rawSocial.whatsapp_channel),
+      linkedin: cleanStr(rawSocial.linkedin),
+    },
+    developerCreditText: cleanStr(row.developer_credit_text),
+    developerCreditUrl: cleanStr(row.developer_credit_url),
+    primaryColor: cleanStr(row.primary_color),
+    secondaryColor: cleanStr(row.secondary_color),
+    updatedAt: row.updated_at ? String(row.updated_at) : undefined,
+  });
+}
+
+export function toPlatformSettingsDbPayload(settings: PlatformSettings): Record<string, unknown> {
+  const clean = normalizePlatformSettings(settings);
+  return {
+    id: 1,
+    brand_name: clean.brandName,
+    brand_tagline: clean.brandTagline,
+    logo_url: clean.logoUrl || null,
+    support_email: clean.supportEmail,
+    support_phone: clean.supportPhone || null,
+    support_whatsapp: clean.supportWhatsapp || null,
+    office_address: clean.officeAddress || null,
+    website_url: clean.websiteUrl || null,
+    social_links: {
+      instagram: clean.socialLinks.instagram || '',
+      youtube: clean.socialLinks.youtube || '',
+      whatsapp_channel: clean.socialLinks.whatsapp_channel || '',
+      linkedin: clean.socialLinks.linkedin || '',
+    },
+    developer_credit_text: clean.developerCreditText,
+    developer_credit_url: clean.developerCreditUrl || null,
+    primary_color: clean.primaryColor,
+    secondary_color: clean.secondaryColor,
+    updated_at: new Date().toISOString(),
+  };
+}
+
+/**
+ * Splits a brand name into two halves for the two-tone wordmark
+ * (e.g. "SnapOrder" -> ["Snap", "Order"], "Quick Menu" -> ["Quick ", "Menu"]).
+ */
+export function splitBrandWordmark(brandName: string): [string, string] {
+  const clean = (brandName || 'SnapOrder').trim();
+  if (clean.includes(' ')) {
+    const idx = clean.lastIndexOf(' ');
+    return [clean.slice(0, idx + 1), clean.slice(idx + 1)];
+  }
+  const camelIdx = clean.slice(1).search(/[A-Z]/);
+  if (camelIdx >= 0) {
+    return [clean.slice(0, camelIdx + 1), clean.slice(camelIdx + 1)];
+  }
+  return [clean, ''];
+}

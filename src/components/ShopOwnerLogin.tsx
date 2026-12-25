@@ -11,6 +11,8 @@ import {
   Store,
 } from 'lucide-react';
 import type { AuthUser, PortalRoute, Shop } from '../types';
+import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
+import { BrandFooterCredit } from './BrandFooterCredit';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
   sendSupabasePasswordReset,
@@ -45,6 +47,7 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
   onNavigate,
 }) => {
   const [mode, setMode] = useState<'login' | 'forgot' | 'reset'>('login');
+  const { settings: brandSettings } = usePlatformSettings();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -270,7 +273,7 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
             <div className="relative z-10 mt-8 pt-4 border-t border-white/15 space-y-2 text-xs text-white/80">
               <div className="flex items-center gap-2 font-medium">
                 <Store className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Powered by SnapOrder</span>
+                <span>Powered by {brandSettings.brandName}</span>
               </div>
               {showLocalHint && assignedOwner && (
                 <div className="mt-2 rounded-lg bg-black/25 border border-white/15 p-3 space-y-1.5">
@@ -421,7 +424,7 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
                 </button>
 
                 <div className="pt-3 border-t border-slate-100 text-xs text-slate-500">
-                  Accounts are provisioned by your SnapOrder administrator. Customer ordering requires no login.
+                  Accounts are provisioned by your {brandSettings.brandName} administrator. Customer ordering requires no login.
                 </div>
               </form>
             )}
@@ -540,6 +543,9 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
           </div>
         </div>
       </main>
+      <footer className="py-5 px-4 border-t border-slate-100 bg-white">
+        <BrandFooterCredit />
+      </footer>
     </div>
   );
 };

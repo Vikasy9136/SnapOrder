@@ -31,6 +31,7 @@ import {
 import { exportQrBatchPdf, type QrSheetLayout } from '../../utils/qrPdfExport';
 import { QRCodeImage } from '../QRCodeCanvas';
 import { useToast } from '../Toast';
+import { usePlatformSettings } from '../../contexts/PlatformSettingsContext';
 
 interface AdminQrInventoryTabProps {
   qrCodes: QrCodeRecord[];
@@ -50,6 +51,7 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
   onRefresh,
 }) => {
   const { showToast } = useToast();
+  const { settings: brandSettings } = usePlatformSettings();
 
   // Bulk generate form
   const [prefix, setPrefix] = useState('SO');
@@ -144,7 +146,7 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
         items: target,
         siteBaseUrl,
         layout,
-        title: batchFilter !== 'all' ? batchFilter : 'SnapOrder QR Batch',
+        title: batchFilter !== 'all' ? batchFilter : `${brandSettings.brandName} QR Batch`,
       });
       showToast({
         title: 'Print-ready A4 PDF exported',
@@ -799,11 +801,17 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
                     key={item.id}
                     className="rounded-xl border border-[#FED7AA] bg-white overflow-hidden flex flex-col items-center text-center shadow-xs"
                   >
-                    <div className="w-full bg-[#FF6B00] text-white font-extrabold text-xs py-1.5">
-                      SnapOrder
+                    <div
+                      className="w-full text-white font-extrabold text-xs py-1.5"
+                      style={{ backgroundColor: brandSettings.primaryColor || '#FF6B00' }}
+                    >
+                      {brandSettings.brandName}
                     </div>
                     <div className="p-3 flex flex-col items-center gap-2">
-                      <span className="text-[10px] font-bold tracking-wide text-[#0C831F] uppercase">
+                      <span
+                        className="text-[10px] font-bold tracking-wide uppercase"
+                        style={{ color: brandSettings.secondaryColor || '#0C831F' }}
+                      >
                         Scan to Order
                       </span>
                       <div className="p-1.5 rounded-lg border border-emerald-200 bg-white">

@@ -1,4 +1,6 @@
 import React from 'react';
+import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
+import { splitBrandWordmark } from '../utils/platformSettings';
 
 interface SnapOrderLogoProps {
   size?: 'sm' | 'md' | 'lg';
@@ -13,6 +15,10 @@ export const SnapOrderLogo: React.FC<SnapOrderLogoProps> = ({
   showWordmark = true,
   variant = 'horizontal',
 }) => {
+  const { settings } = usePlatformSettings();
+  const [firstPart, secondPart] = splitBrandWordmark(settings.brandName);
+  const customLogo = settings.logoUrl;
+
   const iconSize =
     variant === 'stacked'
       ? size === 'sm'
@@ -37,12 +43,15 @@ export const SnapOrderLogo: React.FC<SnapOrderLogoProps> = ({
     >
       <span
         className={`${iconSize} flex items-center justify-center shrink-0 overflow-hidden ${
-          inverted ? 'rounded-xl bg-white p-0.5 shadow-sm' : ''
+          inverted ? 'rounded-xl bg-white p-0.5 shadow-sm' : customLogo ? 'rounded-xl' : ''
         }`}
       >
         <img
-          src={inverted ? '/brand/snaporder-mark-white.png' : '/brand/snaporder-mark.png'}
-          alt="SnapOrder"
+          src={
+            customLogo ||
+            (inverted ? '/brand/snaporder-mark-white.png' : '/brand/snaporder-mark.png')
+          }
+          alt={settings.brandName}
           className="w-full h-full object-contain"
           loading="eager"
           decoding="async"
@@ -54,10 +63,12 @@ export const SnapOrderLogo: React.FC<SnapOrderLogoProps> = ({
             inverted ? 'text-white' : 'text-[#0B1220]'
           }`}
         >
-          Snap<span className="text-[#FF6B00]">Order</span>
+          {firstPart}
+          {secondPart && (
+            <span style={{ color: settings.primaryColor || '#FF6B00' }}>{secondPart}</span>
+          )}
         </span>
       )}
     </span>
   );
 };
-

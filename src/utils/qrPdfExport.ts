@@ -2,6 +2,17 @@ import jsPDF from 'jspdf';
 import QRCode from 'qrcode';
 import type { QrCodeRecord } from '../types';
 import { buildQrRedirectUrl } from './qrInventory';
+import { getPlatformSettingsSnapshot } from '../contexts/PlatformSettingsContext';
+
+function hexToRgb(hex: string, fallback: [number, number, number]): [number, number, number] {
+  const clean = String(hex || '').trim().replace('#', '');
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return fallback;
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
+}
 
 export type QrSheetLayout = 'standee_9' | 'sticker_16';
 
@@ -16,7 +27,11 @@ export async function exportQrBatchPdf(params: {
   title?: string;
   layout?: QrSheetLayout;
 }): Promise<void> {
-  const { items, siteBaseUrl, title = 'SnapOrder Pre-Printed QR Sheet', layout = 'standee_9' } = params;
+  const brand = getPlatformSettingsSnapshot();
+  const brandName = brand.brandName || 'SnapOrder';
+  const [pr, pg, pb] = hexToRgb(brand.primaryColor, [255, 107, 0]);
+  const [sr, sg, sb] = hexToRgb(brand.secondaryColor, [12, 131, 31]);
+  const { items, siteBaseUrl, title = `${brandName} Pre-Printed QR Sheet`, layout = 'standee_9' } = params;
   if (items.length === 0) {
     throw new Error('No QR codes selected to export.');
   }
@@ -45,12 +60,12 @@ export async function exportQrBatchPdf(params: {
       // Header bar
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10);
-      doc.setTextColor(255, 107, 0);
-      doc.text('SNAPORDER', marginX, 11);
+      doc.setTextColor(pr, pg, pb);
+      doc.text(brandName.toUpperCase(), marginX, 11);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.5);
       doc.setTextColor(71, 85, 105);
-      doc.text(`${title}  ·  Page ${pageIndex + 1}`, marginX + 26, 11);
+      doc.text(`${title}  ·  Page ${pageIndex + 1}`, marginX + Math.max(26, brandName.length * 2.5 + 8), 11);
       doc.setDrawColor(226, 232, 240);
       doc.line(marginX, 14, pageW - marginX, 14);
     }
@@ -67,23 +82,23 @@ export async function exportQrBatchPdf(params: {
     doc.setFillColor(255, 255, 255);
     doc.roundedRect(x, y, cardW, cardH, 3.5, 3.5, 'FD');
 
-    // Top Orange Brand Strip
-    doc.setFillColor(255, 107, 0);
+    // Top Brand Strip
+    doc.setFillColor(pr, pg, pb);
     doc.roundedRect(x, y, cardW, layout === 'sticker_16' ? 9 : 12, 3.5, 3.5, 'F');
     doc.rect(x, y + (layout === 'sticker_16' ? 5 : 8), cardW, 4, 'F');
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(layout === 'sticker_16' ? 8.5 : 10.5);
     doc.setTextColor(255, 255, 255);
-    doc.text('SnapOrder', x + cardW / 2, y + (layout === 'sticker_16' ? 6 : 8), {
+    doc.text(brandName, x + cardW / 2, y + (layout === 'sticker_16' ? 6 : 8), {
       align: 'center',
     });
 
-    // Emerald CTA line
+    // Secondary CTA line
     const ctaY = y + (layout === 'sticker_16' ? 14 : 18);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(layout === 'sticker_16' ? 6.5 : 8);
-    doc.setTextColor(12, 131, 31);
+    doc.setTextColor(sr, sg, sb);
     doc.text('SCAN TO ORDER', x + cardW / 2, ctaY, { align: 'center' });
 
     // Generate high-contrast scannable QR image
@@ -115,7 +130,7 @@ export async function exportQrBatchPdf(params: {
     const badgeY = y + cardH - (layout === 'sticker_16' ? 11.5 : 15);
 
     doc.setFillColor(236, 253, 245);
-    doc.setDrawColor(12, 131, 31);
+    doc.setDrawColor(sr, sg, sb);
     doc.setLineWidth(0.35);
     doc.roundedRect(badgeX, badgeY, badgeW, badgeH, 2, 2, 'FD');
 
@@ -128,11 +143,14 @@ export async function exportQrBatchPdf(params: {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(5.8);
     doc.setTextColor(100, 116, 139);
+    const defaultHost = brand.websiteUrl
+      ? brand.websiteUrl.replace(/^https?:\/\//i, '').replace(/\/+$/, '')
+      : brand.supportPhone || brand.supportEmail || 'snaporder.ai.studio';
     const footText = item.tableNumber
       ? `Table: ${item.tableNumber}`
       : item.batchName
       ? item.batchName
-      : 'snaporder.ai.studio';
+      : defaultHost;
     doc.text(footText, x + cardW / 2, y + cardH - 2.6, { align: 'center' });
   }
 

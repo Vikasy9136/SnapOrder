@@ -324,6 +324,16 @@ export function mapProductRow(row: Row): Product {
     stockQty: hasStockCols ? stockQty : 0,
     lowStockThreshold,
     isBestseller: Boolean(row.is_bestseller),
+    searchTags: Array.isArray(row.search_tags)
+      ? row.search_tags.map((t) => String(t).trim()).filter(Boolean)
+      : typeof row.search_tags === 'string' && row.search_tags.trim()
+        ? row.search_tags.split(',').map((t) => t.trim()).filter(Boolean)
+        : undefined,
+    localNames: Array.isArray(row.local_names)
+      ? row.local_names.map((t) => String(t).trim()).filter(Boolean)
+      : typeof row.local_names === 'string' && row.local_names.trim()
+        ? row.local_names.split(',').map((t) => t.trim()).filter(Boolean)
+        : undefined,
   };
 }
 

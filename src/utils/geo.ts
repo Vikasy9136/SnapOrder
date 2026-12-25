@@ -1,4 +1,5 @@
 import type { Product, Shop } from '../types';
+import { getExpandedQueryTerms, matchesProductSearch } from './searchSynonyms';
 
 export interface CustomerLocation {
   latitude?: number;
@@ -215,6 +216,7 @@ export function findNearbyMatchingProducts(params: {
     const prodNorm = normalizeProductName(prod.name);
     const prodCategory = (prod.category || '').trim().toLowerCase();
     const prodTokens = prodNorm.split(' ').filter((t) => t.length >= 2);
+    const expandedQueryTerms = searchQuery ? getExpandedQueryTerms(searchQuery) : [];
 
     let score = 0;
     if (lookupNorm && prodNorm === lookupNorm) {
@@ -225,6 +227,10 @@ export function findNearbyMatchingProducts(params: {
       Math.min(prodNorm.length, lookupNorm.length) >= 3
     ) {
       score = 80;
+    } else if (searchQuery && matchesProductSearch(prod, searchQuery)) {
+      score = 72;
+    } else if (expandedQueryTerms.length > 0 && expandedQueryTerms.some((t) => t.length >= 2 && prodNorm.includes(t))) {
+      score = 62;
     } else if (lookupTokens.length > 0) {
       const overlap = lookupTokens.filter((t) => prodTokens.some((pt) => pt.includes(t) || t.includes(pt))).length;
       if (overlap > 0) {

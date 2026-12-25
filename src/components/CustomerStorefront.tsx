@@ -85,7 +85,9 @@ import {
   isSafeBannerLink,
 } from '../utils/adminStoreAnalytics';
 import { fetchStoreBanners } from '../services/adminStoreService';
+import { matchesProductSearch, STOREFRONT_SEARCH_PLACEHOLDER } from '../utils/searchSynonyms';
 import { DietaryMark, ProductImage } from './ProductImage';
+import { BrandFooterCredit } from './BrandFooterCredit';
 import { PWAInstallButton } from './PWAControls';
 import { QRCodeCard, QRCodeImage } from './QRCodeCanvas';
 import { CallWaiterWidget } from './CallWaiterWidget';
@@ -505,12 +507,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
       if (selectedCategory !== 'All' && p.category !== selectedCategory) return false;
       if (vegOnly && p.dietary !== 'veg') return false;
       if (!debouncedSearchQuery.trim()) return true;
-      const q = debouncedSearchQuery.toLowerCase();
-      return (
-        p.name.toLowerCase().includes(q) ||
-        p.description.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q)
-      );
+      return matchesProductSearch(p, debouncedSearchQuery);
     });
   }, [products, selectedCategory, vegOnly, debouncedSearchQuery]);
 
@@ -1419,7 +1416,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={`Search ${shop.businessType === 'restaurant' ? 'dishes, curries, breads...' : 'groceries, staples, milk...'}`}
+                placeholder={STOREFRONT_SEARCH_PLACEHOLDER}
                 className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-400"
               />
             </div>
@@ -1781,7 +1778,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
               Store Owner Login
             </button>
             <span aria-hidden="true">·</span>
-            <span>Powered by SnapOrder</span>
+            <BrandFooterCredit className="inline" />
           </div>
         </footer>
       </main>

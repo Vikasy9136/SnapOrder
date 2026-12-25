@@ -41,7 +41,7 @@ security definer
 set search_path = public
 as $$
 declare
-  v_query text := btrim(regexp_replace(coalesce(p_query, ''), '^#+', ''));
+  v_query text := btrim(regexp_replace(btrim(coalesce(p_query, '')), '^#+', ''));
   v_phone text := right(regexp_replace(coalesce(p_phone, ''), '[^0-9]', '', 'g'), 10);
   v_has_phone boolean := length(v_phone) = 10;
   v_uuid uuid := null;

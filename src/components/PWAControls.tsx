@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Download, WifiOff, X } from 'lucide-react';
+import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -75,6 +76,7 @@ export const PWAInstallButton: React.FC<{ variant?: 'light' | 'dark' }> = ({
   variant = 'light',
 }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const { settings } = usePlatformSettings();
   const [showGuide, setShowGuide] = useState(false);
 
   if (isInstalled) return null;
@@ -117,7 +119,7 @@ export const PWAInstallButton: React.FC<{ variant?: 'light' | 'dark' }> = ({
           <div className="w-full max-w-sm rounded-xl bg-white p-6 border border-slate-200 shadow-lg">
             <div className="flex items-start justify-between gap-4">
               <h3 id="pwa-install-title" className="text-base font-bold text-slate-900">
-                Install SnapOrder on your device
+                Install {settings.brandName} on your device
               </h3>
               <button
                 type="button"
@@ -131,7 +133,7 @@ export const PWAInstallButton: React.FC<{ variant?: 'light' | 'dark' }> = ({
             {isIOS ? (
               <p className="mt-3 text-sm text-slate-600 leading-relaxed">
                 Tap the <strong>Share</strong> icon in Safari, then choose{' '}
-                <strong>Add to Home Screen</strong> to launch SnapOrder like a native app.
+                <strong>Add to Home Screen</strong> to launch {settings.brandName} like a native app.
               </p>
             ) : (
               <p className="mt-3 text-sm text-slate-600 leading-relaxed">

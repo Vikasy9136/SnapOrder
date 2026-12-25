@@ -1,5 +1,6 @@
 import React from 'react';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
+import { sanitizeExternalUrl } from '../utils/platformSettings';
 
 interface BrandFooterCreditProps {
   className?: string;
@@ -8,7 +9,7 @@ interface BrandFooterCreditProps {
 export const BrandFooterCredit: React.FC<BrandFooterCreditProps> = ({ className = '' }) => {
   const { settings } = usePlatformSettings();
   const credit = settings.developerCreditText || 'Developed by Vikas Yadav';
-  const creditUrl = settings.developerCreditUrl;
+  const creditUrl = sanitizeExternalUrl(settings.developerCreditUrl);
 
   return (
     <div className={`text-center text-[11px] text-slate-500 ${className}`}>

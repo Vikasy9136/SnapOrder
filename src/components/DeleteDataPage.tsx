@@ -3,6 +3,7 @@ import { ArrowLeft, CheckCircle2, ShieldAlert, Trash2 } from 'lucide-react';
 import { submitDataDeletionRequest } from '../services/complianceService';
 import type { DataDeletionRequest, DeletionAccountType, PortalRoute } from '../types';
 import { SnapOrderLogo } from './SnapOrderLogo';
+import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 
 interface DeleteDataPageProps {
   onNavigate: (route: PortalRoute) => void;
@@ -17,6 +18,7 @@ const DELETION_REASONS = [
 ];
 
 export const DeleteDataPage: React.FC<DeleteDataPageProps> = ({ onNavigate }) => {
+  const { settings: brandSettings } = usePlatformSettings();
   const [fullName, setFullName] = useState('');
   const [contactIdentifier, setContactIdentifier] = useState('');
   const [accountType, setAccountType] = useState<DeletionAccountType>('customer');
@@ -89,7 +91,7 @@ export const DeleteDataPage: React.FC<DeleteDataPageProps> = ({ onNavigate }) =>
               Request personal data deletion
             </h1>
             <p className="text-sm text-[#4B5563] leading-relaxed">
-              Submit a verified request to permanently erase your personal details from SnapOrder.
+              Submit a verified request to permanently erase your personal details from {brandSettings.brandName}.
               Our Grievance &amp; Compliance team processes requests within 15 business days.
             </p>
           </div>

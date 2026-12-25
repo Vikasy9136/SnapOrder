@@ -119,6 +119,101 @@ export async function uploadMediaFile(
   };
 }
 
+export const PLATFORM_ASSETS_BUCKET = 'platform-assets';
+
+const ALLOWED_LOGO_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/svg+xml',
+]);
+
+export function validatePlatformLogoFile(
+  file: File,
+  maxBytes: number = 5 * 1024 * 1024
+): string | null {
+  const lower = (file.name || '').toLowerCase();
+  const extOk =
+    lower.endsWith('.png') ||
+    lower.endsWith('.jpg') ||
+    lower.endsWith('.jpeg') ||
+    lower.endsWith('.webp') ||
+    lower.endsWith('.svg');
+  if (!ALLOWED_LOGO_TYPES.has(file.type) && !extOk) {
+    return 'Logo must be PNG, JPG, WebP, or SVG.';
+  }
+  if (file.size > maxBytes) {
+    return `Logo is too large (${Math.round(file.size / 1024)}KB). Max allowed size is 5MB.`;
+  }
+  return null;
+}
+
+export function extractPlatformAssetPath(publicUrl: string): string | null {
+  if (!publicUrl) return null;
+  try {
+    const parsed = new URL(publicUrl);
+    const marker = `/storage/v1/object/public/${PLATFORM_ASSETS_BUCKET}/`;
+    const idx = parsed.pathname.indexOf(marker);
+    if (idx < 0) return null;
+    const raw = decodeURIComponent(parsed.pathname.slice(idx + marker.length));
+    if (!raw || raw.includes('..')) return null;
+    return raw;
+  } catch {
+    return null;
+  }
+}
+
+export async function uploadPlatformAssetFile(file: File): Promise<MediaUploadResult> {
+  const validationError = validatePlatformLogoFile(file);
+  if (validationError) {
+    throw new Error(validationError);
+  }
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Supabase Storage is not configured yet. Please paste a direct image URL.');
+  }
+
+  const ext = getFileExtension(file);
+  const uniqueId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const path = `logos/brand-${uniqueId}.${ext}`;
+
+  const { error: uploadError } = await supabase.storage
+    .from(PLATFORM_ASSETS_BUCKET)
+    .upload(path, file, {
+      cacheControl: '3600',
+      contentType: file.type || undefined,
+      upsert: false,
+    });
+
+  if (uploadError) {
+    const msg = (uploadError.message || '').toLowerCase();
+    // If platform-assets bucket has not been created yet via SQL migration, fall back cleanly
+    if (msg.includes('bucket not found') || msg.includes('not found')) {
+      return uploadMediaFile(file, 'logos', 'platform', 5 * 1024 * 1024);
+    }
+    throw new Error(uploadError.message || 'Logo upload to platform-assets failed.');
+  }
+
+  const { data } = supabase.storage.from(PLATFORM_ASSETS_BUCKET).getPublicUrl(path);
+  if (!data?.publicUrl) {
+    throw new Error('Logo uploaded, but no public URL was returned by Supabase Storage.');
+  }
+  return { url: data.publicUrl, mode: 'supabase', path };
+}
+
+export async function deletePlatformAssetFile(publicUrl: string): Promise<void> {
+  if (!isSupabaseConfigured || !supabase) return;
+  const path = extractPlatformAssetPath(publicUrl);
+  if (!path) return;
+  try {
+    await supabase.storage.from(PLATFORM_ASSETS_BUCKET).remove([path]);
+  } catch {
+    // Best-effort cleanup; ignore missing file or permission errors
+  }
+}
+
 export function validateVideoFile(
   file: File,
   maxBytes: number = DEFAULT_MAX_VIDEO_BYTES

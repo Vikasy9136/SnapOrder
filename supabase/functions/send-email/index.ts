@@ -119,15 +119,33 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    let brandName = 'SnapOrder';
+    let primaryColor = '#FF6B00';
+    if (supabaseUrl && serviceRoleKey) {
+      const admin = createClient(supabaseUrl, serviceRoleKey);
+      const { data: platformRow } = await admin
+        .from('platform_settings')
+        .select('*')
+        .eq('id', 1)
+        .maybeSingle();
+      const pRow = (platformRow || {}) as Record<string, unknown>;
+      if (pRow.brand_name || pRow.app_name) {
+        brandName = String(pRow.brand_name || pRow.app_name).trim() || brandName;
+      }
+      if (/^#[0-9a-fA-F]{6}$/.test(String(pRow.primary_color || '').trim())) {
+        primaryColor = String(pRow.primary_color).trim();
+      }
+    }
+
     const siteUrl = safeUrl(Deno.env.get('SITE_URL'), 'https://snaporder.app').replace(/\/+$/, '');
-    const subject = String(body.subject || 'Update from SnapOrder').slice(0, 180);
+    const subject = String(body.subject || `Update from ${brandName}`).slice(0, 180);
     const html =
       typeof body.html === 'string' && body.html.trim()
         ? body.html
-        : `<div style="font-family:sans-serif;padding:24px;color:#111827;"><h2 style="color:#FF6B00;">SnapOrder</h2><p>${esc(body.text || subject)}</p><p style="font-size:12px;color:#6B7280;"><a href="${esc(siteUrl)}/unsubscribe?email=${encodeURIComponent(recipient)}">Unsubscribe</a></p></div>`;
+        : `<div style="font-family:sans-serif;padding:24px;color:#111827;"><h2 style="color:${esc(primaryColor)};">${esc(brandName)}</h2><p>${esc(body.text || subject)}</p><p style="font-size:12px;color:#6B7280;"><a href="${esc(siteUrl)}/unsubscribe?email=${encodeURIComponent(recipient)}">Unsubscribe</a></p></div>`;
 
     const resendApiKey = Deno.env.get('RESEND_API_KEY') || '';
-    const fromEmail = Deno.env.get('FROM_EMAIL') || 'SnapOrder <noreply@snaporder.app>';
+    const fromEmail = Deno.env.get('FROM_EMAIL') || `${brandName} <noreply@snaporder.app>`;
 
     if (!resendApiKey) {
       // Safe preview mode when email provider secret is not configured yet

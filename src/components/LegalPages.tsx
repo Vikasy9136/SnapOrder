@@ -21,6 +21,7 @@ import {
   resolveSiteSettings,
 } from '../utils/siteSettings';
 import { SnapOrderLogo } from './SnapOrderLogo';
+import { BrandFooterCredit } from './BrandFooterCredit';
 
 export type LegalPageKind = 'developer' | 'privacy' | 'terms' | 'refund-policy' | 'contact';
 
@@ -880,10 +881,10 @@ export const LegalAndDeveloperPage: React.FC<InfoPageProps> = ({
 
       <footer className="bg-white border-t border-[#E5E7EB]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#6B7280]">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <SnapOrderLogo size="sm" />
             <span className="hidden sm:inline text-slate-300">|</span>
-            <span>© 2026 SnapOrder</span>
+            <BrandFooterCredit className="text-left" />
           </div>
           <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
             <button

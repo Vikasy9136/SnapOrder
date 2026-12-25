@@ -38,6 +38,8 @@ import { downloadOrderReceiptPdf, isOrderReceiptExpired } from '../utils/receipt
 import { CallWaiterWidget } from './CallWaiterWidget';
 import { OrderReviewCard } from './StoreReviews';
 import { SnapOrderLogo } from './SnapOrderLogo';
+import { BrandFooterCredit } from './BrandFooterCredit';
+import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 
 interface CustomerOrdersPageProps {
   shopSlug?: string;
@@ -74,6 +76,7 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
   onSubmitReview,
   onNavigate,
 }) => {
+  const { settings: brandSettings } = usePlatformSettings();
   const [phoneInput, setPhoneInput] = useState<string>(
     () => initialPhone || loadLastCustomerPhone() || ''
   );
@@ -266,7 +269,7 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
                 My Orders &amp; Live Tracking
               </div>
               <div className="text-[11px] text-slate-500 truncate">
-                {activeShop ? activeShop.name : 'SnapOrder Marketplace'}
+                {activeShop ? activeShop.name : `${brandSettings.brandName} Marketplace`}
               </div>
             </div>
           </div>
@@ -713,6 +716,10 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
           </div>
         )}
       </main>
+
+      <footer className="max-w-4xl mx-auto px-4 py-6">
+        <BrandFooterCredit />
+      </footer>
 
       {(() => {
         const dineInOrder = mergedOrders.find((o) => isTableOrder(o));

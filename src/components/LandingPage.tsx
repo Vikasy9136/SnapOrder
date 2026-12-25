@@ -439,7 +439,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             type="button"
             onClick={() => go({ view: 'landing' })}
             className="cursor-pointer"
-            aria-label="SnapOrder Home"
+            aria-label={`${brandSettings.brandName} Home`}
           >
             <SnapOrderLogo size="md" />
           </button>
@@ -719,7 +719,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         <QRCodeImage
                           value="https://snaporder.app/sharma-kirana"
                           size={92}
-                          alt="Sample SnapOrder QR Standee"
+                          alt={`Sample ${brandSettings.brandName} QR Standee`}
                         />
                       </div>
                       <div className="flex items-center justify-center gap-1.5">
@@ -930,7 +930,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 Live Directory · Nearby Marketplace
               </p>
               <h2 className="font-bold tracking-tight text-[#111827]">
-                Explore Live SnapOrder Stores
+                Explore Live {brandSettings.brandName} Stores
               </h2>
               <p className="mt-1 text-sm text-[#4B5563]">
                 {activeLocation
@@ -1084,8 +1084,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </p>
                 <p className="text-xs text-[#6B7280] mt-1 max-w-sm">
                   {radiusFilterKm !== 'all'
-                    ? 'Expand your radius or view all active stores across SnapOrder.'
-                    : 'Pick another category or check back shortly — new local stores launch daily on SnapOrder.'}
+                    ? `Expand your radius or view all active stores across ${brandSettings.brandName}.`
+                    : `Pick another category or check back shortly — new local stores launch daily on ${brandSettings.brandName}.`}
                 </p>
                 {(radiusFilterKm !== 'all' || categoryFilter !== 'all') && activeShops.length > 0 && (
                   <button
@@ -1839,7 +1839,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="SnapOrder 1-Minute Product Walkthrough"
+          aria-label={`${brandSettings.brandName} 1-Minute Product Walkthrough`}
           onClick={() => setDemoModalOpen(false)}
         >
           <div

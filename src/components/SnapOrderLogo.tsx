@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 import { splitBrandWordmark } from '../utils/platformSettings';
 
@@ -16,8 +16,14 @@ export const SnapOrderLogo: React.FC<SnapOrderLogoProps> = ({
   variant = 'horizontal',
 }) => {
   const { settings } = usePlatformSettings();
+  const [logoFailed, setLogoFailed] = useState(false);
   const [firstPart, secondPart] = splitBrandWordmark(settings.brandName);
-  const customLogo = settings.logoUrl;
+  const customLogo = settings.logoUrl && !logoFailed ? settings.logoUrl : '';
+  const initial = (settings.brandName || 'S').trim().charAt(0).toUpperCase() || 'S';
+
+  useEffect(() => {
+    setLogoFailed(false);
+  }, [settings.logoUrl]);
 
   const iconSize =
     variant === 'stacked'
@@ -41,22 +47,36 @@ export const SnapOrderLogo: React.FC<SnapOrderLogoProps> = ({
         variant === 'stacked' ? 'flex-col items-center gap-1.5' : 'items-center gap-2'
       }`}
     >
-      <span
-        className={`${iconSize} flex items-center justify-center shrink-0 overflow-hidden ${
-          inverted ? 'rounded-xl bg-white p-0.5 shadow-sm' : customLogo ? 'rounded-xl' : ''
-        }`}
-      >
-        <img
-          src={
-            customLogo ||
-            (inverted ? '/brand/snaporder-mark-white.png' : '/brand/snaporder-mark.png')
+      {customLogo ? (
+        <span
+          className={`${iconSize} flex items-center justify-center shrink-0 overflow-hidden rounded-xl ${
+            inverted ? 'bg-white p-0.5 shadow-sm' : ''
+          }`}
+        >
+          <img
+            src={customLogo}
+            alt={settings.brandName}
+            className="w-full h-full object-contain"
+            loading="eager"
+            decoding="async"
+            onError={() => setLogoFailed(true)}
+          />
+        </span>
+      ) : (
+        <span
+          aria-hidden="true"
+          className={`${iconSize} flex items-center justify-center shrink-0 rounded-xl font-display font-extrabold shadow-xs ${
+            size === 'sm' ? 'text-sm' : size === 'lg' ? 'text-xl' : 'text-base'
+          } ${inverted ? 'bg-white' : 'text-white'}`}
+          style={
+            inverted
+              ? { color: settings.primaryColor || '#FF6B00' }
+              : { backgroundColor: settings.primaryColor || '#FF6B00' }
           }
-          alt={settings.brandName}
-          className="w-full h-full object-contain"
-          loading="eager"
-          decoding="async"
-        />
-      </span>
+        >
+          {initial}
+        </span>
+      )}
       {showWordmark && (
         <span
           className={`${textClass} font-bold tracking-tight font-display leading-none ${

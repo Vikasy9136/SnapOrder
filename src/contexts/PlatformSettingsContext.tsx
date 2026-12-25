@@ -15,6 +15,7 @@ interface PlatformSettingsContextValue {
   loading: boolean;
   tableMissing: boolean;
   refresh: () => Promise<void>;
+  refreshSettings: () => Promise<void>;
   saveSettings: (
     next: PlatformSettings
   ) => Promise<{ ok: boolean; settings: PlatformSettings; tableMissing?: boolean; error?: string }>;
@@ -25,6 +26,7 @@ const PlatformSettingsContext = createContext<PlatformSettingsContextValue>({
   loading: false,
   tableMissing: false,
   refresh: async () => {},
+  refreshSettings: async () => {},
   saveSettings: async (next) => ({ ok: true, settings: normalizePlatformSettings(next) }),
 });
 
@@ -48,7 +50,7 @@ function writeCachedSettings(settings: PlatformSettings): void {
   }
 }
 
-// Module-level snapshot so non-React helpers (PDF receipts, print HTML generators)
+// Module-level snapshot so non-React helpers (PDF receipts, print HTML, soundbox)
 // automatically pick up the active global brand settings.
 let currentPlatformSettingsSnapshot: PlatformSettings = DEFAULT_PLATFORM_SETTINGS;
 
@@ -56,9 +58,17 @@ export function getPlatformSettingsSnapshot(): PlatformSettings {
   return currentPlatformSettingsSnapshot;
 }
 
+function updateFaviconLink(selector: string, href: string, type?: string): void {
+  const existing = document.querySelector(selector) as HTMLLinkElement | null;
+  if (existing) {
+    existing.href = href;
+    if (type) existing.type = type;
+  }
+}
+
 function syncDocumentBrandMeta(settings: PlatformSettings): void {
   if (typeof document === 'undefined') return;
-  const fullTitle = `${settings.brandName} — ${settings.brandTagline}`;
+  const fullTitle = `${settings.brandName} — ${settings.brandTagline || 'Smart QR Ordering'}`;
   document.title = fullTitle;
 
   const metaDesc = document.querySelector('meta[name="description"]');
@@ -69,6 +79,31 @@ function syncDocumentBrandMeta(settings: PlatformSettings): void {
   if (ogTitle) {
     ogTitle.setAttribute('content', fullTitle);
   }
+  const appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+  if (appleTitle) {
+    appleTitle.setAttribute('content', settings.brandName.slice(0, 12));
+  }
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta && settings.primaryColor) {
+    themeMeta.setAttribute('content', settings.primaryColor);
+  }
+
+  // Dynamic favicon synchronization
+  if (settings.logoUrl) {
+    const cleanUrl = settings.logoUrl;
+    const isSvg = cleanUrl.toLowerCase().includes('.svg');
+    const mime = isSvg ? 'image/svg+xml' : 'image/png';
+    updateFaviconLink('link[rel="icon"][sizes="32x32"]', cleanUrl, mime);
+    updateFaviconLink('link[rel="icon"][sizes="16x16"]', cleanUrl, mime);
+    updateFaviconLink('link[rel="icon"][type="image/svg+xml"]', cleanUrl, mime);
+    updateFaviconLink('link[rel="apple-touch-icon"]', cleanUrl);
+  } else {
+    updateFaviconLink('link[rel="icon"][sizes="32x32"]', '/favicon-32x32.png', 'image/png');
+    updateFaviconLink('link[rel="icon"][sizes="16x16"]', '/favicon-16x16.png', 'image/png');
+    updateFaviconLink('link[rel="icon"][type="image/svg+xml"]', '/icon.svg', 'image/svg+xml');
+    updateFaviconLink('link[rel="apple-touch-icon"]', '/apple-touch-icon.png');
+  }
+
   document.documentElement.style.setProperty('--brand-primary', settings.primaryColor);
   document.documentElement.style.setProperty('--brand-secondary', settings.secondaryColor);
 }
@@ -108,9 +143,7 @@ export const PlatformSettingsProvider: React.FC<{ children: React.ReactNode }> =
     try {
       const { data, error } = await supabase
         .from('platform_settings')
-        .select(
-          'id, brand_name, brand_tagline, logo_url, support_email, support_phone, support_whatsapp, office_address, website_url, social_links, developer_credit_text, developer_credit_url, primary_color, secondary_color, updated_at'
-        )
+        .select('*')
         .eq('id', 1)
         .maybeSingle();
 
@@ -137,6 +170,29 @@ export const PlatformSettingsProvider: React.FC<{ children: React.ReactNode }> =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Subscribe to live Realtime updates on platform_settings (id = 1)
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+    const client = supabase;
+    const channel = client
+      .channel('platform-settings-live')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'platform_settings', filter: 'id=eq.1' },
+        (payload) => {
+          const row = payload.new as Record<string, unknown> | undefined;
+          if (row && typeof row === 'object') {
+            applySettings(mapPlatformSettingsRow(row));
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void client.removeChannel(channel);
+    };
+  }, [applySettings]);
+
   const saveSettings = useCallback(
     async (
       next: PlatformSettings
@@ -151,9 +207,7 @@ export const PlatformSettingsProvider: React.FC<{ children: React.ReactNode }> =
       const { data, error } = await supabase
         .from('platform_settings')
         .upsert(payload, { onConflict: 'id' })
-        .select(
-          'id, brand_name, brand_tagline, logo_url, support_email, support_phone, support_whatsapp, office_address, website_url, social_links, developer_credit_text, developer_credit_url, primary_color, secondary_color, updated_at'
-        )
+        .select('*')
         .single();
 
       if (error) {
@@ -179,7 +233,14 @@ export const PlatformSettingsProvider: React.FC<{ children: React.ReactNode }> =
   );
 
   const value = useMemo(
-    () => ({ settings, loading, tableMissing, refresh, saveSettings }),
+    () => ({
+      settings,
+      loading,
+      tableMissing,
+      refresh,
+      refreshSettings: refresh,
+      saveSettings,
+    }),
     [settings, loading, tableMissing, refresh, saveSettings]
   );
 

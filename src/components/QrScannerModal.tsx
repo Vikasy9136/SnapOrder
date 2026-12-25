@@ -172,7 +172,7 @@ export const QrScannerModal: React.FC<QrScannerModalProps> = ({ open, onClose, o
       if (decoded?.data) {
         handleDecodedRaw(decoded.data);
       } else {
-        setError('No readable SnapOrder QR found in that photo. Try moving closer or typing the code.');
+        setError('No readable QR code found in that photo. Try moving closer or typing the code.');
       }
     } catch {
       setError('Could not scan that image. Please try typing the short code.');

@@ -107,8 +107,8 @@ export function mapPlatformSettingsRow(row: Record<string, unknown>): PlatformSe
       : {};
 
   return normalizePlatformSettings({
-    brandName: cleanStr(row.brand_name),
-    brandTagline: cleanStr(row.brand_tagline),
+    brandName: cleanStr(row.brand_name) || cleanStr(row.app_name),
+    brandTagline: cleanStr(row.brand_tagline) || cleanStr(row.tagline),
     logoUrl: cleanStr(row.logo_url),
     supportEmail: cleanStr(row.support_email),
     supportPhone: cleanStr(row.support_phone),
@@ -121,7 +121,7 @@ export function mapPlatformSettingsRow(row: Record<string, unknown>): PlatformSe
       whatsapp_channel: cleanStr(rawSocial.whatsapp_channel),
       linkedin: cleanStr(rawSocial.linkedin),
     },
-    developerCreditText: cleanStr(row.developer_credit_text),
+    developerCreditText: cleanStr(row.developer_credit_text) || cleanStr(row.developer_credit),
     developerCreditUrl: cleanStr(row.developer_credit_url),
     primaryColor: cleanStr(row.primary_color),
     secondaryColor: cleanStr(row.secondary_color),

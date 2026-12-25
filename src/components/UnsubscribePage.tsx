@@ -7,12 +7,14 @@ import {
 import type { EmailPreference, PortalRoute } from '../types';
 import { isValidEmail, normalizeEmail } from '../utils/auth';
 import { SnapOrderLogo } from './SnapOrderLogo';
+import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 
 interface UnsubscribePageProps {
   onNavigate: (route: PortalRoute) => void;
 }
 
 export const UnsubscribePage: React.FC<UnsubscribePageProps> = ({ onNavigate }) => {
+  const { settings: brandSettings } = usePlatformSettings();
   const [email, setEmail] = useState('');
   const [token, setToken] = useState('');
   const [marketingOptOut, setMarketingOptOut] = useState(true);
@@ -144,7 +146,7 @@ export const UnsubscribePage: React.FC<UnsubscribePageProps> = ({ onNavigate }) 
               Manage email subscriptions
             </h1>
             <p className="text-sm text-[#4B5563] leading-relaxed">
-              Choose which non-essential emails you&apos;d like to stop receiving from SnapOrder.
+              Choose which non-essential emails you&apos;d like to stop receiving from {brandSettings.brandName}.
               Essential security messages (such as password reset links) are always delivered.
             </p>
           </div>

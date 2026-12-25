@@ -323,6 +323,10 @@ async function sendMailWithPdfViaSmtp(params: {
 function buildReceiptEmailTemplate(params: {
   audience: 'customer' | 'owner';
   siteUrl: string;
+  brandName: string;
+  primaryColor: string;
+  secondaryColor: string;
+  developerCredit: string;
   shopName: string;
   shopSlug: string;
   orderCode: string;
@@ -344,7 +348,7 @@ function buildReceiptEmailTemplate(params: {
   const subject =
     params.audience === 'owner'
       ? `New Order #${params.orderCode} (${formatInrPlain(params.totalAmount)}) — ${params.shopName}`
-      : `Your SnapOrder Receipt #${params.orderCode} — ${params.shopName}`;
+      : `Your ${params.brandName} Receipt #${params.orderCode} — ${params.shopName}`;
   const headline =
     params.audience === 'owner'
       ? `New order received at ${params.shopName}`
@@ -383,8 +387,8 @@ function buildReceiptEmailTemplate(params: {
         <td align="center">
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#FFFFFF;border-radius:18px;overflow:hidden;border:1px solid #FED7AA;box-shadow:0 4px 18px rgba(17,24,39,0.06);">
             <tr>
-              <td style="background:#FF6B00;padding:24px 28px;color:#FFFFFF;" class="so-card-pad">
-                <div style="font-size:24px;font-weight:800;letter-spacing:-0.02em;line-height:1.1;">SnapOrder</div>
+              <td style="background:${esc(params.primaryColor)};padding:24px 28px;color:#FFFFFF;" class="so-card-pad">
+                <div style="font-size:24px;font-weight:800;letter-spacing:-0.02em;line-height:1.1;">${esc(params.brandName)}</div>
                 <div style="font-size:13px;opacity:0.95;margin-top:6px;">
                   ${params.audience === 'owner' ? 'New Order Alert · PDF Receipt Attached' : 'Order Confirmation · PDF Receipt Attached'}
                 </div>
@@ -430,13 +434,14 @@ function buildReceiptEmailTemplate(params: {
                   📎 <strong>Attached Invoice:</strong> ${esc(params.pdfFilename)}
                 </div>
 
-                <a href="${esc(ctaUrl)}" class="so-btn" style="display:inline-block;background:#0C831F;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:14px;padding:13px 24px;border-radius:10px;">${esc(ctaLabel)}</a>
+                <a href="${esc(ctaUrl)}" class="so-btn" style="display:inline-block;background:${esc(params.secondaryColor)};color:#FFFFFF;text-decoration:none;font-weight:700;font-size:14px;padding:13px 24px;border-radius:10px;">${esc(ctaLabel)}</a>
               </td>
             </tr>
             <tr>
               <td style="background:#F9FAFB;padding:16px 28px;border-top:1px solid #E5E7EB;font-size:12px;line-height:1.5;color:#6B7280;" class="so-card-pad">
-                Need help? Contact SnapOrder Support at
-                <a href="mailto:${esc(params.supportEmail)}" style="color:#FF6B00;font-weight:600;text-decoration:none;">${esc(params.supportEmail)}</a>.
+                Need help? Contact ${esc(params.brandName)} Support at
+                <a href="mailto:${esc(params.supportEmail)}" style="color:${esc(params.primaryColor)};font-weight:600;text-decoration:none;">${esc(params.supportEmail)}</a>.
+                <div style="margin-top:6px;font-size:11px;color:#9CA3AF;">${esc(params.developerCredit)}</div>
               </td>
             </tr>
           </table>
@@ -702,9 +707,28 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    // Dynamic global branding from platform_settings
+    const { data: platformRow } = await admin
+      .from('platform_settings')
+      .select('*')
+      .eq('id', 1)
+      .maybeSingle();
+    const pRow = (platformRow || {}) as Record<string, unknown>;
+    const brandName = String(pRow.brand_name || pRow.app_name || 'SnapOrder').trim();
+    const primaryColor = /^#[0-9a-fA-F]{6}$/.test(String(pRow.primary_color || '').trim())
+      ? String(pRow.primary_color).trim()
+      : '#FF6B00';
+    const secondaryColor = /^#[0-9a-fA-F]{6}$/.test(String(pRow.secondary_color || '').trim())
+      ? String(pRow.secondary_color).trim()
+      : '#0C831F';
+    const developerCredit = String(
+      pRow.developer_credit_text || pRow.developer_credit || 'Developed by Vikas Yadav'
+    ).trim();
+    const effectiveSupportEmail = String(pRow.support_email || supportEmail).trim();
+
     const orderCode = String(orderRow.order_code || orderId.slice(0, 8));
     const pdfFilename = sanitizePdfFilename(body.filename, orderCode);
-    const shopName = String(storeRow.name || 'SnapOrder Store');
+    const shopName = String(storeRow.name || `${brandName} Store`);
     const shopSlug = String(storeRow.slug || '');
     const ownerEmail = String(storeRow.owner_email || '').trim().toLowerCase();
 
@@ -739,6 +763,10 @@ Deno.serve(async (req: Request) => {
       const tpl = buildReceiptEmailTemplate({
         audience: 'customer',
         siteUrl,
+        brandName,
+        primaryColor,
+        secondaryColor,
+        developerCredit,
         shopName,
         shopSlug,
         orderCode,
@@ -749,7 +777,7 @@ Deno.serve(async (req: Request) => {
         totalAmount: Number(orderRow.total_amount) || 0,
         itemsSummary,
         pdfFilename,
-        supportEmail,
+        supportEmail: effectiveSupportEmail,
       });
       const res = await sendMailWithPdfViaSmtp({
         host: smtpHost,
@@ -772,6 +800,10 @@ Deno.serve(async (req: Request) => {
       const tpl = buildReceiptEmailTemplate({
         audience: 'owner',
         siteUrl,
+        brandName,
+        primaryColor,
+        secondaryColor,
+        developerCredit,
         shopName,
         shopSlug,
         orderCode,
@@ -782,14 +814,14 @@ Deno.serve(async (req: Request) => {
         totalAmount: Number(orderRow.total_amount) || 0,
         itemsSummary,
         pdfFilename,
-        supportEmail,
+        supportEmail: effectiveSupportEmail,
       });
       const res = await sendMailWithPdfViaSmtp({
         host: smtpHost,
         port: smtpPort,
         user: smtpUser,
         pass: smtpPass,
-        fromName: 'SnapOrder Orders',
+        fromName: `${brandName} Orders`,
         to: ownerEmail,
         subject: tpl.subject,
         html: tpl.html,

@@ -152,6 +152,7 @@ import {
   updateSalesAgent,
 } from './services/governanceService';
 import { fetchQrCodes } from './services/qrCodeService';
+import { triggerNewOrderPushAlert } from './services/pushService';
 import { generateTempPassword } from './utils/adminOnboarding';
 import { isStoreBanned, isStorePendingApproval, isStoreRejected } from './utils/governance';
 import type { NoticePriority, QrCodeRecord, SalesAgent, StoreImprovementNotice, StoreReview } from './types';
@@ -2404,6 +2405,13 @@ function AppContent() {
         notes: payload.notes,
       });
 
+      // Trigger background Web Push notification for merchant Soundbox devices
+      triggerNewOrderPushAlert({
+        storeId: shop.id,
+        orderId: savedOrder.id,
+        orderCode: savedOrder.orderCode,
+      });
+
       // Stock is NOT deducted on order placement — only when marked 'delivered'
       setDb((prev) => ({
         ...prev,
@@ -2585,6 +2593,11 @@ function AppContent() {
           })),
           requestedRedeemPoints: 0,
           notes: input.notes,
+        });
+        triggerNewOrderPushAlert({
+          storeId: shop.id,
+          orderId: savedOrder.id,
+          orderCode: savedOrder.orderCode,
         });
         createdOrders.push(savedOrder);
       } else {

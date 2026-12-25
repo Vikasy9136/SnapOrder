@@ -88,6 +88,7 @@ import { fetchStoreBanners } from '../services/adminStoreService';
 import { matchesProductSearch, STOREFRONT_SEARCH_PLACEHOLDER } from '../utils/searchSynonyms';
 import { DietaryMark, ProductImage } from './ProductImage';
 import { BrandFooterCredit } from './BrandFooterCredit';
+import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 import { PWAInstallButton } from './PWAControls';
 import { QRCodeCard, QRCodeImage } from './QRCodeCanvas';
 import { CallWaiterWidget } from './CallWaiterWidget';
@@ -282,6 +283,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
   onSubmitOrderUtr,
   onNavigate,
 }) => {
+  const { settings: brandSettings } = usePlatformSettings();
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState(() => generateIdempotencyKey());
@@ -471,7 +473,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const prevTitle = document.title;
-    const storeTitle = `${shop.name} — Order Online on SnapOrder`;
+    const storeTitle = `${shop.name} — Order Online on ${brandSettings.brandName}`;
     const storeDesc =
       shop.tagline || `Order directly from ${shop.name} with zero commission and direct UPI checkout.`;
     const ogImg = shop.themeConfig?.bannerUrl || shop.heroImageUrl || '/og-image.png';
@@ -888,7 +890,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
     }
   };
 
-  const upiNote = `Order ${shop.slug.toUpperCase().slice(0, 12)} ${customerName.trim() || 'SnapOrder'}`;
+  const upiNote = `Order ${shop.slug.toUpperCase().slice(0, 12)} ${customerName.trim() || brandSettings.brandName}`;
   const upiUri = `upi://pay?pa=${encodeURIComponent(shop.upiId)}&pn=${encodeURIComponent(
     shop.name
   )}&am=${Number(loyaltyCalc.finalPayable || 0).toFixed(2)}&cu=INR&tn=${encodeURIComponent(upiNote)}`;
@@ -918,7 +920,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
             <button
               type="button"
               onClick={() => onNavigate({ view: 'landing' })}
-              aria-label="Back to SnapOrder home"
+              aria-label={`Back to ${brandSettings.brandName} home`}
               className="p-2 -ml-2 rounded-lg text-slate-600 hover:bg-slate-100 shrink-0 cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" />

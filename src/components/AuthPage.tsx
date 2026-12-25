@@ -27,6 +27,7 @@ import {
 import { useResetCooldown } from '../hooks/useResetCooldown';
 import { SnapOrderLogo } from './SnapOrderLogo';
 import { BrandFooterCredit } from './BrandFooterCredit';
+import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 
 interface AuthPageProps {
   initialMode?: AuthMode;
@@ -51,6 +52,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   onSignOut,
   onNavigate,
 }) => {
+  const { settings: brandSettings } = usePlatformSettings();
   const [mode, setMode] = useState<AuthMode>(
     initialMode === 'forgot' || initialMode === 'reset' ? initialMode : 'login'
   );
@@ -302,7 +304,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                         : 'Enter your account email to generate a 6-digit verification code.')}
                     {mode === 'reset' &&
                       (isSupabaseConfigured
-                        ? 'Choose a new password for your SnapOrder account.'
+                        ? `Choose a new password for your ${brandSettings.brandName} account.`
                         : 'Enter the verification code and choose a new password.')}
                   </p>
                 </div>
@@ -397,7 +399,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                         className="mt-0.5 h-4 w-4 accent-[#FF6B00] rounded shrink-0"
                       />
                       <span className="text-[11px] leading-relaxed text-[#4B5563]">
-                        I acknowledge SnapOrder&apos;s{' '}
+                        I acknowledge {brandSettings.brandName}&apos;s{' '}
                         <button
                           type="button"
                           onClick={() => onNavigate({ view: 'privacy' })}

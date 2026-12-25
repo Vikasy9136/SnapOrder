@@ -26,7 +26,11 @@ export default defineConfig(() => {
       },
       VitePWA({
         registerType: 'autoUpdate',
+        injectRegister: null,
+        filename: 'pwa-cache-sw.js',
         includeAssets: [
+          'manifest.json',
+          'sw.js',
           'favicon.ico',
           'favicon-16x16.png',
           'favicon-32x32.png',
@@ -39,37 +43,7 @@ export default defineConfig(() => {
           'brand/snaporder-mark.png',
           'brand/snaporder-mark-white.png',
         ],
-        manifest: {
-          id: '/',
-          name: 'SnapOrder — Shop & Restaurant QR Ordering',
-          short_name: 'SnapOrder',
-          description: 'Multi-tenant QR ordering PWA for local retail shops and restaurants with live orders, analytics, loyalty rewards, and UPI checkout.',
-          theme_color: '#FF6B00',
-          background_color: '#FFFFFF',
-          display: 'standalone',
-          start_url: '/',
-          scope: '/',
-          icons: [
-            {
-              src: '/pwa-192x192.png',
-              sizes: '192x192',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/pwa-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/pwa-maskable-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'maskable',
-            },
-          ],
-        },
+        manifest: false,
         workbox: {
           maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],

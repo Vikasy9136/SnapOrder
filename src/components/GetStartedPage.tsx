@@ -46,6 +46,7 @@ import {
 } from '../utils/subscriptions';
 import { buildWaMeUrl } from '../utils/whatsapp';
 import { SnapOrderLogo } from './SnapOrderLogo';
+import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 
 export interface CompleteOnboardingPayload {
   shop: Shop;
@@ -96,6 +97,7 @@ export const GetStartedPage: React.FC<GetStartedPageProps> = ({
   onCompleteOnboarding,
   onNavigate,
 }) => {
+  const { settings: brandSettings } = usePlatformSettings();
   const activePlans = useMemo(
     () =>
       [...subscriptionPlans]
@@ -263,7 +265,7 @@ export const GetStartedPage: React.FC<GetStartedPageProps> = ({
   if (successData) {
     const storeUrl = `${origin}/${successData.shop.slug}`;
     const dashUrl = `${origin}/${successData.shop.slug}/dashboard`;
-    const supportWaMessage = `Hi SnapOrder Support! I just created my store "${successData.shop.name}" (/${successData.shop.slug}) and would love quick setup help.`;
+    const supportWaMessage = `Hi ${brandSettings.brandName} Support! I just created my store "${successData.shop.name}" (/${successData.shop.slug}) and would love quick setup help.`;
     const supportWaUrl =
       buildSupportWhatsAppUrl(resolvedContact.whatsappNumber, supportWaMessage) ||
       buildWaMeUrl('919876543210', supportWaMessage);
@@ -277,7 +279,7 @@ export const GetStartedPage: React.FC<GetStartedPageProps> = ({
               type="button"
               onClick={() => onNavigate({ view: 'landing' })}
               className="cursor-pointer"
-              aria-label="Back to SnapOrder Home"
+              aria-label={`Back to ${brandSettings.brandName} Home`}
             >
               <SnapOrderLogo size="md" />
             </button>
@@ -467,14 +469,14 @@ export const GetStartedPage: React.FC<GetStartedPageProps> = ({
             className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#4B5563] hover:text-[#111827] cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-            <span className="hidden sm:inline">Back to SnapOrder</span>
+            <span className="hidden sm:inline">Back to {brandSettings.brandName}</span>
           </button>
 
           <button
             type="button"
             onClick={() => onNavigate({ view: 'landing' })}
             className="cursor-pointer"
-            aria-label="SnapOrder Home"
+            aria-label={`${brandSettings.brandName} Home`}
           >
             <SnapOrderLogo size="sm" />
           </button>
@@ -785,7 +787,7 @@ export const GetStartedPage: React.FC<GetStartedPageProps> = ({
                     className="mt-0.5 rounded border-slate-300 text-[#FF6B00] focus:ring-[#FF6B00]"
                   />
                   <span className="leading-relaxed">
-                    I agree to SnapOrder&apos;s{' '}
+                    I agree to {brandSettings.brandName}&apos;s{' '}
                     <button
                       type="button"
                       onClick={() => onNavigate({ view: 'privacy' })}

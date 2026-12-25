@@ -16,6 +16,8 @@ import {
   Star,
   Truck,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type {
@@ -48,6 +50,19 @@ import {
   type SoundboxLanguage,
   unlockSoundboxAudio,
 } from '../utils/soundbox';
+import {
+  disableWakeLock,
+  enableWakeLock,
+  isPushSupported,
+  isWakeLockActive,
+  isWakeLockSupported,
+  loadSoundboxActiveMode,
+  registerPushNotifications,
+  saveSoundboxActiveMode,
+  subscribeWakeLockState,
+  unregisterPushNotifications,
+} from '../utils/soundboxAlerts';
+import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 import { resolveEnableTableOrdering } from '../utils/tableOrdering';
 import { useToast } from './Toast';
 import { filterActiveBanners, isSafeBannerLink } from '../utils/adminStoreAnalytics';
@@ -68,6 +83,8 @@ import { SupportFeedbackTab } from './dashboard/SupportFeedbackTab';
 import { getOpenNoticesForStore } from '../utils/governance';
 import { ForcePasswordChangeGate } from './ForcePasswordChangeGate';
 import { SnapOrderLogo } from './SnapOrderLogo';
+import { BrandFooterCredit } from './BrandFooterCredit';
+import { PWAInstallButton } from './PWAControls';
 
 interface OwnerDashboardProps {
   shops: Shop[];
@@ -168,9 +185,15 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
   improvementNotices = [],
   onAcknowledgeNotice,
 }) => {
+  const { settings: brandSettings } = usePlatformSettings();
   const [activeTab, setActiveTab] = useState<DashboardTab>(initialTab);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [soundboxUnlocked, setSoundboxUnlocked] = useState(() => isSoundboxAudioUnlocked());
+  const [soundboxActiveMode, setSoundboxActiveMode] = useState(() =>
+    loadSoundboxActiveMode(activeShop.id)
+  );
+  const [soundboxModeBusy, setSoundboxModeBusy] = useState(false);
+  const [wakeLockOn, setWakeLockOn] = useState(() => isWakeLockActive());
   const announcedOrdersRef = useRef<Set<string>>(new Set());
   const { showToast } = useToast();
   const newOrderCount = orders.filter((o) => o.status === 'new').length;
@@ -185,6 +208,8 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
   soundboxPrefsRef.current = soundboxPrefs;
   const shopNameRef = useRef(activeShop.name);
   shopNameRef.current = activeShop.name;
+  const brandNameRef = useRef(brandSettings.brandName);
+  brandNameRef.current = brandSettings.brandName;
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -207,6 +232,59 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
     };
   }, []);
 
+  // Sync Wake Lock state & restore active mode per store
+  useEffect(() => {
+    const unsubWake = subscribeWakeLockState(setWakeLockOn);
+    const savedActive = loadSoundboxActiveMode(activeShop.id);
+    setSoundboxActiveMode(savedActive);
+    if (savedActive && isWakeLockSupported()) {
+      void enableWakeLock();
+    }
+    return () => {
+      unsubWake();
+      void disableWakeLock();
+    };
+  }, [activeShop.id]);
+
+  const handleToggleSoundboxActiveMode = useCallback(async () => {
+    setSoundboxModeBusy(true);
+    try {
+      if (soundboxActiveMode) {
+        await disableWakeLock();
+        await unregisterPushNotifications(activeShop.id);
+        saveSoundboxActiveMode(activeShop.id, false);
+        setSoundboxActiveMode(false);
+        showToast({
+          title: 'Soundbox Active Mode OFF',
+          description: 'Screen Wake Lock and background push alerts disabled on this device.',
+          variant: 'info',
+        });
+        return;
+      }
+
+      await unlockSoundboxAudio();
+      const wakeRes = await enableWakeLock();
+      const pushRes = await registerPushNotifications(undefined, activeShop.id);
+
+      const enabledAny = wakeRes.ok || pushRes.ok || isWakeLockSupported() || isPushSupported();
+      saveSoundboxActiveMode(activeShop.id, enabledAny);
+      setSoundboxActiveMode(enabledAny);
+
+      const notes: string[] = [];
+      notes.push(wakeRes.ok ? 'Screen stays awake' : wakeRes.message || 'Wake Lock unavailable');
+      notes.push(pushRes.ok ? 'Push alerts ON' : pushRes.message || 'Push unavailable');
+
+      showToast({
+        title: pushRes.ok && wakeRes.ok ? 'Soundbox Active Mode ON' : 'Soundbox Mode Active (Partial)',
+        description: notes.join(' · '),
+        variant: pushRes.ok || wakeRes.ok ? 'success' : 'info',
+        durationMs: 6500,
+      });
+    } finally {
+      setSoundboxModeBusy(false);
+    }
+  }, [activeShop.id, soundboxActiveMode, showToast]);
+
   const announceOrderIfUpiPending = useCallback((order: Order) => {
     if (order.paymentMethod !== 'upi') return;
     if (order.paymentStatus && order.paymentStatus !== 'pending_verification') return;
@@ -220,6 +298,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
       id: dedupeKey,
       amount: order.totalAmount,
       storeName: shopNameRef.current,
+      appName: brandNameRef.current,
       language: prefs.language,
     });
   }, []);
@@ -255,10 +334,11 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
       id: `test-${Date.now()}`,
       amount: 100,
       storeName: activeShop.name,
+      appName: brandSettings.brandName,
       language: soundboxPrefs.language,
       isTest: true,
     });
-  }, [activeShop.name, soundboxPrefs.language]);
+  }, [activeShop.name, brandSettings.brandName, soundboxPrefs.language]);
 
   // Supabase Realtime subscription for instant incoming orders & Soundbox alerts
   useEffect(() => {
@@ -381,7 +461,36 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleToggleSoundboxActiveMode()}
+              disabled={soundboxModeBusy}
+              title={
+                soundboxActiveMode
+                  ? `Soundbox Active Mode ON${wakeLockOn ? ' (Screen Awake)' : ''} — Click to turn OFF`
+                  : 'Keep screen awake & enable background Web Push alerts for new orders'
+              }
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${
+                soundboxActiveMode
+                  ? 'bg-[#ECFDF5] border-[#0C831F]/40 text-[#065F46] hover:bg-emerald-100'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              {soundboxActiveMode ? (
+                <Volume2 className="w-3.5 h-3.5 text-[#0C831F] shrink-0" aria-hidden="true" />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+              )}
+              <span className="hidden md:inline">Soundbox Active Mode:</span>
+              <span className="md:hidden">Soundbox</span>
+              <span className={soundboxActiveMode ? 'text-[#0C831F]' : 'text-slate-500'}>
+                {soundboxActiveMode ? 'ON' : 'OFF'}
+              </span>
+            </button>
+            <span className="hidden xl:inline-flex">
+              <PWAInstallButton />
+            </span>
             <button
               type="button"
               onClick={() => onUpdateShop({ ...activeShop, isOpen: !activeShop.isOpen })}
@@ -612,6 +721,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
               <span>·</span>
               <button type="button" onClick={() => onNavigate({ view: 'contact' })} className="hover:text-[#FF6B00] cursor-pointer">Support</button>
             </div>
+            <BrandFooterCredit className="text-left px-2 pt-1 text-[10px]" />
           </div>
         </aside>
 

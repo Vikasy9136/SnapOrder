@@ -45,11 +45,13 @@ export function buildSoundboxAnnouncement(params: {
   language: SoundboxLanguage;
   amount: number;
   storeName: string;
+  appName?: string;
   isTest?: boolean;
 }): string {
   const lang = normalizeSoundboxLanguage(params.language);
   const amt = Math.max(0, Math.round(Number(params.amount) || 0));
-  const store = (params.storeName || 'SnapOrder').trim().slice(0, 60);
+  const fallbackApp = (params.appName || 'SnapOrder').trim().slice(0, 40) || 'SnapOrder';
+  const store = (params.storeName || fallbackApp).trim().slice(0, 60);
 
   if (params.isTest) {
     switch (lang) {
@@ -383,6 +385,7 @@ export function enqueueSoundboxAnnouncement(params: {
   id: string;
   amount: number;
   storeName: string;
+  appName?: string;
   language: SoundboxLanguage;
   isTest?: boolean;
 }): string {

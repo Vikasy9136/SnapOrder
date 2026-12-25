@@ -1,0 +1,32 @@
+{
+  "id": "/dashboard",
+  "name": "SnapOrder — Smart QR Ordering",
+  "short_name": "SnapOrder",
+  "description": "Multi-tenant QR ordering and merchant Soundbox PWA for local shops and restaurants.",
+  "display": "standalone",
+  "start_url": "/dashboard",
+  "scope": "/",
+  "background_color": "#0B1324",
+  "theme_color": "#FF6B00",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

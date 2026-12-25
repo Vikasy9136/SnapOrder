@@ -102,8 +102,10 @@ import { AdminSupportDeskTab } from './admin/AdminSupportDeskTab';
 import { AdminThemesTab } from './admin/AdminThemesTab';
 import { CampaignsManager } from './admin/CampaignsManager';
 import { MiniStorePreview } from './admin/MiniStorePreview';
+import { AdminManageStorePanel } from './admin/AdminManageStorePanel';
 import { SetupGuideDrawer, SetupGuideTab } from './admin/SetupGuideTab';
 import { UpdateStoreEmailModal } from './admin/UpdateStoreEmailModal';
+import { useToast } from './Toast';
 import { validateBanReason } from '../utils/governance';
 import { type SetupGuideCategory } from '../utils/setupGuide';
 import { SnapOrderLogo } from './SnapOrderLogo';
@@ -337,7 +339,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onSendNotice,
   onResendWelcomeEmail,
 }) => {
+  const { showToast } = useToast();
   const [adminTab, setAdminTab] = useState<AdminTab>(initialTab);
+  const [managedShopId, setManagedShopId] = useState<string | null>(null);
+  const managedShop = useMemo(
+    () => (managedShopId ? shops.find((s) => s.id === managedShopId) || null : null),
+    [managedShopId, shops]
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | BusinessType>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'paused'>('all');
@@ -392,6 +400,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const selectTab = (tab: AdminTab) => {
     setAdminTab(tab);
+    if (tab !== 'stores') {
+      setManagedShopId(null);
+    }
     setMobileMenuOpen(false);
     onNavigate({ view: 'admin', tab });
   };
@@ -1265,7 +1276,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             />
           )}
 
-          {adminTab === 'stores' && (
+          {adminTab === 'stores' && managedShop && (
+            <AdminManageStorePanel
+              shop={managedShop}
+              orders={orders}
+              subscriptionPlans={subscriptionPlans}
+              onBack={() => setManagedShopId(null)}
+              onUpdateShop={onUpdateShop}
+              onOpenStorefront={(slug) => onNavigate({ view: 'storefront', shopSlug: slug })}
+              onNotify={(title, description, variant) =>
+                showToast({ title, description, variant: variant || 'info' })
+              }
+            />
+          )}
+
+          {adminTab === 'stores' && !managedShop && (
             <div className="space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
@@ -1423,9 +1448,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 <div className="flex items-center justify-end gap-1.5">
                                   <button
                                     type="button"
-                                    onClick={() => onNavigate({ view: 'dashboard', shopSlug: shop.slug, tab: 'orders' })}
+                                    onClick={() => setManagedShopId(shop.id)}
                                     className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
-                                    title={`Open ${shop.name} owner dashboard`}
+                                    title={`Manage ${shop.name}`}
                                   >
                                     <Store className="w-3.5 h-3.5" aria-hidden="true" />
                                     Manage

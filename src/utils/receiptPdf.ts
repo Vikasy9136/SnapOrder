@@ -377,3 +377,22 @@ export function buildReceiptShareMessage(
   ];
   return lines.join('\n');
 }
+
+export const RECEIPT_RETENTION_DAYS = 30;
+const RECEIPT_RETENTION_MS = RECEIPT_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+
+/**
+ * Returns true when an order's stored PDF receipt has been cleared by the
+ * 30-day cleanup job OR when the order is older than 30 days with no active
+ * stored `receiptUrl`.
+ */
+export function isOrderReceiptExpired(
+  order: Pick<Order, 'createdAt' | 'receiptUrl' | 'receiptExpired'>,
+  nowMs: number = Date.now()
+): boolean {
+  if (order.receiptExpired === true) return true;
+  const createdMs = Date.parse(order.createdAt);
+  if (!Number.isFinite(createdMs)) return false;
+  return nowMs - createdMs > RECEIPT_RETENTION_MS && !order.receiptUrl;
+}
+

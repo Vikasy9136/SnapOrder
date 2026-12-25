@@ -84,12 +84,24 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
         setError(result.error || 'Sign in failed.');
         return;
       }
+      if (result.user.role === 'admin') {
+        setError(
+          'Super Admin accounts cannot sign in to the Store Owner order dashboard. Please use the Admin Panel to manage stores.'
+        );
+        return;
+      }
       onAuthSuccess(result.user);
       return;
     }
     const result = authenticateUser(users, email, password);
     if (result.error || !result.user) {
       setError(result.error || 'Sign in failed.');
+      return;
+    }
+    if (result.user.role === 'admin') {
+      setError(
+        'Super Admin accounts cannot sign in to the Store Owner order dashboard. Please use the Admin Panel to manage stores.'
+      );
       return;
     }
     if (result.user.role === 'owner' && result.user.shopSlug !== shop.slug) {
@@ -128,12 +140,10 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
       return;
     }
     const target = users.find(
-      (u) =>
-        normalizeEmail(u.email) === norm &&
-        (u.role === 'admin' || u.shopSlug === shop.slug)
+      (u) => normalizeEmail(u.email) === norm && u.role === 'owner' && u.shopSlug === shop.slug
     );
     if (!target) {
-      setError(`No owner or admin account for ${shop.name} matches that email.`);
+      setError(`No store owner account for ${shop.name} matches that email.`);
       return;
     }
     const code = generateResetCode(norm);

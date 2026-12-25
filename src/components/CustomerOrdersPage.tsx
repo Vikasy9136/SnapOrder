@@ -7,7 +7,6 @@ import {
   Check,
   Download,
   Loader2,
-  MessageCircle,
   PackageCheck,
   RefreshCw,
   Search,
@@ -18,7 +17,7 @@ import {
 import { isSupabaseConfigured } from '../lib/supabase';
 import { fetchCustomerOrdersInSupabase } from '../services/api';
 import type { Order, PortalRoute, Shop, StoreReview } from '../types';
-import { formatINR, getStorefrontUrl, normalizePhone } from '../utils/commerce';
+import { formatINR, normalizePhone } from '../utils/commerce';
 import {
   getOrderStepperIndex,
   groupOrdersByGroupId,
@@ -29,8 +28,7 @@ import {
 import { getPaymentStatusMeta, isOrderPaymentPaid, validateUtrNumber } from '../utils/subscriptions';
 import { formatQueueCode } from '../utils/orderQueue';
 import { isTableOrder, formatTableBadgeLabel, resolveEnableTableOrdering } from '../utils/tableOrdering';
-import { buildNewOrderAlertMessage, buildWaMeUrl } from '../utils/whatsapp';
-import { buildReceiptShareMessage, downloadOrderReceiptPdf } from '../utils/receiptPdf';
+import { downloadOrderReceiptPdf, isOrderReceiptExpired } from '../utils/receiptPdf';
 import { CallWaiterWidget } from './CallWaiterWidget';
 import { OrderReviewCard } from './StoreReviews';
 import { SnapOrderLogo } from './SnapOrderLogo';
@@ -627,46 +625,44 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
                             </div>
                           )}
 
-                          {/* Receipt PDF Download & WhatsApp Store Contact */}
+                          {/* Receipt PDF Download (with 30-day expiry handling) */}
                           {store && (
                             <div className="flex flex-wrap items-center gap-2 pt-1">
-                              <button
-                                type="button"
-                                onClick={() => downloadOrderReceiptPdf(order, store)}
-                                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[#111827] px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer"
-                              >
-                                <Download className="w-3.5 h-3.5 text-[#FF6B00]" aria-hidden="true" />
-                                Download Receipt PDF
-                              </button>
-                              {store.phoneWhatsApp && (
+                              {isOrderReceiptExpired(order) ? (
+                                <>
+                                  <span className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
+                                    <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                    PDF expired after 30 days
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => downloadOrderReceiptPdf(order, store)}
+                                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[#111827] px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer"
+                                  >
+                                    <RefreshCw className="w-3.5 h-3.5 text-[#FF6B00]" aria-hidden="true" />
+                                    Regenerate Receipt
+                                  </button>
+                                </>
+                              ) : order.receiptUrl ? (
                                 <a
-                                  href={buildWaMeUrl(
-                                    store.phoneWhatsApp,
-                                    buildNewOrderAlertMessage(
-                                      order,
-                                      store,
-                                      `${getStorefrontUrl(store.slug)}/dashboard?tab=orders`
-                                    )
-                                  )}
+                                  href={order.receiptUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0C831F] hover:bg-[#096c19] text-white px-3.5 py-2 text-xs font-bold transition-colors"
+                                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[#111827] px-3.5 py-2 text-xs font-bold transition-colors"
                                 >
-                                  <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                                  WhatsApp {store.name}
+                                  <Download className="w-3.5 h-3.5 text-[#FF6B00]" aria-hidden="true" />
+                                  Download Receipt PDF
                                 </a>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => downloadOrderReceiptPdf(order, store)}
+                                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[#111827] px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer"
+                                >
+                                  <Download className="w-3.5 h-3.5 text-[#FF6B00]" aria-hidden="true" />
+                                  Download Receipt PDF
+                                </button>
                               )}
-                              <a
-                                href={buildWaMeUrl(
-                                  '',
-                                  buildReceiptShareMessage(order, store, getStorefrontUrl(store.slug))
-                                )}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-[#ECFDF5] hover:bg-emerald-100 text-[#065F46] px-3 py-2 text-xs font-bold transition-colors"
-                              >
-                                Share Receipt
-                              </a>
                             </div>
                           )}
                           {/* Verified Customer Review Card (Delivered / Served orders) */}

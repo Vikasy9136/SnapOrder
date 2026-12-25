@@ -41,6 +41,33 @@ function sanitizeHeaderValue(value: string): string {
   return value.replace(/[\r\n]+/g, ' ').trim();
 }
 
+function generateSecureTempPassword(length = 12): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnpqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '@#$!*';
+  const all = upper + lower + digits + symbols;
+  const pick = (pool: string): string => {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    return pool[arr[0] % pool.length];
+  };
+  const chars = [pick(upper), pick(lower), pick(digits), pick(symbols)];
+  while (chars.length < Math.max(10, length)) {
+    chars.push(pick(all));
+  }
+  // Fisher-Yates shuffle using crypto RNG
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    const j = arr[0] % (i + 1);
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+  return chars.join('');
+}
+
 function base64EncodeUtf8(input: string): string {
   const bytes = new TextEncoder().encode(input);
   let binary = '';
@@ -279,16 +306,26 @@ function buildBrandedWelcomeEmail(params: {
   ownerEmail: string;
   supportEmail: string;
   tempPassword?: string;
+  isPasswordReset?: boolean;
 }): { subject: string; html: string; text: string } {
   const storeUrl = `${params.siteUrl}/${params.slug}`;
   const loginUrl = `${params.siteUrl}/${params.slug}/login`;
-  const subject = `Welcome to SnapOrder — ${params.shopName} is live!`;
+  const subject = params.isPasswordReset
+    ? `Your new temporary password for ${params.shopName} — SnapOrder`
+    : `Welcome to SnapOrder — ${params.shopName} is live!`;
 
-  const passwordRow = params.tempPassword
-    ? `<tr>
-        <td style="padding:9px 0;color:#6B7280;font-size:13px;border-top:1px solid #F3F4F6;">Temporary Password</td>
-        <td style="padding:9px 0;font-family:'Courier New',monospace;font-weight:700;color:#111827;font-size:14px;border-top:1px solid #F3F4F6;word-break:break-all;">${esc(params.tempPassword)}</td>
-      </tr>`
+  const passwordHighlightBox = params.tempPassword
+    ? `<div style="margin:0 0 18px;background:#FFF5EB;border:2px dashed #FF6B00;border-radius:14px;padding:16px 18px;text-align:center;">
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#C2410C;margin-bottom:6px;">
+          ${params.isPasswordReset ? 'Your New Temporary Password' : 'One-Time Temporary Password'}
+        </div>
+        <div style="display:inline-block;background:#FFFFFF;border:1px solid #FED7AA;border-radius:10px;padding:10px 18px;font-family:'Courier New',Courier,monospace;font-size:20px;font-weight:800;letter-spacing:0.08em;color:#111827;user-select:all;-webkit-user-select:all;word-break:break-all;">
+          ${esc(params.tempPassword)}
+        </div>
+        <div style="font-size:11px;color:#9A3412;margin-top:8px;">
+          Tap/select the password above to copy &middot; Change it immediately after your first login.
+        </div>
+      </div>`
     : '';
 
   const html = `<!doctype html>
@@ -348,22 +385,29 @@ function buildBrandedWelcomeEmail(params: {
                 <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#065F46;margin-bottom:8px;">Owner Login Credentials</div>
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F9FAFB;border:1px solid #E5E7EB;border-radius:12px;padding:6px 16px;margin-bottom:14px;">
                   <tr>
-                    <td style="padding:9px 0;color:#6B7280;font-size:13px;width:38%;">Login URL</td>
+                    <td style="padding:9px 0;color:#6B7280;font-size:13px;width:38%;">Storefront URL</td>
                     <td style="padding:9px 0;font-size:12px;font-family:'Courier New',monospace;word-break:break-all;">
+                      <a href="${esc(storeUrl)}" style="color:#0C831F;text-decoration:none;font-weight:700;">${esc(storeUrl)}</a>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td style="padding:9px 0;color:#6B7280;font-size:13px;border-top:1px solid #F3F4F6;">Dashboard Login URL</td>
+                    <td style="padding:9px 0;font-size:12px;font-family:'Courier New',monospace;border-top:1px solid #F3F4F6;word-break:break-all;">
                       <a href="${esc(loginUrl)}" style="color:#FF6B00;text-decoration:none;font-weight:700;">${esc(loginUrl)}</a>
                     </td>
                   </tr>
                   <tr>
-                    <td style="padding:9px 0;color:#6B7280;font-size:13px;border-top:1px solid #F3F4F6;">Email</td>
+                    <td style="padding:9px 0;color:#6B7280;font-size:13px;border-top:1px solid #F3F4F6;">Registered Email</td>
                     <td style="padding:9px 0;font-family:'Courier New',monospace;font-weight:700;font-size:13px;color:#111827;border-top:1px solid #F3F4F6;word-break:break-all;">${esc(params.ownerEmail)}</td>
                   </tr>
-                  ${passwordRow}
                 </table>
+
+                ${passwordHighlightBox}
 
                 ${
                   params.tempPassword
                     ? `<div style="background:#ECFDF5;border:1px solid #A7F3D0;border-radius:10px;padding:12px 14px;margin-bottom:20px;font-size:12px;line-height:1.5;color:#065F46;">
-                        <strong>Security Note:</strong> For your protection, you will be prompted to create a new private password immediately on your first login.
+                        <strong>Security Note:</strong> For your protection, please change this temporary password immediately after your first login. You will also be prompted automatically on sign-in.
                       </div>`
                     : ''
                 }
@@ -523,7 +567,7 @@ Deno.serve(async (req: Request) => {
     });
 
     const body = (await req.json()) as {
-      mode?: 'create' | 'approve' | 'resend_welcome';
+      mode?: 'create' | 'approve' | 'resend_welcome' | 'reset_temp_password';
       existingStoreId?: string;
       linkExistingAuthUser?: boolean;
       ownerName?: string;
@@ -540,7 +584,13 @@ Deno.serve(async (req: Request) => {
     const mode = body.mode || 'create';
     const ownerEmail = String(body.ownerEmail || body.store?.owner_email || '').trim().toLowerCase();
     const ownerName = String(body.ownerName || body.store?.name || 'Store Owner').trim();
-    const tempPassword = String(body.tempPassword || '').trim();
+    const providedTempPassword = String(body.tempPassword || '').trim();
+    const tempPassword =
+      mode === 'resend_welcome'
+        ? providedTempPassword
+        : providedTempPassword.length >= 8
+          ? providedTempPassword
+          : generateSecureTempPassword(12);
     const categoryLabel = String(
       body.categoryLabel ||
         (body.store?.business_type === 'restaurant' ? 'Restaurant / Cafe' : 'Retail Shop')
@@ -575,7 +625,8 @@ Deno.serve(async (req: Request) => {
     const trySendWelcome = async (
       slugForEmail: string,
       nameForEmail: string,
-      pwd?: string
+      pwd?: string,
+      isPasswordReset = false
     ): Promise<{ emailSent: boolean; emailError: string | null }> => {
       const rendered = buildBrandedWelcomeEmail({
         siteUrl,
@@ -588,6 +639,7 @@ Deno.serve(async (req: Request) => {
         ownerEmail,
         supportEmail,
         tempPassword: pwd,
+        isPasswordReset,
       });
 
       if (!smtpUserConfigured || !smtpPassConfigured) {
@@ -622,11 +674,113 @@ Deno.serve(async (req: Request) => {
 
     // Mode: Resend / Retry welcome email for an existing store
     if (mode === 'resend_welcome') {
-      const mailRes = await trySendWelcome(storeSlug, storeName, tempPassword || undefined);
+      const mailRes = await trySendWelcome(storeSlug, storeName, tempPassword || undefined, false);
       return jsonResponse(
         {
           success: true,
           mode,
+          emailSent: mailRes.emailSent,
+          emailError: mailRes.emailError,
+          smtpUserConfigured,
+          smtpPassConfigured,
+        },
+        200,
+        corsHeaders
+      );
+    }
+
+    // Mode: Reset & Resend a fresh temporary password for an existing store owner
+    if (mode === 'reset_temp_password') {
+      if (!body.existingStoreId) {
+        return jsonResponse(
+          { success: false, error: 'existingStoreId is required to reset temporary password.' },
+          400,
+          corsHeaders
+        );
+      }
+
+      const { data: shopRow, error: shopErr } = await admin
+        .from('shops')
+        .select('id, name, slug, owner_id, owner_email, business_type, address, phone_whatsapp')
+        .eq('id', body.existingStoreId)
+        .single();
+
+      if (shopErr || !shopRow) {
+        return jsonResponse(
+          { success: false, error: shopErr?.message || 'Store not found.' },
+          404,
+          corsHeaders
+        );
+      }
+
+      const targetAuthId = shopRow.owner_id ? String(shopRow.owner_id) : '';
+      if (!targetAuthId) {
+        return jsonResponse(
+          {
+            success: false,
+            error: 'This store has no linked Supabase Auth owner account yet.',
+          },
+          400,
+          corsHeaders
+        );
+      }
+
+      // Never allow resetting a Super Admin account through store management
+      const { data: existingAuth, error: getAuthErr } = await admin.auth.admin.getUserById(targetAuthId);
+      if (getAuthErr || !existingAuth?.user) {
+        return jsonResponse(
+          { success: false, error: getAuthErr?.message || 'Linked Auth user not found.' },
+          404,
+          corsHeaders
+        );
+      }
+      if (String(existingAuth.user.app_metadata?.role || '').toLowerCase() === 'admin') {
+        return jsonResponse(
+          {
+            success: false,
+            error: 'Cannot reset a Super Admin password from Store Management.',
+          },
+          403,
+          corsHeaders
+        );
+      }
+
+      const { error: pwdErr } = await admin.auth.admin.updateUserById(targetAuthId, {
+        password: tempPassword,
+        email_confirm: true,
+        user_metadata: {
+          ...(existingAuth.user.user_metadata || {}),
+          store_slug: String(shopRow.slug || storeSlug),
+          role: 'store_owner',
+          must_change_password: true,
+        },
+      });
+      if (pwdErr) {
+        return jsonResponse(
+          { success: false, error: `Failed to reset Auth password: ${pwdErr.message}` },
+          500,
+          corsHeaders
+        );
+      }
+
+      await admin
+        .from('shops')
+        .update({ must_change_password: true, updated_at: new Date().toISOString() })
+        .eq('id', body.existingStoreId);
+
+      const mailRes = await trySendWelcome(
+        String(shopRow.slug || storeSlug),
+        String(shopRow.name || storeName),
+        tempPassword,
+        true
+      );
+
+      return jsonResponse(
+        {
+          success: true,
+          mode,
+          authUserId: targetAuthId,
+          tempPassword,
           emailSent: mailRes.emailSent,
           emailError: mailRes.emailError,
           smtpUserConfigured,
@@ -813,6 +967,7 @@ Deno.serve(async (req: Request) => {
         authUserId,
         authCreated,
         authAlreadyExists,
+        tempPassword,
         emailSent: mailRes.emailSent,
         emailError: mailRes.emailError,
         smtpUserConfigured,

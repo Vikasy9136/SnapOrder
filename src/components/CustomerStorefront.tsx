@@ -12,7 +12,6 @@ import {
   Lock,
   Mail,
   MapPin,
-  MessageCircle,
   Minus,
   Plus,
   QrCode,
@@ -20,6 +19,7 @@ import {
   Search,
   ShoppingBag,
   Store,
+  Tag,
   Trash2,
   Truck,
   UtensilsCrossed,
@@ -29,11 +29,13 @@ import type {
   CartItem,
   FulfillmentType,
   LoyaltyAccount,
+  OfferTemplate,
   Order,
   PaymentMethod,
   PortalRoute,
   Product,
   Shop,
+  StoreBanner,
 } from '../types';
 import { getDefaultQRDesign } from '../utils/campaigns';
 import {
@@ -75,12 +77,14 @@ import {
   sanitizeTableNumber,
   setStoredTableNumber,
 } from '../utils/tableOrdering';
-import { buildNewOrderAlertMessage, buildWaMeUrl } from '../utils/whatsapp';
+import { getThemeButtonRadiusClass, getThemeRadiusClass, isSafeHttpOrRelativeUrl, resolveShopTheme } from '../utils/theme';
 import {
-  getThemeButtonRadiusClass,
-  getThemeRadiusClass,
-  resolveShopTheme,
-} from '../utils/theme';
+  filterActiveBanners,
+  formatOfferBadge,
+  isOfferCurrentlyValid,
+  isSafeBannerLink,
+} from '../utils/adminStoreAnalytics';
+import { fetchStoreBanners } from '../services/adminStoreService';
 import { DietaryMark, ProductImage } from './ProductImage';
 import { PWAInstallButton } from './PWAControls';
 import { QRCodeCard, QRCodeImage } from './QRCodeCanvas';
@@ -233,6 +237,7 @@ interface CustomerStorefrontProps {
   onChangeSharedCart?: (next: CartItem[]) => void;
   loyaltyAccounts: LoyaltyAccount[];
   reviews?: StoreReview[];
+  offers?: OfferTemplate[];
   tableNumberFromUrl?: string;
   onPlaceOrder: (payload: {
     shopId: string;
@@ -268,6 +273,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
   onChangeSharedCart,
   loyaltyAccounts,
   reviews = [],
+  offers = [],
   tableNumberFromUrl,
   onPlaceOrder,
   onPlaceSplitOrder,
@@ -280,7 +286,48 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [vegOnly, setVegOnly] = useState(false);
   const [reviewsDrawerOpen, setReviewsDrawerOpen] = useState(false);
+  const [liveBanners, setLiveBanners] = useState<StoreBanner[]>(
+    () => shop.themeConfig?.promoBanners || []
+  );
+  const [copiedPromoCode, setCopiedPromoCode] = useState<string | null>(null);
   const ratingStats = useMemo(() => getShopRatingDisplay(shop, reviews), [shop, reviews]);
+
+  useEffect(() => {
+    setLiveBanners(shop.themeConfig?.promoBanners || []);
+    let cancelled = false;
+    fetchStoreBanners(shop)
+      .then((res) => {
+        if (!cancelled) {
+          setLiveBanners(res.banners);
+        }
+      })
+      .catch(() => {
+        // Keep embedded promoBanners fallback silently
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [shop.id, shop.themeConfig?.promoBanners]);
+
+  const topBanners = useMemo(
+    () => filterActiveBanners(liveBanners, 'top'),
+    [liveBanners]
+  );
+  const middleBanners = useMemo(
+    () => filterActiveBanners(liveBanners, 'middle'),
+    [liveBanners]
+  );
+  const activeOffers = useMemo(
+    () => offers.filter((o) => isOfferCurrentlyValid(o)),
+    [offers]
+  );
+
+  const handleCopyPromoCode = (code: string) => {
+    if (!code) return;
+    navigator.clipboard?.writeText(code).catch(() => {});
+    setCopiedPromoCode(code);
+    window.setTimeout(() => setCopiedPromoCode((prev) => (prev === code ? null : prev)), 2000);
+  };
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -879,6 +926,13 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
+            {theme.logoUrl && (
+              <img
+                src={theme.logoUrl}
+                alt={`${shop.name} logo`}
+                className="w-8 h-8 rounded-lg object-cover border border-slate-200 bg-white shrink-0"
+              />
+            )}
             <div className="min-w-0">
               <div className="text-sm font-bold truncate" style={{ color: theme.textColor }}>
                 {shop.name}
@@ -960,8 +1014,56 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
           </div>
         )}
 
-        {/* Storefront Hero Banner (Driven by active theme heroStyle) */}
-        {theme.heroStyle === 'minimal' ? (
+        {/* Dynamic Top Admin-Managed Banners */}
+        {topBanners.length > 0 && (
+          <div className="space-y-3" aria-label="Store announcements">
+            {topBanners.map((banner) => {
+              const hasSafeImg = isSafeHttpOrRelativeUrl(banner.imageUrl);
+              const hasSafeLink = isSafeBannerLink(banner.ctaLink);
+              return (
+                <div
+                  key={banner.id}
+                  className={`relative ${cardRadiusClass} overflow-hidden border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3.5 sm:px-5 sm:py-4 text-white`}
+                  style={{
+                    background: `linear-gradient(120deg, ${theme.primaryColor} 0%, ${theme.accentColor} 100%)`,
+                  }}
+                >
+                  {hasSafeImg && (
+                    <img
+                      src={banner.imageUrl}
+                      alt=""
+                      loading="lazy"
+                      className="absolute inset-0 w-full h-full object-cover opacity-30"
+                    />
+                  )}
+                  <div className="relative min-w-0 flex-1">
+                    <div className="text-sm sm:text-base font-bold leading-snug drop-shadow-xs">
+                      {banner.headline}
+                    </div>
+                    {banner.subtext && (
+                      <p className="text-xs sm:text-sm text-white/90 mt-0.5 leading-snug">
+                        {banner.subtext}
+                      </p>
+                    )}
+                  </div>
+                  {banner.ctaText && hasSafeLink && (
+                    <a
+                      href={banner.ctaLink}
+                      target={banner.ctaLink!.startsWith('http') ? '_blank' : undefined}
+                      rel={banner.ctaLink!.startsWith('http') ? 'noopener noreferrer' : undefined}
+                      className={`relative inline-flex items-center justify-center ${buttonRadiusClass} bg-white text-slate-900 hover:bg-slate-100 px-3.5 py-2 text-xs font-bold whitespace-nowrap shrink-0 shadow-xs`}
+                    >
+                      {banner.ctaText}
+                    </a>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Storefront Hero Banner (Driven by active theme bannerStyle / heroStyle) */}
+        {theme.bannerStyle === 'minimal' || theme.heroStyle === 'minimal' ? (
           <section
             className={`${cardRadiusClass} border border-slate-200 p-5 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4`}
             style={{
@@ -978,12 +1080,21 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                   ? ` · Free delivery above ${formatINR(shop.deliverySettings.freeDeliveryAbove)}`
                   : ''}
               </div>
-              <h1
-                className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight"
-                style={{ color: theme.textColor }}
-              >
-                {shop.name}
-              </h1>
+              <div className="mt-1.5 flex items-center gap-3">
+                {theme.logoUrl && (
+                  <img
+                    src={theme.logoUrl}
+                    alt={`${shop.name} logo`}
+                    className="w-11 h-11 rounded-xl object-cover border border-slate-200 bg-white shrink-0"
+                  />
+                )}
+                <h1
+                  className="text-2xl sm:text-3xl font-bold tracking-tight"
+                  style={{ color: theme.textColor }}
+                >
+                  {shop.name}
+                </h1>
+              </div>
               <div className="mt-1.5">
                 <StoreRatingBadge
                   avgRating={ratingStats.avgRating}
@@ -1011,7 +1122,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
               </div>
             )}
           </section>
-        ) : theme.heroStyle === 'split' ? (
+        ) : theme.heroStyle === 'split' && theme.bannerStyle === 'classic' ? (
           <section
             className={`${cardRadiusClass} overflow-hidden border border-slate-200 grid grid-cols-1 md:grid-cols-12`}
             style={{ backgroundColor: theme.primaryColor }}
@@ -1024,7 +1135,16 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                   ? ` · Free delivery above ${formatINR(shop.deliverySettings.freeDeliveryAbove)}`
                   : ''}
               </div>
-              <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight">{shop.name}</h1>
+              <div className="mt-1.5 flex items-center gap-3">
+                {theme.logoUrl && (
+                  <img
+                    src={theme.logoUrl}
+                    alt={`${shop.name} logo`}
+                    className="w-11 h-11 rounded-xl object-cover border border-white/30 bg-white shrink-0"
+                  />
+                )}
+                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">{shop.name}</h1>
+              </div>
               <div className="mt-1.5">
                 <StoreRatingBadge
                   avgRating={ratingStats.avgRating}
@@ -1063,7 +1183,12 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
           <section
             className={`relative ${cardRadiusClass} overflow-hidden border border-slate-200 min-h-[176px] sm:min-h-[214px] flex items-end`}
             style={{
-              background: `linear-gradient(135deg, ${theme.primaryColor} 0%, #0F172A 100%)`,
+              background:
+                theme.bannerStyle === 'gradient'
+                  ? `linear-gradient(135deg, ${theme.primaryColor} 0%, ${theme.accentColor} 100%)`
+                  : theme.bannerStyle === 'bold'
+                    ? '#0F172A'
+                    : `linear-gradient(135deg, ${theme.primaryColor} 0%, #0F172A 100%)`,
             }}
           >
             {theme.bannerUrl && (
@@ -1071,16 +1196,22 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                 src={theme.bannerUrl}
                 alt={shop.name}
                 referrerPolicy="no-referrer"
-                className="absolute inset-0 w-full h-full object-cover"
+                className={`absolute inset-0 w-full h-full object-cover ${
+                  theme.bannerStyle === 'gradient' ? 'opacity-45' : ''
+                }`}
               />
             )}
             <div
               className="absolute inset-0"
               style={{
                 background:
-                  theme.heroStyle === 'full-bleed'
-                    ? 'linear-gradient(to top, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.45) 55%, rgba(0,0,0,0.2) 100%)'
-                    : `linear-gradient(125deg, ${theme.primaryColor}E8 0%, rgba(15,23,42,0.86) 100%)`,
+                  theme.bannerStyle === 'gradient'
+                    ? `linear-gradient(135deg, ${theme.primaryColor}CC 0%, ${theme.accentColor}BB 100%)`
+                    : theme.bannerStyle === 'bold'
+                      ? `linear-gradient(to top, rgba(15,23,42,0.94) 0%, rgba(15,23,42,0.68) 60%, ${theme.primaryColor}44 100%)`
+                      : theme.heroStyle === 'full-bleed'
+                        ? 'linear-gradient(to top, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.45) 55%, rgba(0,0,0,0.2) 100%)'
+                        : `linear-gradient(125deg, ${theme.primaryColor}E8 0%, rgba(15,23,42,0.86) 100%)`,
               }}
             />
             <div className="relative p-5 sm:p-7 w-full flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -1092,9 +1223,18 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                     ? ` · Free delivery above ${formatINR(shop.deliverySettings.freeDeliveryAbove)}`
                     : ''}
                 </div>
-                <h1 className="mt-1 text-2xl sm:text-3xl font-bold text-white tracking-tight drop-shadow-sm">
-                  {shop.name}
-                </h1>
+                <div className="mt-1.5 flex items-center gap-3">
+                  {theme.logoUrl && (
+                    <img
+                      src={theme.logoUrl}
+                      alt={`${shop.name} logo`}
+                      className="w-11 h-11 rounded-xl object-cover border border-white/30 bg-white shrink-0"
+                    />
+                  )}
+                  <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight drop-shadow-sm">
+                    {shop.name}
+                  </h1>
+                </div>
                 <div className="mt-1.5">
                   <StoreRatingBadge
                     avgRating={ratingStats.avgRating}
@@ -1120,6 +1260,112 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
               )}
             </div>
           </section>
+        )}
+
+        {/* Active Store Offers & Promo Codes */}
+        {activeOffers.length > 0 && (
+          <section className="space-y-2" aria-label="Store offers and promo codes">
+            <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-600">
+              <Tag className="w-3.5 h-3.5 text-[#FF6B00]" aria-hidden="true" />
+              <span>Available Offers</span>
+            </div>
+            <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
+              {activeOffers.map((offer) => {
+                const isCopied = copiedPromoCode === offer.promoCode;
+                return (
+                  <div
+                    key={offer.id}
+                    className={`min-w-[230px] max-w-[290px] shrink-0 ${cardRadiusClass} border border-dashed border-[#FED7AA] bg-[#FFF5EB] px-3.5 py-2.5 flex items-center justify-between gap-3`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-bold text-[#C2410C] uppercase tracking-wide">
+                        {formatOfferBadge(offer)}
+                      </div>
+                      <div className="text-xs font-semibold text-slate-900 truncate mt-0.5">
+                        {offer.title}
+                      </div>
+                      {(offer.minOrderAmount || 0) > 0 && (
+                        <div className="text-[10px] text-slate-600 mt-0.5">
+                          Min order {formatINR(offer.minOrderAmount || 0)}
+                        </div>
+                      )}
+                    </div>
+                    {offer.promoCode && (
+                      <button
+                        type="button"
+                        onClick={() => handleCopyPromoCode(offer.promoCode)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-orange-300 bg-white px-2.5 py-1.5 text-[11px] font-mono font-bold text-[#C2410C] hover:bg-orange-50 shrink-0 cursor-pointer"
+                        aria-label={`Copy promo code ${offer.promoCode}`}
+                      >
+                        {isCopied ? (
+                          <>
+                            <Check className="w-3 h-3 text-[#0C831F]" aria-hidden="true" />
+                            Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" aria-hidden="true" />
+                            {offer.promoCode}
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Dynamic Middle Promotional Banners */}
+        {middleBanners.length > 0 && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3" aria-label="Featured promotions">
+            {middleBanners.map((banner) => {
+              const hasSafeImg = isSafeHttpOrRelativeUrl(banner.imageUrl);
+              const hasSafeLink = isSafeBannerLink(banner.ctaLink);
+              return (
+                <div
+                  key={banner.id}
+                  className={`relative ${cardRadiusClass} overflow-hidden border border-slate-200 bg-slate-900 text-white p-4 sm:p-5 flex items-center justify-between gap-3 ${
+                    middleBanners.length === 1 ? 'md:col-span-2' : ''
+                  }`}
+                >
+                  {hasSafeImg ? (
+                    <img
+                      src={banner.imageUrl}
+                      alt=""
+                      loading="lazy"
+                      className="absolute inset-0 w-full h-full object-cover opacity-45"
+                    />
+                  ) : (
+                    <div
+                      className="absolute inset-0"
+                      style={{
+                        background: `linear-gradient(125deg, ${theme.primaryColor} 0%, #0F172A 100%)`,
+                      }}
+                    />
+                  )}
+                  <div className="absolute inset-0 bg-gradient-to-r from-slate-950/75 via-slate-900/45 to-transparent" />
+                  <div className="relative min-w-0 flex-1">
+                    <div className="text-sm font-bold leading-snug">{banner.headline}</div>
+                    {banner.subtext && (
+                      <p className="text-xs text-white/85 mt-0.5 line-clamp-2">{banner.subtext}</p>
+                    )}
+                  </div>
+                  {banner.ctaText && hasSafeLink && (
+                    <a
+                      href={banner.ctaLink}
+                      target={banner.ctaLink!.startsWith('http') ? '_blank' : undefined}
+                      rel={banner.ctaLink!.startsWith('http') ? 'noopener noreferrer' : undefined}
+                      className={`relative inline-flex items-center ${buttonRadiusClass} bg-white text-slate-900 hover:bg-slate-100 px-3 py-1.5 text-xs font-bold whitespace-nowrap shrink-0`}
+                    >
+                      {banner.ctaText}
+                    </a>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         )}
 
         {!openStatus.isOpenNow && (
@@ -2654,23 +2900,6 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                               Cash on Delivery: {formatINR(subOrder.totalAmount)}
                             </div>
                           )}
-
-                          <a
-                            href={buildWaMeUrl(
-                              targetStore.phoneWhatsApp,
-                              buildNewOrderAlertMessage(
-                                subOrder,
-                                targetStore,
-                                `${getStorefrontUrl(targetStore.slug)}/dashboard?tab=orders`
-                              )
-                            )}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0C831F] hover:bg-[#096c19] text-white px-3.5 py-2.5 text-xs font-bold transition-colors"
-                          >
-                            <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                            Send Order to {targetStore.name} on WhatsApp
-                          </a>
                         </div>
                       );
                     })}
@@ -2828,23 +3057,6 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                       )}
                     </div>
                   )}
-
-                  <a
-                    href={buildWaMeUrl(
-                      shop.phoneWhatsApp,
-                      buildNewOrderAlertMessage(
-                        confirmedOrder,
-                        shop,
-                        `${getStorefrontUrl(shop.slug)}/dashboard?tab=orders`
-                      )
-                    )}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#0C831F] px-4 py-3 text-sm font-bold text-white hover:bg-[#0a6b19] transition-colors"
-                  >
-                    <MessageCircle className="w-4 h-4" aria-hidden="true" />
-                    Send Order Alert on WhatsApp
-                  </a>
 
                   <button
                     type="button"

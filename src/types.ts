@@ -14,12 +14,33 @@ export type BillingCycle = 'trial' | 'monthly' | 'yearly';
 export type OrderStatus = 'new' | 'preparing' | 'out_for_delivery' | 'delivered' | 'cancelled';
 export type OfferTemplateType = 'festival' | 'weekend_combo' | 'free_delivery' | 'new_stock';
 
+export type BannerStyle = 'classic' | 'gradient' | 'bold' | 'minimal';
+export type BannerPlacement = 'top' | 'middle';
+
+export interface StoreBanner {
+  id: string;
+  storeId: string;
+  headline: string;
+  subtext: string;
+  imageUrl?: string;
+  ctaText?: string;
+  ctaLink?: string;
+  placement: BannerPlacement;
+  isActive: boolean;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface ShopThemeConfig {
   primaryColor?: string;
   accentColor?: string;
   bannerUrl?: string;
   bannerHeadline?: string;
+  bannerStyle?: BannerStyle;
+  logoUrl?: string;
   cardStyle?: 'grid' | 'list';
+  promoBanners?: StoreBanner[];
 }
 
 export interface SubscriptionPlanRecord {
@@ -338,6 +359,8 @@ export interface Order {
   kotPrinted?: boolean;
   stockDeducted?: boolean;
   stockRestored?: boolean;
+  receiptUrl?: string | null;
+  receiptExpired?: boolean;
   createdAt: string;
 }
 
@@ -347,6 +370,10 @@ export interface OfferTemplate {
   templateType: OfferTemplateType;
   title: string;
   discountPercent: number;
+  discountType?: 'percent' | 'flat';
+  discountValue?: number;
+  minOrderAmount?: number;
+  expiresAt?: string;
   promoCode: string;
   messageBody: string;
   isActive: boolean;

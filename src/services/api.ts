@@ -329,6 +329,12 @@ export function mapProductRow(row: Row): Product {
 
 export function mapOfferRow(row: Row): OfferTemplate {
   const type = String(row.template_type || 'festival');
+  const discountType: 'percent' | 'flat' = row.discount_type === 'flat' ? 'flat' : 'percent';
+  const discountPercent = toNum(row.discount_percent, 0);
+  const discountValue =
+    row.discount_value !== null && row.discount_value !== undefined
+      ? toNum(row.discount_value, discountPercent)
+      : discountPercent;
   return {
     id: String(row.id || ''),
     shopId: String(row.shop_id || ''),
@@ -337,7 +343,11 @@ export function mapOfferRow(row: Row): OfferTemplate {
         ? type
         : 'festival',
     title: String(row.title || ''),
-    discountPercent: toNum(row.discount_percent, 0),
+    discountPercent,
+    discountType,
+    discountValue,
+    minOrderAmount: toNum(row.min_order_amount, 0),
+    expiresAt: row.expires_at ? String(row.expires_at) : undefined,
     promoCode: String(row.promo_code || ''),
     messageBody: String(row.message_body || ''),
     isActive: Boolean(row.is_active),
@@ -420,6 +430,8 @@ export function mapOrderRow(row: Row): Order {
     kotPrinted: typeof row.kot_printed === 'boolean' ? row.kot_printed : false,
     stockDeducted: typeof row.stock_deducted === 'boolean' ? row.stock_deducted : false,
     stockRestored: typeof row.stock_restored === 'boolean' ? row.stock_restored : false,
+    receiptUrl: row.receipt_url ? String(row.receipt_url) : null,
+    receiptExpired: typeof row.receipt_expired === 'boolean' ? row.receipt_expired : false,
     createdAt: String(row.created_at || new Date().toISOString()),
   };
 }

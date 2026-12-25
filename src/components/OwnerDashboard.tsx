@@ -50,6 +50,7 @@ import {
 } from '../utils/soundbox';
 import { resolveEnableTableOrdering } from '../utils/tableOrdering';
 import { useToast } from './Toast';
+import { filterActiveBanners, isSafeBannerLink } from '../utils/adminStoreAnalytics';
 import { AnalyticsTab } from './dashboard/AnalyticsTab';
 import { LoyaltyTab } from './dashboard/LoyaltyTab';
 import {
@@ -616,6 +617,33 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
 
         {/* Main Viewport */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 min-w-0">
+          {filterActiveBanners(activeShop.themeConfig?.promoBanners).length > 0 && (
+            <div className="mb-4 space-y-2">
+              {filterActiveBanners(activeShop.themeConfig?.promoBanners).map((banner) => (
+                <div
+                  key={banner.id}
+                  className="rounded-xl border border-[#FED7AA] bg-[#FFF5EB] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <div>
+                    <span className="font-bold text-[#9A3412]">{banner.headline}</span>
+                    {banner.subtext && (
+                      <span className="text-[#C2410C] ml-1.5">{banner.subtext}</span>
+                    )}
+                  </div>
+                  {banner.ctaText && banner.ctaLink && isSafeBannerLink(banner.ctaLink) && (
+                    <a
+                      href={banner.ctaLink}
+                      target={banner.ctaLink.startsWith('http') ? '_blank' : undefined}
+                      rel="noopener noreferrer"
+                      className="font-bold text-[#FF6B00] underline shrink-0"
+                    >
+                      {banner.ctaText}
+                    </a>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
           <ImprovementNoticeBanner
             notices={getOpenNoticesForStore(improvementNotices, activeShop.id)}
             onAcknowledge={(noticeId) => onAcknowledgeNotice?.(noticeId)}

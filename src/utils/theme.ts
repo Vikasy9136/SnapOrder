@@ -16,9 +16,11 @@ export interface ResolvedShopTheme {
   textColor: string;
   cardStyle: ThemeCardStyle;
   heroStyle: ThemeHeroStyle;
+  bannerStyle: 'classic' | 'gradient' | 'bold' | 'minimal';
   borderRadius: 'sharp' | 'rounded' | 'soft';
   bannerUrl?: string;
   bannerHeadline?: string;
+  logoUrl?: string;
 }
 
 export function isSafeHttpOrRelativeUrl(url?: string): boolean {
@@ -45,6 +47,13 @@ export function resolveShopTheme(
   const accentColor = cfg?.accentColor || base.accentColor;
   const rawBanner = cfg?.bannerUrl || shop.heroImageUrl;
   const bannerUrl = isSafeHttpOrRelativeUrl(rawBanner) ? rawBanner : undefined;
+  const logoUrl = isSafeHttpOrRelativeUrl(cfg?.logoUrl) ? cfg?.logoUrl : undefined;
+  const bannerStyle =
+    cfg?.bannerStyle === 'gradient' ||
+    cfg?.bannerStyle === 'bold' ||
+    cfg?.bannerStyle === 'minimal'
+      ? cfg.bannerStyle
+      : 'classic';
 
   return {
     id: base.id,
@@ -56,9 +65,11 @@ export function resolveShopTheme(
     textColor: base.textColor,
     cardStyle: cfg?.cardStyle || base.cardStyle,
     heroStyle: base.heroStyle,
+    bannerStyle,
     borderRadius: base.borderRadius,
     bannerUrl,
     bannerHeadline: cfg?.bannerHeadline?.trim() || undefined,
+    logoUrl,
   };
 }
 

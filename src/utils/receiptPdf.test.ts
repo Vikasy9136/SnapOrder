@@ -6,6 +6,8 @@ import {
   buildReceiptShareMessage,
   formatInrPdf,
   generateOrderReceiptPdfBase64,
+  isOrderReceiptExpired,
+  RECEIPT_RETENTION_DAYS,
 } from './receiptPdf';
 
 const sampleShop: Pick<
@@ -89,4 +91,41 @@ test('buildReceiptShareMessage includes store, order id, total, UTR, and URL', (
   assert.ok(msg.includes('Spice Route Kitchen'));
   assert.ok(msg.includes('412345678901'));
   assert.ok(msg.includes('https://snaporder.ai.studio/spice-route'));
+});
+
+test('isOrderReceiptExpired detects explicit expired flag and 30-day retention window', () => {
+  assert.equal(RECEIPT_RETENTION_DAYS, 30);
+  const now = Date.parse('2026-12-25T00:00:00.000Z');
+  assert.equal(
+    isOrderReceiptExpired(
+      { createdAt: '2026-12-24T00:00:00.000Z', receiptUrl: null, receiptExpired: false },
+      now
+    ),
+    false
+  );
+  assert.equal(
+    isOrderReceiptExpired(
+      { createdAt: '2026-12-24T00:00:00.000Z', receiptUrl: null, receiptExpired: true },
+      now
+    ),
+    true
+  );
+  assert.equal(
+    isOrderReceiptExpired(
+      { createdAt: '2026-11-20T00:00:00.000Z', receiptUrl: null, receiptExpired: false },
+      now
+    ),
+    true
+  );
+  assert.equal(
+    isOrderReceiptExpired(
+      {
+        createdAt: '2026-11-20T00:00:00.000Z',
+        receiptUrl: 'https://example.com/r.pdf',
+        receiptExpired: false,
+      },
+      now
+    ),
+    false
+  );
 });

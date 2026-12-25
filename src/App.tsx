@@ -707,10 +707,9 @@ function AppContent() {
           /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(targetShop.id)
       );
       const canAccess =
-        currentUser?.role === 'admin' ||
-        (currentUser?.role === 'owner' &&
-          (currentUser.shopSlug === activeRouteShopSlug ||
-            Boolean(targetShop?.ownerId && targetShop.ownerId === currentUser.id)));
+        currentUser?.role === 'owner' &&
+        (currentUser.shopSlug === activeRouteShopSlug ||
+          Boolean(targetShop?.ownerId && targetShop.ownerId === currentUser.id));
       if (targetShop && canAccess && isRemoteShopUuid) {
         (async () => {
           try {
@@ -871,11 +870,25 @@ function AppContent() {
     const requestedSlug = route.shopSlug || db.shops[0]?.slug;
     const activeShop = db.shops.find((s) => s.slug === requestedSlug);
     if (!activeShop) return;
+    // Strict RBAC: Super Admin stays in Admin Panel and never drops into the Store Owner order dashboard
+    if (currentUser?.role === 'admin') {
+      const adminStoresRoute: PortalRoute = { view: 'admin', tab: 'stores' };
+      const adminPath = routeToPath(adminStoresRoute);
+      if (`${window.location.pathname}${window.location.search}` !== adminPath) {
+        window.history.replaceState({}, '', adminPath);
+      }
+      setRoute(adminStoresRoute);
+      showToast({
+        title: 'Use Admin Manage Store',
+        description: 'Super Admins manage stores, offers, banners, and themes inside the Admin Panel.',
+        variant: 'info',
+      });
+      return;
+    }
     const canAccess =
-      currentUser?.role === 'admin' ||
-      (currentUser?.role === 'owner' &&
-        (currentUser.shopSlug === activeShop.slug ||
-          Boolean(activeShop.ownerId && activeShop.ownerId === currentUser.id)));
+      currentUser?.role === 'owner' &&
+      (currentUser.shopSlug === activeShop.slug ||
+        Boolean(activeShop.ownerId && activeShop.ownerId === currentUser.id));
     if (!canAccess) {
       const nextLoginRoute: PortalRoute = {
         view: 'owner_login',
@@ -889,7 +902,7 @@ function AppContent() {
       }
       setRoute(nextLoginRoute);
     }
-  }, [isHydrating, route, db.shops, currentUser]);
+  }, [isHydrating, route, db.shops, currentUser, showToast]);
 
   const navigate = useCallback((nextRoute: PortalRoute) => {
     const nextPath = routeToPath(nextRoute);
@@ -2661,7 +2674,7 @@ function AppContent() {
       } catch {
         showToast({
           title: 'UTR saved locally',
-          description: 'Please also send the payment alert on WhatsApp to confirm faster.',
+          description: 'Your payment reference will sync automatically when online.',
           variant: 'info',
         });
         return;
@@ -2962,13 +2975,12 @@ function AppContent() {
           );
         }
         const canAccess =
-          currentUser?.role === 'admin' ||
-          (currentUser?.role === 'owner' &&
-            (currentUser.shopSlug === activeShop.slug ||
-              Boolean(activeShop.ownerId && activeShop.ownerId === currentUser.id)));
+          currentUser?.role === 'owner' &&
+          (currentUser.shopSlug === activeShop.slug ||
+            Boolean(activeShop.ownerId && activeShop.ownerId === currentUser.id));
 
         if (!canAccess) {
-          return <DashboardSkeleton label="Redirecting to store login..." />;
+          return <DashboardSkeleton label="Redirecting to your panel..." />;
         }
 
         return (
@@ -3084,6 +3096,7 @@ function AppContent() {
             sharedCart={sharedCart}
             onChangeSharedCart={setSharedCart}
             loyaltyAccounts={db.loyaltyAccounts}
+            offers={db.offers.filter((o) => o.shopId === shop.id)}
             reviews={storeReviews.filter((r) => r.storeId === shop.id)}
             tableNumberFromUrl={route.tableNumber}
             onPlaceOrder={handlePlaceOrder}

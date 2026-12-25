@@ -34,6 +34,7 @@ import {
   STORES_LIST_TTL_MS,
 } from '../utils/cache';
 import { estimateWaitMinutes, getIstQueueDate } from '../utils/orderQueue';
+import { isUuidString, normalizeOrderLookupQuery } from '../utils/orderLookup';
 import { getStoreOpenStatus, normalizeOperatingHours } from '../utils/storeHours';
 import { sanitizeTableNumber } from '../utils/tableOrdering';
 
@@ -1255,35 +1256,86 @@ export async function submitOrderUtrInSupabase(
   return mapOrderRow(data as Row);
 }
 
+function isMissingLookupRpcError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  const code = (error.code || '').toUpperCase();
+  const msg = (error.message || '').toLowerCase();
+  return (
+    code === '42883' ||
+    code === 'PGRST202' ||
+    (msg.includes('lookup_order_by_code') &&
+      (msg.includes('does not exist') || msg.includes('could not find')))
+  );
+}
+
+function escapePostgrestLikeValue(value: string): string {
+  return value.replace(/[%_\\,()*]/g, '').trim();
+}
+
 export async function fetchCustomerOrdersInSupabase(params: {
   phone?: string;
   groupOrderId?: string;
+  query?: string;
 }): Promise<Order[]> {
   if (!isSupabaseConfigured || !supabase) return [];
+
   const normPhone = params.phone ? normalizePhone(params.phone) : '';
-  const grp = params.groupOrderId?.trim();
-  if (!grp && normPhone.length < 10) return [];
+  const hasPhone = normPhone.length >= 10;
+  const rawQuery = normalizeOrderLookupQuery(params.query ?? params.groupOrderId ?? '');
+  const isUuid = rawQuery ? isUuidString(rawQuery) : false;
 
-  if (grp) {
-    const res = await supabase
-      .from('orders')
-      .select('*')
-      .eq('group_order_id', grp)
-      .order('created_at', { ascending: false });
-    if (!res.error) return (res.data || []).map((r) => mapOrderRow(r as Row));
-    if (!isMissingGroupOrderColumnError(res.error)) return [];
+  if (!hasPhone && !rawQuery) return [];
+  if (!hasPhone && !isUuid && rawQuery.length < 3) return [];
+
+  // Primary path: safe SECURITY DEFINER RPC (works for anonymous customers without opening orders table)
+  const rpcRes = await supabase.rpc('lookup_order_by_code', {
+    p_query: rawQuery || null,
+    p_phone: hasPhone ? normPhone : null,
+  });
+
+  if (!rpcRes.error) {
+    const rows = Array.isArray(rpcRes.data) ? rpcRes.data : [];
+    return rows.map((r) => mapOrderRow(r as Row));
   }
 
-  if (normPhone.length >= 10) {
-    const res = await supabase
-      .from('orders')
-      .select('*')
-      .eq('customer_phone', normPhone)
-      .order('created_at', { ascending: false })
-      .limit(40);
-    if (!res.error) return (res.data || []).map((r) => mapOrderRow(r as Row));
+  if (!isMissingLookupRpcError(rpcRes.error)) {
+    console.error('[ORDER_LOOKUP_RPC_ERROR]', rpcRes.error);
+    throw new Error(rpcRes.error.message || 'Unable to look up order right now.');
   }
-  return [];
+
+  const client = supabase;
+  // Fallback path (only if lookup_order_by_code RPC has not been applied in Supabase yet)
+  const runFallbackQuery = async (includeGroupColumn: boolean) => {
+    let q = client.from('orders').select('*');
+    if (hasPhone) {
+      q = q.eq('customer_phone', normPhone);
+    }
+    if (isUuid) {
+      // Exact UUID match only — never run ILIKE on a UUID column
+      q = q.eq('id', rawQuery);
+    } else if (rawQuery) {
+      const safe = escapePostgrestLikeValue(rawQuery);
+      if (!safe) return { data: [], error: null };
+      if (includeGroupColumn) {
+        q = q.or(`order_code.ilike.%${safe}%,group_order_id.ilike.%${safe}%`);
+      } else {
+        q = q.ilike('order_code', `%${safe}%`);
+      }
+    }
+    return q.order('created_at', { ascending: false }).limit(40);
+  };
+
+  let res = await runFallbackQuery(true);
+  if (res.error && isMissingGroupOrderColumnError(res.error)) {
+    res = await runFallbackQuery(false);
+  }
+
+  if (res.error) {
+    console.error('[ORDER_LOOKUP_ERROR]', res.error);
+    throw new Error(res.error.message || 'Unable to look up order right now.');
+  }
+
+  return (res.data || []).map((r) => mapOrderRow(r as Row));
 }
 
 export async function updateDeliverySettingsInSupabase(

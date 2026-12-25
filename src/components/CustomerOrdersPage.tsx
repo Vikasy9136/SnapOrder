@@ -27,6 +27,12 @@ import {
 } from '../utils/splitOrders';
 import { getPaymentStatusMeta, isOrderPaymentPaid, validateUtrNumber } from '../utils/subscriptions';
 import { formatQueueCode } from '../utils/orderQueue';
+import {
+  buildOrderNotFoundMessage,
+  isUuidString,
+  matchesOrderLookup,
+  normalizeOrderLookupQuery,
+} from '../utils/orderLookup';
 import { isTableOrder, formatTableBadgeLabel, resolveEnableTableOrdering } from '../utils/tableOrdering';
 import { downloadOrderReceiptPdf, isOrderReceiptExpired } from '../utils/receiptPdf';
 import { CallWaiterWidget } from './CallWaiterWidget';
@@ -76,13 +82,16 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
     normalizePhone(initialPhone || loadLastCustomerPhone() || '')
   );
   const [activeFilterGroup, setActiveFilterGroup] = useState<string>(
-    () => (initialGroupOrderId || '').trim().replace(/^#/, '')
+    () => normalizeOrderLookupQuery(initialGroupOrderId || '')
   );
   const [remoteOrders, setRemoteOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(false);
   const [lookupError, setLookupError] = useState('');
   const [hasSearched, setHasSearched] = useState(
-    Boolean(initialGroupOrderId || normalizePhone(initialPhone || loadLastCustomerPhone() || '').length >= 10)
+    Boolean(
+      normalizeOrderLookupQuery(initialGroupOrderId || '') ||
+        normalizePhone(initialPhone || loadLastCustomerPhone() || '').length >= 10
+    )
   );
 
   const [utrDrafts, setUtrDrafts] = useState<Record<string, string>>({});
@@ -100,19 +109,22 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
   const fetchOrders = useCallback(
     async (opts: { phone?: string; groupOrderId?: string }) => {
       const cleanPhone = opts.phone ? normalizePhone(opts.phone) : '';
-      const cleanGroup = (opts.groupOrderId || '').trim().replace(/^#/, '');
-      if (!isSupabaseConfigured || (!cleanGroup && cleanPhone.length < 10)) return;
+      const cleanQuery = normalizeOrderLookupQuery(opts.groupOrderId || '');
+      const hasValidQuery = isUuidString(cleanQuery) || cleanQuery.length >= 3;
+      if (!isSupabaseConfigured || (!hasValidQuery && cleanPhone.length < 10)) return;
       setLoading(true);
       setLookupError('');
       try {
         const fetched = await fetchCustomerOrdersInSupabase({
-          phone: cleanPhone || undefined,
-          groupOrderId: cleanGroup || undefined,
+          phone: cleanPhone.length >= 10 ? cleanPhone : undefined,
+          query: cleanQuery || undefined,
         });
         setRemoteOrders(fetched);
       } catch (err) {
+        console.error('[CUSTOMER_ORDER_TRACKING_ERROR]', err);
+        setRemoteOrders([]);
         setLookupError(
-          err instanceof Error ? err.message : 'Unable to fetch orders right now.'
+          err instanceof Error ? err.message : 'Unable to fetch orders right now. Please try again.'
         );
       } finally {
         setLoading(false);
@@ -122,7 +134,8 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
   );
 
   useEffect(() => {
-    if (activeFilterGroup || activeFilterPhone.length >= 10) {
+    const hasValidQuery = isUuidString(activeFilterGroup) || activeFilterGroup.length >= 3;
+    if (hasValidQuery || activeFilterPhone.length >= 10) {
       void fetchOrders({ phone: activeFilterPhone, groupOrderId: activeFilterGroup });
     }
   }, [activeFilterGroup, activeFilterPhone, fetchOrders]);
@@ -130,48 +143,60 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     setLookupError('');
-    const cleanGroup = groupInput.trim().replace(/^#/, '');
+    const cleanQuery = normalizeOrderLookupQuery(groupInput);
     const cleanPhone = normalizePhone(phoneInput);
+    const hasValidQuery = isUuidString(cleanQuery) || cleanQuery.length >= 3;
 
-    if (!cleanGroup && cleanPhone.length < 10) {
-      setLookupError('Enter a 10-digit mobile number or a Group Order ID (e.g. SO-1042).');
+    if (cleanQuery && !hasValidQuery && cleanPhone.length < 10) {
+      setLookupError(
+        'Enter at least 3 characters of your Order ID (e.g., #SO-1024 or 1024) or a 10-digit mobile number.'
+      );
+      return;
+    }
+
+    if (!hasValidQuery && cleanPhone.length < 10) {
+      setLookupError(
+        'Enter your Order ID (e.g., #SO-1024 or 1024) or a 10-digit mobile number.'
+      );
       return;
     }
 
     if (cleanPhone.length >= 10) {
       saveLastCustomerPhone(cleanPhone);
     }
-    setActiveFilterGroup(cleanGroup);
+
+    const isSameSearch =
+      cleanQuery === activeFilterGroup && cleanPhone === activeFilterPhone;
+    setActiveFilterGroup(cleanQuery);
     setActiveFilterPhone(cleanPhone);
     setHasSearched(true);
+
+    if (isSameSearch) {
+      void fetchOrders({ phone: cleanPhone, groupOrderId: cleanQuery });
+    }
   };
 
   const mergedOrders = useMemo(() => {
-    const byId = new Map<string, Order>();
-    for (const o of localOrders) byId.set(o.id, o);
-    for (const o of remoteOrders) byId.set(o.id, o);
-    const all = Array.from(byId.values());
-
-    const cleanGroup = activeFilterGroup.toLowerCase();
+    const cleanQuery = normalizeOrderLookupQuery(activeFilterGroup);
     const cleanPhone = activeFilterPhone;
+    const hasFilter = Boolean(cleanQuery) || cleanPhone.length >= 10;
 
-    if (!cleanGroup && cleanPhone.length < 10) {
-      return all.slice(0, 20);
+    const byId = new Map<string, Order>();
+    // Only filter localOrders client-side; remoteOrders are already matched server-side by
+    // lookup_order_by_code (which intentionally omits customer_phone for privacy).
+    for (const o of localOrders) {
+      if (!hasFilter || matchesOrderLookup(o, cleanQuery, cleanPhone)) {
+        byId.set(o.id, o);
+      }
+    }
+    for (const o of remoteOrders) {
+      byId.set(o.id, o);
     }
 
-    return all.filter((o) => {
-      if (cleanGroup) {
-        const orderGrp = (o.groupOrderId || '').replace(/^#/, '').toLowerCase();
-        const orderCode = (o.orderCode || '').replace(/^#/, '').toLowerCase();
-        if (orderGrp === cleanGroup || orderCode === cleanGroup || orderCode.startsWith(`${cleanGroup}-`)) {
-          return true;
-        }
-      }
-      if (cleanPhone.length >= 10 && normalizePhone(o.customerPhone) === cleanPhone) {
-        return true;
-      }
-      return false;
-    });
+    const all = Array.from(byId.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+    return hasFilter ? all : all.slice(0, 20);
   }, [localOrders, remoteOrders, activeFilterGroup, activeFilterPhone]);
 
   const groupedOrders = useMemo(() => groupOrdersByGroupId(mergedOrders), [mergedOrders]);
@@ -285,8 +310,21 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
 
           <form onSubmit={handleSearch} className="grid grid-cols-1 sm:grid-cols-12 gap-3">
             <div className="sm:col-span-5">
+              <label htmlFor="track-group" className="block text-[11px] font-semibold text-slate-600 mb-1">
+                Order ID / Group Order ID
+              </label>
+              <input
+                id="track-group"
+                type="text"
+                value={groupInput}
+                onChange={(e) => setGroupInput(e.target.value)}
+                placeholder="#SO-1024 or 1024"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
+              />
+            </div>
+            <div className="sm:col-span-4">
               <label htmlFor="track-phone" className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Customer Mobile Number
+                Mobile Number (optional)
               </label>
               <input
                 id="track-phone"
@@ -295,19 +333,6 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
                 onChange={(e) => setPhoneInput(e.target.value)}
                 placeholder="9876543210"
                 className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
-              />
-            </div>
-            <div className="sm:col-span-4">
-              <label htmlFor="track-group" className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Group / Order ID (optional)
-              </label>
-              <input
-                id="track-group"
-                type="text"
-                value={groupInput}
-                onChange={(e) => setGroupInput(e.target.value)}
-                placeholder="SO-1042"
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-mono uppercase focus:outline-none focus:border-[#FF6B00]"
               />
             </div>
             <div className="sm:col-span-3 flex items-end">
@@ -321,25 +346,28 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
                 ) : (
                   <Search className="w-4 h-4" />
                 )}
-                Find Orders
+                {loading ? 'Searching...' : 'Find Orders'}
               </button>
             </div>
           </form>
 
           {lookupError && (
-            <p role="alert" className="text-xs font-medium text-red-600">
+            <div
+              role="alert"
+              className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
+            >
               {lookupError}
-            </p>
+            </div>
           )}
         </section>
 
         {/* Results */}
-        {loading && groupedOrders.length === 0 ? (
+        {loading ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 flex flex-col items-center gap-2">
             <Loader2 className="w-6 h-6 animate-spin text-[#FF6B00]" />
-            <span>Loading your orders...</span>
+            <span>Searching for your order...</span>
           </div>
-        ) : groupedOrders.length === 0 ? (
+        ) : lookupError && groupedOrders.length === 0 ? null : groupedOrders.length === 0 ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-8 sm:p-10 text-center space-y-3">
             <div className="w-12 h-12 mx-auto rounded-full bg-[#FFF5EB] text-[#FF6B00] flex items-center justify-center">
               <Store className="w-6 h-6" />
@@ -349,8 +377,8 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
               {hasSearched
-                ? 'Double-check your 10-digit mobile number or Group Order ID, or place an order from any SnapOrder store.'
-                : 'Enter your phone number above to check live status, submit UPI UTR proofs, or contact stores.'}
+                ? buildOrderNotFoundMessage(groupInput.trim() || activeFilterGroup || phoneInput.trim())
+                : 'Enter your Order ID (e.g., #SO-1024) or mobile number above to check live status, submit UPI UTR proofs, or download receipts.'}
             </p>
             <button
               type="button"

@@ -89,6 +89,7 @@ const BASE_RESERVED_SLUGS = [
   'pricing',
   'about',
   's',
+  'q',
   'app',
   'sales',
   'sales-portal',

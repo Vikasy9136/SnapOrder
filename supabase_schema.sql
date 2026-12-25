@@ -982,22 +982,23 @@ create index if not exists idx_sales_agents_active
   on public.sales_agents (is_active, is_banned);
 
 grant select, insert, update, delete on table public.sales_agents to authenticated;
-grant select on table public.sales_agents to anon;
+revoke all on table public.sales_agents from anon;
 alter table public.sales_agents enable row level security;
 
 drop policy if exists "Super admin manages sales agents" on public.sales_agents;
 create policy "Super admin manages sales agents"
   on public.sales_agents for all
+  to authenticated
   using (public.is_super_admin())
   with check (public.is_super_admin());
 
 drop policy if exists "Sales agents read own profile" on public.sales_agents;
 create policy "Sales agents read own profile"
   on public.sales_agents for select
+  to authenticated
   using (
     public.is_super_admin()
     or auth.uid() = auth_user_id
-    or is_active = true
   );
 
 -- 17b. Governance & Rating columns on public.shops

@@ -94,8 +94,11 @@ export async function fetchSalesAgents(): Promise<SalesAgent[]> {
   try {
     const { data, error } = await supabase
       .from('sales_agents')
-      .select('*')
-      .order('created_at', { ascending: false });
+      .select(
+        'id, auth_user_id, name, email, phone, referral_code, password_hash, is_active, is_banned, ban_reason, total_leads, total_approved, created_at, updated_at'
+      )
+      .order('created_at', { ascending: false })
+      .limit(200);
     if (error) return local;
     const mapped = (data || []).map((r) => mapAgentRow(r as Row));
     writeJson(AGENTS_KEY, mapped);
@@ -243,8 +246,11 @@ export async function fetchStoreReviews(storeId?: string): Promise<StoreReview[]
   try {
     let query = supabase
       .from('store_reviews')
-      .select('*')
-      .order('created_at', { ascending: false });
+      .select(
+        'id, store_id, order_id, customer_name, customer_phone, rating, comment, tags, created_at'
+      )
+      .order('created_at', { ascending: false })
+      .limit(200);
     if (storeId) query = query.eq('store_id', storeId);
     const { data, error } = await query;
     if (error) return filterLocal(local);
@@ -338,8 +344,11 @@ export async function fetchImprovementNotices(storeId?: string): Promise<StoreIm
   try {
     let query = supabase
       .from('store_improvement_notices')
-      .select('*')
-      .order('created_at', { ascending: false });
+      .select(
+        'id, store_id, title, message, priority, status, created_by, created_at, updated_at'
+      )
+      .order('created_at', { ascending: false })
+      .limit(200);
     if (storeId) query = query.eq('store_id', storeId);
     const { data, error } = await query;
     if (error) return filterLocal(local);

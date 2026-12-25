@@ -27,6 +27,7 @@ import {
   Pencil,
   Play,
   Plus,
+  QrCode,
   RefreshCw,
   RotateCcw,
   Search,
@@ -52,6 +53,7 @@ import type {
   NoticePriority,
   Order,
   PortalRoute,
+  QrCodeRecord,
   SalesAgent,
   Shop,
   SiteSettings,
@@ -93,6 +95,7 @@ import { AdminApprovalsTab } from './admin/AdminApprovalsTab';
 import { AdminBillingTab } from './admin/AdminBillingTab';
 import { AdminOverviewTab } from './admin/AdminOverviewTab';
 import { AdminQualityReviewsTab } from './admin/AdminQualityReviewsTab';
+import { AdminQrInventoryTab } from './admin/AdminQrInventoryTab';
 import { AdminSalesAgentsTab } from './admin/AdminSalesAgentsTab';
 import { AdminSiteSettingsTab } from './admin/AdminSiteSettingsTab';
 import { AdminSupportDeskTab } from './admin/AdminSupportDeskTab';
@@ -174,6 +177,10 @@ interface AdminDashboardProps {
     oldEmailResult?: OnboardingEmailResult | null;
   }>;
   salesAgents?: SalesAgent[];
+  qrCodes?: QrCodeRecord[];
+  qrMigrationMissing?: boolean;
+  onQrCodesChange?: (next: QrCodeRecord[]) => void;
+  onRefreshQrCodes?: () => Promise<void> | void;
   storeReviews?: StoreReview[];
   improvementNotices?: StoreImprovementNotice[];
   onCreateAgent?: (params: {
@@ -272,6 +279,7 @@ const NAV_ITEMS: { id: AdminTab; label: string; Icon: React.ElementType }[] = [
   { id: 'approvals', label: 'Approvals', Icon: ClipboardCheck },
   { id: 'stores', label: 'Stores & Tenants', Icon: Store },
   { id: 'sales_agents', label: 'Sales Team & Agents', Icon: Users },
+  { id: 'qr_inventory', label: 'QR Inventory & Bulk Print', Icon: QrCode },
   { id: 'quality', label: 'Reviews & Quality', Icon: Star },
   { id: 'themes', label: 'Themes', Icon: Palette },
   { id: 'billing', label: 'Plans & Billing', Icon: CreditCard },
@@ -315,6 +323,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onUpdateSupportTicket,
   onOverrideStoreEmail,
   salesAgents = [],
+  qrCodes = [],
+  qrMigrationMissing = false,
+  onQrCodesChange,
+  onRefreshQrCodes,
   storeReviews = [],
   improvementNotices = [],
   onCreateAgent,
@@ -811,6 +823,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (id === 'approvals') return pendingApprovalCount > 0 ? pendingApprovalCount : null;
     if (id === 'stores') return shops.length;
     if (id === 'sales_agents') return salesAgents.length;
+    if (id === 'qr_inventory') return qrCodes.length > 0 ? qrCodes.length : null;
     if (id === 'quality') {
       const low = shops.filter((s) => (s.reviewCount || 0) > 0 && (s.avgRating || 0) < 3.5).length;
       return low > 0 ? low : null;
@@ -1145,6 +1158,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 onUpdateAgent ||
                 (async (a) => a)
               }
+            />
+          )}
+
+          {adminTab === 'qr_inventory' && (
+            <AdminQrInventoryTab
+              qrCodes={qrCodes}
+              shops={shops}
+              migrationMissing={qrMigrationMissing}
+              siteBaseUrl={
+                (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_SITE_URL
+              }
+              onQrCodesChange={onQrCodesChange || (() => {})}
+              onRefresh={onRefreshQrCodes}
             />
           )}
 

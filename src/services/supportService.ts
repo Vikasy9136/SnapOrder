@@ -107,8 +107,11 @@ export async function fetchSupportTicketsFromSupabase(storeId?: string): Promise
   }
   let query = supabase
     .from('support_tickets')
-    .select('*')
-    .order('created_at', { ascending: false });
+    .select(
+      'id, ticket_code, store_id, store_name, store_slug, owner_email, owner_phone, type, priority, subject, message, requested_new_email, attachment_url, status, admin_reply, created_at, updated_at'
+    )
+    .order('created_at', { ascending: false })
+    .limit(200);
   if (storeId) {
     query = query.eq('store_id', storeId);
   }

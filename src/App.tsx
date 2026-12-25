@@ -1,30 +1,63 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AdminDashboard } from './components/AdminDashboard';
-import { AdminLoginGate } from './components/admin/AdminLoginGate';
-import { AuthPage } from './components/AuthPage';
-import { CustomerOrdersPage } from './components/CustomerOrdersPage';
-import { ChefDashboard } from './components/ChefDashboard';
-import { WaiterDashboard } from './components/WaiterDashboard';
-import { StaffLoginPage } from './components/StaffLoginPage';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   CustomerStorefront,
   type SplitOrderSubmitInput,
 } from './components/CustomerStorefront';
-import { DeleteDataPage } from './components/DeleteDataPage';
-import {
-  GetStartedPage,
-  type CompleteOnboardingPayload,
-  type CompleteOnboardingResult,
-} from './components/GetStartedPage';
 import { LandingPage } from './components/LandingPage';
-import { LegalAndDeveloperPage } from './components/LegalPages';
 import { DashboardSkeleton, StorefrontSkeleton } from './components/LoadingSkeleton';
-import { OwnerDashboard } from './components/OwnerDashboard';
 import { OfflineIndicator } from './components/PWAControls';
-import { ShopOwnerLogin } from './components/ShopOwnerLogin';
 import { SnapOrderLogo } from './components/SnapOrderLogo';
 import { ToastProvider, useToast } from './components/Toast';
-import { UnsubscribePage } from './components/UnsubscribePage';
+import type {
+  CompleteOnboardingPayload,
+  CompleteOnboardingResult,
+} from './components/GetStartedPage';
+
+const AdminDashboard = lazy(() =>
+  import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
+);
+const AdminLoginGate = lazy(() =>
+  import('./components/admin/AdminLoginGate').then((m) => ({ default: m.AdminLoginGate }))
+);
+const AuthPage = lazy(() =>
+  import('./components/AuthPage').then((m) => ({ default: m.AuthPage }))
+);
+const CustomerOrdersPage = lazy(() =>
+  import('./components/CustomerOrdersPage').then((m) => ({ default: m.CustomerOrdersPage }))
+);
+const ChefDashboard = lazy(() =>
+  import('./components/ChefDashboard').then((m) => ({ default: m.ChefDashboard }))
+);
+const WaiterDashboard = lazy(() =>
+  import('./components/WaiterDashboard').then((m) => ({ default: m.WaiterDashboard }))
+);
+const StaffLoginPage = lazy(() =>
+  import('./components/StaffLoginPage').then((m) => ({ default: m.StaffLoginPage }))
+);
+const DeleteDataPage = lazy(() =>
+  import('./components/DeleteDataPage').then((m) => ({ default: m.DeleteDataPage }))
+);
+const GetStartedPage = lazy(() =>
+  import('./components/GetStartedPage').then((m) => ({ default: m.GetStartedPage }))
+);
+const LegalAndDeveloperPage = lazy(() =>
+  import('./components/LegalPages').then((m) => ({ default: m.LegalAndDeveloperPage }))
+);
+const OwnerDashboard = lazy(() =>
+  import('./components/OwnerDashboard').then((m) => ({ default: m.OwnerDashboard }))
+);
+const ShopOwnerLogin = lazy(() =>
+  import('./components/ShopOwnerLogin').then((m) => ({ default: m.ShopOwnerLogin }))
+);
+const UnsubscribePage = lazy(() =>
+  import('./components/UnsubscribePage').then((m) => ({ default: m.UnsubscribePage }))
+);
+const SalesAgentPortal = lazy(() =>
+  import('./components/SalesAgentPortal').then((m) => ({ default: m.SalesAgentPortal }))
+);
+const QrRedirectPage = lazy(() =>
+  import('./components/QrRedirectPage').then((m) => ({ default: m.QrRedirectPage }))
+);
 import { SEED_DATABASE } from './data/seedData';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
@@ -118,10 +151,10 @@ import {
   updateImprovementNoticeStatus,
   updateSalesAgent,
 } from './services/governanceService';
-import { SalesAgentPortal } from './components/SalesAgentPortal';
+import { fetchQrCodes } from './services/qrCodeService';
 import { generateTempPassword } from './utils/adminOnboarding';
 import { isStoreBanned, isStorePendingApproval, isStoreRejected } from './utils/governance';
-import type { NoticePriority, SalesAgent, StoreImprovementNotice, StoreReview } from './types';
+import type { NoticePriority, QrCodeRecord, SalesAgent, StoreImprovementNotice, StoreReview } from './types';
 import {
   hashPassword,
   loadSessionUser,
@@ -219,6 +252,7 @@ function parseCurrentRoute(): PortalRoute {
       'approvals',
       'stores',
       'sales_agents',
+      'qr_inventory',
       'quality',
       'themes',
       'billing',
@@ -242,6 +276,12 @@ function parseCurrentRoute(): PortalRoute {
   const legacyStoreMatch = path.match(/^\/s\/([a-z0-9-]+)$/i);
   if (legacyStoreMatch) {
     return { view: 'storefront', shopSlug: legacyStoreMatch[1].toLowerCase(), tableNumber };
+  }
+
+  // Pre-printed unique QR smart redirect (/q/:code)
+  const qrRedirectMatch = path.match(/^\/q\/([a-z0-9-]+)$/i);
+  if (qrRedirectMatch) {
+    return { view: 'qr_redirect', code: qrRedirectMatch[1].toUpperCase() };
   }
 
   // /:shopSlug/login
@@ -389,6 +429,8 @@ function routeToPath(route: PortalRoute): string {
       const q = sp.toString();
       return q ? `${base}?${q}` : base;
     }
+    case 'qr_redirect':
+      return `/q/${encodeURIComponent(route.code.toUpperCase())}`;
     case 'not_found':
       return route.path || '/404';
   }
@@ -443,21 +485,62 @@ function AppContent() {
   );
   const [activeStaff, setActiveStaff] = useState<StoreStaff | null>(null);
   const [salesAgents, setSalesAgents] = useState<SalesAgent[]>([]);
+  const [qrCodes, setQrCodes] = useState<QrCodeRecord[]>([]);
+  const [qrMigrationMissing, setQrMigrationMissing] = useState(false);
   const [storeReviews, setStoreReviews] = useState<StoreReview[]>([]);
   const [improvementNotices, setImprovementNotices] = useState<StoreImprovementNotice[]>([]);
   const { showToast } = useToast();
 
+  const shopsRef = useRef<Shop[]>(db.shops);
   useEffect(() => {
-    void Promise.all([
-      fetchSalesAgents(),
-      fetchStoreReviews(),
-      fetchImprovementNotices(),
-    ]).then(([a, r, n]) => {
-      setSalesAgents(a);
-      setStoreReviews(r);
-      setImprovementNotices(n);
-    });
+    shopsRef.current = db.shops;
+  }, [db.shops]);
+
+  const refreshQrCodes = useCallback(async () => {
+    const res = await fetchQrCodes(shopsRef.current);
+    setQrCodes(res.items);
+    setQrMigrationMissing(res.migrationMissing);
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    void fetchStoreReviews().then((r) => {
+      if (active) setStoreReviews(r);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Gate sales agent records strictly to Admin & Sales Portal routes
+  useEffect(() => {
+    if (route.view !== 'admin' && route.view !== 'sales_portal') return;
+    let active = true;
+    void fetchSalesAgents().then((a) => {
+      if (active) setSalesAgents(a);
+    });
+    return () => {
+      active = false;
+    };
+  }, [route.view, currentUser?.id]);
+
+  // Gate improvement notices to Admin & Owner Dashboard routes
+  useEffect(() => {
+    if (route.view !== 'admin' && route.view !== 'dashboard') return;
+    let active = true;
+    void fetchImprovementNotices().then((n) => {
+      if (active) setImprovementNotices(n);
+    });
+    return () => {
+      active = false;
+    };
+  }, [route.view, currentUser?.id]);
+
+  // Gate QR inventory loading strictly to Admin & Sales Portal routes
+  useEffect(() => {
+    if (route.view !== 'admin' && route.view !== 'sales_portal') return;
+    void refreshQrCodes();
+  }, [refreshQrCodes, route.view, currentUser?.id]);
 
   useEffect(() => {
     saveSharedCart(sharedCart);
@@ -548,11 +631,6 @@ function AppContent() {
       active = false;
     };
   }, [showToast]);
-
-  const shopsRef = useRef<Shop[]>(db.shops);
-  useEffect(() => {
-    shopsRef.current = db.shops;
-  }, [db.shops]);
 
   // Keep currentUser synced with live Supabase Auth events (sign in, sign out, recovery)
   useEffect(() => {
@@ -2664,10 +2742,17 @@ function AppContent() {
         />
       )}
 
+      <Suspense fallback={<DashboardSkeleton label="Loading..." />}>
+      {route.view === 'qr_redirect' && (
+        <QrRedirectPage code={route.code} shops={db.shops} onNavigate={navigate} />
+      )}
+
       {route.view === 'sales_portal' && (
         <SalesAgentPortal
           agents={salesAgents}
           shops={db.shops}
+          qrCodes={qrCodes}
+          onQrCodesChange={setQrCodes}
           subscriptionPlans={db.subscriptionPlans}
           onSubmitStoreForApproval={handleSubmitStoreForApproval}
           onResubmitStore={handleResubmitStore}
@@ -2760,6 +2845,10 @@ function AppContent() {
             onUpdateSupportTicket={handleUpdateSupportTicket}
             onOverrideStoreEmail={handleOverrideStoreEmail}
             salesAgents={salesAgents}
+            qrCodes={qrCodes}
+            qrMigrationMissing={qrMigrationMissing}
+            onQrCodesChange={setQrCodes}
+            onRefreshQrCodes={refreshQrCodes}
             storeReviews={storeReviews}
             improvementNotices={improvementNotices}
             onCreateAgent={handleCreateAgent}
@@ -3110,6 +3199,7 @@ function AppContent() {
           onNavigate={navigate}
         />
       )}
+      </Suspense>
 
       {route.view === 'not_found' && (
         <div className="min-h-screen auth-peach-glow flex flex-col items-center justify-center p-6 text-center">

@@ -1,4 +1,5 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { mapOrderRow } from './api';
 import type { Order, StoreStaff, WaiterRequest, WaiterRequestStatus } from '../types';
 import {
   computeNextWaiterQueuePosition,
@@ -360,6 +361,5 @@ export async function fetchStoreOrdersForStaff(storeId: string): Promise<Order[]
     .order('created_at', { ascending: false })
     .limit(120);
   if (error) return [];
-  const { mapOrderRow } = await import('./api');
   return (data || []).map((r) => mapOrderRow(r as Row));
 }

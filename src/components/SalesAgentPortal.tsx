@@ -3,26 +3,36 @@ import {
   ArrowLeft,
   BookOpen,
   Briefcase,
+  Camera,
   CheckCircle2,
   Clock,
   ExternalLink,
+  Link2,
+  Loader2,
+  Lock,
   LogOut,
   Plus,
   Presentation,
+  QrCode,
   RefreshCw,
   Store,
   UtensilsCrossed,
+  X,
   XCircle,
 } from 'lucide-react';
 import type {
   BusinessType,
   PortalRoute,
+  QrCodeRecord,
   SalesAgent,
   Shop,
   SubscriptionPlan,
   SubscriptionPlanRecord,
 } from '../types';
 import { authenticateSalesAgent } from '../services/governanceService';
+import { activatePreprintedQr } from '../services/qrCodeService';
+import { normalizeQrCode } from '../utils/qrInventory';
+import { QrScannerModal } from './QrScannerModal';
 import { getDefaultThemeForBusinessType } from '../data/themes';
 import {
   formatFullShopAddress,
@@ -39,6 +49,8 @@ import { SnapOrderLogo } from './SnapOrderLogo';
 interface SalesAgentPortalProps {
   agents: SalesAgent[];
   shops: Shop[];
+  qrCodes?: QrCodeRecord[];
+  onQrCodesChange?: (next: QrCodeRecord[]) => void;
   subscriptionPlans: SubscriptionPlanRecord[];
   onSubmitStoreForApproval: (shop: Shop, agent: SalesAgent) => Promise<{ ok: boolean; error?: string }>;
   onResubmitStore: (shop: Shop) => Promise<void>;
@@ -50,6 +62,8 @@ type PortalTab = 'pitch' | 'submit' | 'leads' | 'guide';
 export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
   agents,
   shops,
+  qrCodes = [],
+  onQrCodesChange,
   subscriptionPlans,
   onSubmitStoreForApproval,
   onResubmitStore,
@@ -78,9 +92,20 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
   const [city, setCity] = useState('');
   const [pincode, setPincode] = useState('');
   const [upiId, setUpiId] = useState('');
+  const [onboardingQrCode, setOnboardingQrCode] = useState('');
+  const [onboardingQrTable, setOnboardingQrTable] = useState('');
   const [submitError, setSubmitError] = useState('');
   const [submitSuccess, setSubmitSuccess] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  // One-time QR activation modal state
+  const [qrModalShop, setQrModalShop] = useState<Shop | null>(null);
+  const [qrInputCode, setQrInputCode] = useState('');
+  const [qrInputTable, setQrInputTable] = useState('');
+  const [qrModalError, setQrModalError] = useState('');
+  const [qrModalLocked, setQrModalLocked] = useState(false);
+  const [activatingQr, setActivatingQr] = useState(false);
+  const [scannerTarget, setScannerTarget] = useState<'modal' | 'onboarding' | null>(null);
 
   const demoRestaurant = useMemo(
     () => shops.find((s) => s.businessType === 'restaurant' && !s.isBanned && s.approvalStatus !== 'pending_approval'),
@@ -217,8 +242,33 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
         setSubmitError(res.error || 'Could not submit store for approval.');
         return;
       }
+      let qrMsg = '';
+      if (onboardingQrCode.trim()) {
+        const qrRes = await activatePreprintedQr({
+          rawCode: onboardingQrCode,
+          storeId: newShop.id,
+          tableNumber: onboardingQrTable.trim() || null,
+          role: 'reseller',
+          actorAgentId: activeAgent.id,
+          shops: [newShop, ...shops],
+        });
+        if (qrRes.ok && qrRes.qr) {
+          if (onQrCodesChange) {
+            const exists = qrCodes.some((q) => q.id === qrRes.qr!.id || q.code === qrRes.qr!.code);
+            onQrCodesChange(
+              exists
+                ? qrCodes.map((q) => (q.id === qrRes.qr!.id || q.code === qrRes.qr!.code ? qrRes.qr! : q))
+                : [qrRes.qr!, ...qrCodes]
+            );
+          }
+          qrMsg = ` Pre-printed QR ${qrRes.qr.code} is now Active & Locked!`;
+        } else {
+          qrMsg = ` (Note: QR activation skipped — ${qrRes.error || 'please activate from My Stores.'})`;
+        }
+      }
+
       setSubmitSuccess(
-        `"${newShop.name}" submitted! It is pending Super Admin approval before going live.`
+        `"${newShop.name}" submitted! It is pending Super Admin approval before going live.${qrMsg}`
       );
       setName('');
       setSlug('');
@@ -231,9 +281,54 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
       setCity('');
       setPincode('');
       setUpiId('');
+      setOnboardingQrCode('');
+      setOnboardingQrTable('');
       setTab('leads');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleActivateQrSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!qrModalShop || !activeAgent) return;
+    setQrModalError('');
+    setQrModalLocked(false);
+
+    if (!qrInputCode.trim()) {
+      setQrModalError('Please enter or scan a valid pre-printed QR code (e.g. SO-0001).');
+      return;
+    }
+
+    setActivatingQr(true);
+    try {
+      const res = await activatePreprintedQr({
+        rawCode: qrInputCode,
+        storeId: qrModalShop.id,
+        tableNumber: qrInputTable.trim() || null,
+        role: 'reseller',
+        actorAgentId: activeAgent.id,
+        shops,
+      });
+      if (!res.ok || !res.qr) {
+        setQrModalLocked(Boolean(res.locked));
+        setQrModalError(res.error || 'Could not activate QR code.');
+        return;
+      }
+      if (onQrCodesChange) {
+        const exists = qrCodes.some((q) => q.id === res.qr!.id || q.code === res.qr!.code);
+        onQrCodesChange(
+          exists
+            ? qrCodes.map((q) => (q.id === res.qr!.id || q.code === res.qr!.code ? res.qr! : q))
+            : [res.qr!, ...qrCodes]
+        );
+      }
+      setQrModalShop(null);
+      setQrInputCode('');
+      setQrInputTable('');
+      setSubmitSuccess(`QR ${res.qr.code} activated & locked to ${qrModalShop.name}.`);
+    } finally {
+      setActivatingQr(false);
     }
   };
 
@@ -639,6 +734,43 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
                   />
                 </div>
               </div>
+
+              {/* Optional Pre-Printed QR Standee during Onboarding */}
+              <div className="sm:col-span-2 rounded-xl border border-[#FED7AA] bg-[#FFF5EB]/60 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#C2410C]">
+                    <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
+                    Link Pre-Printed QR Standee (Optional)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setScannerTarget('onboarding')}
+                    className="inline-flex items-center gap-1 rounded-lg bg-slate-900 text-white px-2.5 py-1 text-[11px] font-bold cursor-pointer"
+                  >
+                    <Camera className="w-3 h-3" aria-hidden="true" />
+                    Scan Standee
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <input
+                    type="text"
+                    value={onboardingQrCode}
+                    onChange={(e) => setOnboardingQrCode(normalizeQrCode(e.target.value))}
+                    placeholder="e.g. SO-0001"
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-mono uppercase focus:outline-none focus:border-[#FF6B00]"
+                  />
+                  <input
+                    type="text"
+                    value={onboardingQrTable}
+                    onChange={(e) => setOnboardingQrTable(e.target.value)}
+                    placeholder="Optional Table Number (e.g. Table 1)"
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs focus:outline-none focus:border-[#FF6B00]"
+                  />
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  One-time activation only: once linked, only Super Admin can change or unlink this QR.
+                </p>
+              </div>
             </div>
 
             <button
@@ -670,12 +802,15 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
             ) : (
               myShops.map((shop) => {
                 const status = shop.approvalStatus || 'approved';
+                const linkedQrs = qrCodes.filter(
+                  (q) => q.storeId === shop.id && q.status === 'active'
+                );
                 return (
                   <article
                     key={shop.id}
                     className="rounded-2xl border border-slate-200 bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
-                    <div className="min-w-0 space-y-1">
+                    <div className="min-w-0 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="text-sm sm:text-base font-bold text-[#111827] truncate">
                           {shop.name}
@@ -699,6 +834,29 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
                       <div className="text-xs font-mono text-slate-500">
                         /{shop.slug} · {shop.ownerEmail} · {shop.phoneWhatsApp}
                       </div>
+
+                      {/* Linked Pre-Printed QR Badges (strictly locked for Resellers) */}
+                      {linkedQrs.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          {linkedQrs.map((qr) => (
+                            <span
+                              key={qr.id}
+                              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-[#ECFDF5] px-2.5 py-1 text-[11px] font-bold text-[#065F46]"
+                            >
+                              <CheckCircle2 className="w-3 h-3 text-[#0C831F]" aria-hidden="true" />
+                              Active QR: <span className="font-mono">{qr.code}</span>
+                              {qr.tableNumber ? (
+                                <span className="text-emerald-700">· {qr.tableNumber}</span>
+                              ) : null}
+                            </span>
+                          ))}
+                          <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-500">
+                            <Lock className="w-3 h-3" aria-hidden="true" />
+                            Locked (Contact Admin to change)
+                          </span>
+                        </div>
+                      )}
+
                       {status === 'rejected' && shop.rejectionReason && (
                         <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-1.5 text-xs text-red-800 mt-1">
                           <strong>Admin Note:</strong> {shop.rejectionReason}
@@ -706,7 +864,21 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
                       )}
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQrModalShop(shop);
+                          setQrInputCode('');
+                          setQrInputTable('');
+                          setQrModalError('');
+                          setQrModalLocked(false);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#FED7AA] bg-[#FFF5EB] hover:bg-orange-100 text-[#C2410C] px-3 py-1.5 text-xs font-bold cursor-pointer"
+                      >
+                        <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        {linkedQrs.length > 0 ? 'Activate Another QR' : 'Activate Pre-Printed QR'}
+                      </button>
                       {status === 'approved' && (
                         <button
                           type="button"
@@ -737,6 +909,141 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
         {/* Tab: Setup Guide */}
         {tab === 'guide' && <SetupGuideTab shops={myShops} compact />}
       </main>
+
+      {/* One-Time Pre-Printed QR Activation Modal */}
+      {qrModalShop && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Activate Pre-Printed QR Code"
+        >
+          <form
+            onSubmit={handleActivateQrSubmit}
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Activate Pre-Printed QR
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Linking to <strong className="text-slate-700">{qrModalShop.name}</strong> (one-time lock)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQrModalShop(null)}
+                className="p-1 rounded-md text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Standee QR Short Code *
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={qrInputCode}
+                    onChange={(e) => {
+                      setQrInputCode(normalizeQrCode(e.target.value));
+                      setQrModalError('');
+                      setQrModalLocked(false);
+                    }}
+                    placeholder="e.g. SO-0001"
+                    className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono uppercase focus:outline-none focus:border-[#FF6B00]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setScannerTarget('modal')}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white px-3 py-2 text-xs font-bold cursor-pointer shrink-0"
+                  >
+                    <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+                    Scan QR
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Table Number (optional for restaurants)
+                </label>
+                <input
+                  type="text"
+                  value={qrInputTable}
+                  onChange={(e) => setQrInputTable(e.target.value)}
+                  placeholder="e.g. Table 1"
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
+                />
+              </div>
+
+              {qrModalError && (
+                <div
+                  className={`rounded-xl border px-3 py-2.5 text-xs font-semibold flex items-start gap-2 ${
+                    qrModalLocked
+                      ? 'border-amber-200 bg-amber-50 text-amber-900'
+                      : 'border-red-200 bg-red-50 text-red-700'
+                  }`}
+                >
+                  {qrModalLocked && <Lock className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />}
+                  <span>{qrModalError}</span>
+                </div>
+              )}
+
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Once activated, this standee code becomes permanently locked to{' '}
+                <strong>{qrModalShop.name}</strong>. Only Super Admin can reassign or unlink an active QR.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setQrModalShop(null)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={activatingQr}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0C831F] hover:bg-emerald-800 px-4 py-2 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+              >
+                {activatingQr ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                    Activating...
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    Activate &amp; Lock QR
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <QrScannerModal
+        open={scannerTarget !== null}
+        onClose={() => setScannerTarget(null)}
+        onDetected={(detectedCode) => {
+          if (scannerTarget === 'onboarding') {
+            setOnboardingQrCode(detectedCode);
+          } else {
+            setQrInputCode(detectedCode);
+            setQrModalError('');
+            setQrModalLocked(false);
+          }
+        }}
+      />
     </div>
   );
 };

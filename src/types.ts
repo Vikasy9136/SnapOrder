@@ -514,6 +514,7 @@ export type PortalRoute =
   | { view: 'contact' }
   | { view: 'unsubscribe' }
   | { view: 'delete-data' }
+  | { view: 'qr_redirect'; code: string }
   | { view: 'not_found'; path?: string };
 
 export type SupportTicketType =
@@ -564,6 +565,7 @@ export type AdminTab =
   | 'approvals'
   | 'stores'
   | 'sales_agents'
+  | 'qr_inventory'
   | 'quality'
   | 'themes'
   | 'billing'
@@ -572,6 +574,24 @@ export type AdminTab =
   | 'setup_guide'
   | 'accounts'
   | 'settings';
+
+export type QrCodeStatus = 'unassigned' | 'active' | 'blocked';
+
+export interface QrCodeRecord {
+  id: string;
+  code: string;
+  storeId?: string | null;
+  storeSlug?: string;
+  storeName?: string;
+  tableNumber?: string | null;
+  batchName?: string | null;
+  status: QrCodeStatus;
+  assignedBy?: string | null;
+  assignedByAgentId?: string | null;
+  assignedAt?: string | null;
+  createdAt: string;
+  updatedAt?: string;
+}
 
 export type DashboardTab =
   | 'orders'

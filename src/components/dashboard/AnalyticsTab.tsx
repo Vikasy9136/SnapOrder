@@ -262,10 +262,25 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({ shop, orders }) => {
       {/* Top Selling Table */}
       {popularProducts.length > 0 && (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200">
+          <div className="px-4 sm:px-5 py-4 border-b border-slate-200">
             <h3 className="text-sm font-bold text-slate-900">Item Performance Breakdown</h3>
           </div>
-          <div className="overflow-x-auto">
+          <div className="md:hidden divide-y divide-slate-100">
+            {popularProducts.map((item) => (
+              <div key={`m-${item.productId}`} className="p-4 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-slate-900 truncate">{item.name}</div>
+                  <div className="text-xs text-slate-500 font-mono tabular-nums">
+                    {item.quantity} sold
+                  </div>
+                </div>
+                <div className="text-sm font-mono font-bold text-slate-900 tabular-nums shrink-0">
+                  {formatINR(item.revenue)}
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">

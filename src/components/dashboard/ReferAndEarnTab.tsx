@@ -214,59 +214,99 @@ export const ReferAndEarnTab: React.FC<ReferAndEarnTabProps> = ({
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px]">
-                <tr>
-                  <th className="px-5 py-3 font-bold">Store Joined</th>
-                  <th className="px-4 py-3 font-bold">Reward</th>
-                  <th className="px-4 py-3 font-bold">Type</th>
-                  <th className="px-4 py-3 font-bold">Status</th>
-                  <th className="px-5 py-3 font-bold text-right">Date</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {myReferrals.map((row) => {
-                  const referee = shopById.get(row.refereeStoreId);
-                  const badge = getReferralStatusMeta(row.status);
-                  return (
-                    <tr key={row.id} className="hover:bg-slate-50/60">
-                      <td className="px-5 py-3.5">
-                        <div className="font-bold text-[#111827]">
+          <>
+            <div className="md:hidden divide-y divide-slate-100">
+              {myReferrals.map((row) => {
+                const referee = shopById.get(row.refereeStoreId);
+                const badge = getReferralStatusMeta(row.status);
+                return (
+                  <div key={`m-${row.id}`} className="p-4 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-[#111827] truncate">
                           {referee?.name || 'New Store'}
                         </div>
                         {referee?.slug && (
-                          <div className="text-[11px] font-mono text-slate-500">
-                            /{referee.slug}
-                          </div>
+                          <div className="text-[11px] font-mono text-slate-500 truncate">/{referee.slug}</div>
                         )}
-                      </td>
-                      <td className="px-4 py-3.5 font-mono font-bold text-[#111827]">
-                        {formatReferralRewardValue(row.referrerRewardAmount, settings.rewardUnit)}
-                      </td>
-                      <td className="px-4 py-3.5 capitalize text-slate-600">
-                        {row.rewardType === 'cashback' ? 'Cashback' : 'Sub. Discount'}
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <span
-                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${badge.className}`}
-                        >
-                          {badge.label}
+                      </div>
+                      <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-bold shrink-0 ${badge.className}`}>
+                        {badge.label}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs text-slate-600">
+                      <span className="font-mono font-bold text-[#111827]">
+                        {formatReferralRewardValue(row.referrerRewardAmount, settings.rewardUnit)}{' '}
+                        <span className="font-sans font-normal text-slate-500">
+                          · {row.rewardType === 'cashback' ? 'Cashback' : 'Sub. Discount'}
                         </span>
-                      </td>
-                      <td className="px-5 py-3.5 text-right text-slate-500 tabular-nums">
+                      </span>
+                      <span className="text-[11px] text-slate-500 tabular-nums">
                         {new Date(row.createdAt).toLocaleDateString('en-IN', {
                           day: '2-digit',
                           month: 'short',
                           year: 'numeric',
                         })}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px]">
+                  <tr>
+                    <th className="px-5 py-3 font-bold">Store Joined</th>
+                    <th className="px-4 py-3 font-bold">Reward</th>
+                    <th className="px-4 py-3 font-bold">Type</th>
+                    <th className="px-4 py-3 font-bold">Status</th>
+                    <th className="px-5 py-3 font-bold text-right">Date</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {myReferrals.map((row) => {
+                    const referee = shopById.get(row.refereeStoreId);
+                    const badge = getReferralStatusMeta(row.status);
+                    return (
+                      <tr key={row.id} className="hover:bg-slate-50/60">
+                        <td className="px-5 py-3.5">
+                          <div className="font-bold text-[#111827]">
+                            {referee?.name || 'New Store'}
+                          </div>
+                          {referee?.slug && (
+                            <div className="text-[11px] font-mono text-slate-500">
+                              /{referee.slug}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3.5 font-mono font-bold text-[#111827]">
+                          {formatReferralRewardValue(row.referrerRewardAmount, settings.rewardUnit)}
+                        </td>
+                        <td className="px-4 py-3.5 capitalize text-slate-600">
+                          {row.rewardType === 'cashback' ? 'Cashback' : 'Sub. Discount'}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <span
+                            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${badge.className}`}
+                          >
+                            {badge.label}
+                          </span>
+                        </td>
+                        <td className="px-5 py-3.5 text-right text-slate-500 tabular-nums">
+                          {new Date(row.createdAt).toLocaleDateString('en-IN', {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric',
+                          })}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
     </div>

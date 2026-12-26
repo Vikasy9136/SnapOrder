@@ -227,47 +227,63 @@ export const LoyaltyTab: React.FC<LoyaltyTabProps> = ({
 
       {/* Customer Ledger Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200">
+        <div className="px-4 sm:px-5 py-4 border-b border-slate-200">
           <h3 className="text-sm font-bold text-slate-900">Customer Points Ledger</h3>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-sm">
-            <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
-                <th className="py-2.5 px-5">Customer</th>
-                <th className="py-2.5 px-5">Phone</th>
-                <th className="py-2.5 px-5 text-right">Earned</th>
-                <th className="py-2.5 px-5 text-right">Redeemed</th>
-                <th className="py-2.5 px-5 text-right">Balance</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {loyaltyAccounts.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="py-10 text-center text-slate-500">
-                    No customer loyalty accounts yet. Points are credited automatically on every new order.
-                  </td>
-                </tr>
-              ) : (
-                loyaltyAccounts.map((acc) => (
-                  <tr key={`${acc.shopId}-${acc.customerPhone}`}>
-                    <td className="py-3 px-5 font-medium text-slate-900">{acc.customerName}</td>
-                    <td className="py-3 px-5 font-mono text-xs text-slate-600">{acc.customerPhone}</td>
-                    <td className="py-3 px-5 text-right font-mono tabular-nums text-slate-700">
-                      {acc.lifetimeEarned}
-                    </td>
-                    <td className="py-3 px-5 text-right font-mono tabular-nums text-slate-700">
-                      {acc.lifetimeRedeemed}
-                    </td>
-                    <td className="py-3 px-5 text-right font-mono tabular-nums font-bold text-[#0C831F]">
-                      {acc.pointsBalance} pts
-                    </td>
+        {loyaltyAccounts.length === 0 ? (
+          <div className="py-10 px-4 text-center text-sm text-slate-500">
+            No customer loyalty accounts yet. Points are credited automatically on every new order.
+          </div>
+        ) : (
+          <>
+            <div className="md:hidden divide-y divide-slate-100">
+              {loyaltyAccounts.map((acc) => (
+                <div key={`m-${acc.shopId}-${acc.customerPhone}`} className="p-4 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-slate-900 truncate">{acc.customerName}</div>
+                    <div className="text-xs font-mono text-slate-500">{acc.customerPhone}</div>
+                    <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                      Earned {acc.lifetimeEarned} · Redeemed {acc.lifetimeRedeemed}
+                    </div>
+                  </div>
+                  <div className="text-right font-mono font-bold text-sm text-[#0C831F] tabular-nums shrink-0">
+                    {acc.pointsBalance} pts
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                    <th className="py-2.5 px-5">Customer</th>
+                    <th className="py-2.5 px-5">Phone</th>
+                    <th className="py-2.5 px-5 text-right">Earned</th>
+                    <th className="py-2.5 px-5 text-right">Redeemed</th>
+                    <th className="py-2.5 px-5 text-right">Balance</th>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {loyaltyAccounts.map((acc) => (
+                    <tr key={`${acc.shopId}-${acc.customerPhone}`}>
+                      <td className="py-3 px-5 font-medium text-slate-900">{acc.customerName}</td>
+                      <td className="py-3 px-5 font-mono text-xs text-slate-600">{acc.customerPhone}</td>
+                      <td className="py-3 px-5 text-right font-mono tabular-nums text-slate-700">
+                        {acc.lifetimeEarned}
+                      </td>
+                      <td className="py-3 px-5 text-right font-mono tabular-nums text-slate-700">
+                        {acc.lifetimeRedeemed}
+                      </td>
+                      <td className="py-3 px-5 text-right font-mono tabular-nums font-bold text-[#0C831F]">
+                        {acc.pointsBalance} pts
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

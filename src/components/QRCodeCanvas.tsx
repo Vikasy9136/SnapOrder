@@ -183,11 +183,43 @@ function getMonogram(text: string): string {
 function loadImage(src: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (!src.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => resolve(img);
     img.onerror = () => resolve(null);
     img.src = src;
   });
+}
+
+function drawImageCover(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number
+) {
+  const iw = img.naturalWidth || img.width;
+  const ih = img.naturalHeight || img.height;
+  if (!iw || !ih) {
+    ctx.drawImage(img, dx, dy, dw, dh);
+    return;
+  }
+  const imgRatio = iw / ih;
+  const boxRatio = dw / dh;
+  let sx = 0;
+  let sy = 0;
+  let sw = iw;
+  let sh = ih;
+  if (imgRatio > boxRatio) {
+    sw = ih * boxRatio;
+    sx = (iw - sw) / 2;
+  } else {
+    sh = iw / boxRatio;
+    sy = (ih - sh) / 2;
+  }
+  ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
 }
 
 function drawDecorativeCornerBrackets(
@@ -378,7 +410,7 @@ function renderStyledQRToContext(
       ctx.clip();
       ctx.fillStyle = options.bgColor;
       ctx.fillRect(badgeX, badgeY, badgeSize, badgeSize);
-      ctx.drawImage(options.logoImg, badgeX, badgeY, badgeSize, badgeSize);
+      drawImageCover(ctx, options.logoImg, badgeX, badgeY, badgeSize, badgeSize);
       ctx.restore();
     } else {
       ctx.fillStyle = options.fgColor;
@@ -503,7 +535,7 @@ async function exportStyledPosterPng(params: {
     ctx.beginPath();
     ctx.arc(width / 2, cursorY + emblemSize / 2, emblemSize / 2, 0, Math.PI * 2);
     ctx.clip();
-    ctx.drawImage(logoImg, emblemX, cursorY, emblemSize, emblemSize);
+    drawImageCover(ctx, logoImg, emblemX, cursorY, emblemSize, emblemSize);
     ctx.restore();
   } else {
     ctx.fillStyle = isDarkBg ? design.fgColor : design.frameColor;
@@ -744,6 +776,7 @@ export const QRCodeCard: React.FC<QRCodeCardProps> = ({
   showCopy = true,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
 
   const resolved: QRDesignConfig = design || {
     presetId: 'default',
@@ -836,10 +869,11 @@ export const QRCodeCard: React.FC<QRCodeCardProps> = ({
             backgroundColor: isDarkSurface ? '#1E293B' : '#FFFFFF',
           }}
         >
-          {logoStyle === 'image' && resolved.logoImageUrl ? (
+          {logoStyle === 'image' && resolved.logoImageUrl && failedLogoUrl !== resolved.logoImageUrl ? (
             <img
               src={resolved.logoImageUrl}
               alt={`${label} logo`}
+              onError={() => setFailedLogoUrl(resolved.logoImageUrl || null)}
               className="w-full h-full rounded-full object-cover"
             />
           ) : (

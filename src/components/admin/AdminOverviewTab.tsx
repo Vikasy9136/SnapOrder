@@ -246,8 +246,8 @@ export const AdminOverviewTab: React.FC<AdminOverviewTabProps> = ({
                   <YAxis
                     type="category"
                     dataKey="shortName"
-                    width={124}
-                    tick={{ fontSize: 11, fill: '#334155' }}
+                    width={96}
+                    tick={{ fontSize: 10, fill: '#334155' }}
                     tickLine={false}
                     axisLine={false}
                   />
@@ -277,66 +277,89 @@ export const AdminOverviewTab: React.FC<AdminOverviewTabProps> = ({
       {/* Bottom Split: Recent Orders + Plan Mix & Quick Actions */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-8 saas-card overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
-            <div>
+          <div className="px-4 sm:px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
+            <div className="min-w-0">
               <h3 className="text-sm font-bold text-[#111827]">Recent Cross-Tenant Orders</h3>
               <p className="text-xs text-[#6B7280]">Latest orders placed across every storefront</p>
             </div>
             <button
               type="button"
               onClick={() => onSwitchTab('billing')}
-              className="text-xs font-semibold text-[#FF6B00] hover:text-[#E65A00] hover:underline inline-flex items-center gap-0.5 cursor-pointer whitespace-nowrap"
+              className="text-xs font-semibold text-[#FF6B00] hover:text-[#E65A00] hover:underline inline-flex items-center gap-0.5 cursor-pointer whitespace-nowrap shrink-0"
             >
               Plans &amp; Billing <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-100 bg-slate-50 text-[11px] font-semibold text-slate-500">
-                  <th className="py-2.5 px-4">Order</th>
-                  <th className="py-2.5 px-4">Store</th>
-                  <th className="py-2.5 px-4">Customer</th>
-                  <th className="py-2.5 px-4">Status</th>
-                  <th className="py-2.5 px-4 text-right">Amount</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {recentOrders.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="py-8 text-center text-slate-500">
-                      No orders have been placed yet.
-                    </td>
-                  </tr>
-                ) : (
-                  recentOrders.map((o) => {
-                    const st = shopById.get(o.shopId);
-                    return (
-                      <tr key={o.id} className="hover:bg-slate-50/70">
-                        <td className="py-3 px-4 font-mono font-semibold text-slate-900 whitespace-nowrap">
-                          {o.orderCode}
-                        </td>
-                        <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
-                          {st?.name || 'Store'}
-                        </td>
-                        <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
-                          {o.customerName}
-                        </td>
-                        <td className="py-3 px-4 whitespace-nowrap">
-                          <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-semibold ${STATUS_STYLE[o.status]}`}>
+          {recentOrders.length === 0 ? (
+            <div className="py-8 text-center text-xs text-slate-500">
+              No orders have been placed yet.
+            </div>
+          ) : (
+            <>
+              <div className="md:hidden divide-y divide-slate-100">
+                {recentOrders.map((o) => {
+                  const st = shopById.get(o.shopId);
+                  return (
+                    <div key={`m-${o.id}`} className="p-4 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-xs font-bold text-slate-900">{o.orderCode}</span>
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-semibold ${STATUS_STYLE[o.status]}`}>
                             {STATUS_LABEL[o.status]}
                           </span>
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono font-semibold text-[#111827] tabular-nums whitespace-nowrap">
-                          {formatINR(o.totalAmount)}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
+                        </div>
+                        <div className="mt-1 text-xs text-slate-700 truncate">
+                          {st?.name || 'Store'} · {o.customerName}
+                        </div>
+                      </div>
+                      <span className="font-mono text-sm font-bold text-[#111827] tabular-nums shrink-0">
+                        {formatINR(o.totalAmount)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-100 bg-slate-50 text-[11px] font-semibold text-slate-500">
+                      <th className="py-2.5 px-4">Order</th>
+                      <th className="py-2.5 px-4">Store</th>
+                      <th className="py-2.5 px-4">Customer</th>
+                      <th className="py-2.5 px-4">Status</th>
+                      <th className="py-2.5 px-4 text-right">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {recentOrders.map((o) => {
+                      const st = shopById.get(o.shopId);
+                      return (
+                        <tr key={o.id} className="hover:bg-slate-50/70">
+                          <td className="py-3 px-4 font-mono font-semibold text-slate-900 whitespace-nowrap">
+                            {o.orderCode}
+                          </td>
+                          <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
+                            {st?.name || 'Store'}
+                          </td>
+                          <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
+                            {o.customerName}
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-semibold ${STATUS_STYLE[o.status]}`}>
+                              {STATUS_LABEL[o.status]}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono font-semibold text-[#111827] tabular-nums whitespace-nowrap">
+                            {formatINR(o.totalAmount)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
         </div>
 
         <div className="lg:col-span-4 space-y-4">

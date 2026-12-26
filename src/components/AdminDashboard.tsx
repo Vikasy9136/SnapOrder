@@ -926,7 +926,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <ShieldCheck className="w-4 h-4 text-[#FF6B00]" aria-hidden="true" />
               </span>
               <h1 className="text-sm sm:text-base font-bold text-[#111827] font-display truncate">
-                Super Admin Console
+                <span className="sm:hidden">Admin Console</span>
+                <span className="hidden sm:inline">Super Admin Console</span>
               </h1>
             </div>
           </div>
@@ -968,10 +969,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <button
               type="button"
               onClick={openCreateModal}
-              className="inline-flex items-center gap-1.5 rounded-full btn-brand-orange px-4 sm:px-5 py-2 text-xs font-semibold shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-full btn-brand-orange px-3 sm:px-5 py-1.5 sm:py-2 text-xs font-semibold shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Plus className="w-4 h-4" aria-hidden="true" />
-              Add Store
+              <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
+              <span className="sm:hidden">Add</span>
+              <span className="hidden sm:inline">Add Store</span>
             </button>
           </div>
         </div>
@@ -1418,9 +1420,230 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </div>
 
-              {/* Tenant Directory Table */}
+              {/* Tenant Directory — Mobile Cards + Desktop Table */}
               <div className="saas-card overflow-hidden">
-                <div className="overflow-x-auto">
+                {/* Mobile Card View */}
+                <div className="md:hidden divide-y divide-slate-100">
+                  {filteredShops.length === 0 ? (
+                    <div className="py-10 px-4 text-center text-sm text-slate-500">
+                      No stores match your filter. Add a new store to get started.
+                    </div>
+                  ) : (
+                    filteredShops.map((shop) => {
+                      const stats = orderCountByShop.get(shop.id) || { count: 0, revenue: 0 };
+                      const owner = ownerBySlug.get(shop.slug);
+                      const statusClass = shop.isBanned
+                        ? 'bg-red-50 text-red-700 border-red-200'
+                        : shop.approvalStatus === 'pending_approval'
+                          ? 'bg-amber-100 text-amber-900 border-amber-300'
+                          : shop.approvalStatus === 'rejected'
+                            ? 'bg-red-50 text-red-700 border-red-200'
+                            : shop.status === 'active'
+                              ? 'bg-[#ECFDF5] text-[#065F46] border-emerald-200'
+                              : 'bg-amber-50 text-amber-800 border-amber-200';
+                      const statusLabel = shop.isBanned
+                        ? 'Banned'
+                        : shop.approvalStatus === 'pending_approval'
+                          ? 'Pending'
+                          : shop.approvalStatus === 'rejected'
+                            ? 'Rejected'
+                            : shop.status === 'active'
+                              ? 'Active'
+                              : 'Paused';
+                      return (
+                        <div key={shop.id} className="p-4 space-y-3">
+                          <div className="flex items-start justify-between gap-2.5">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <StoreAvatar
+                                shop={shop}
+                                sizeClass="w-10 h-10"
+                                roundedClass="rounded-lg"
+                                textClass="text-xs"
+                              />
+                              <div className="min-w-0">
+                                <div className="font-semibold text-sm text-slate-900 truncate">
+                                  {shop.name}
+                                </div>
+                                <div className="text-[11px] font-mono text-slate-500 truncate">
+                                  /{shop.slug} · <span className="capitalize font-sans">{shop.businessType}</span>
+                                </div>
+                                <div className="text-[11px] text-slate-500 truncate">
+                                  {owner ? owner.email : 'No owner login'}
+                                </div>
+                              </div>
+                            </div>
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border shrink-0 ${statusClass}`}
+                            >
+                              {statusLabel}
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-2 rounded-lg bg-slate-50 border border-slate-100 p-2.5 text-xs">
+                            <div className="min-w-0">
+                              <div className="text-[10px] font-semibold text-slate-400 uppercase">Orders</div>
+                              <div className="font-mono font-bold tabular-nums text-slate-900 mt-0.5">
+                                {stats.count}
+                              </div>
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-[10px] font-semibold text-slate-400 uppercase">Revenue</div>
+                              <div className="font-mono font-bold tabular-nums text-slate-900 mt-0.5 truncate">
+                                {formatINR(stats.revenue)}
+                              </div>
+                            </div>
+                            <div className="min-w-0">
+                              <label className="text-[10px] font-semibold text-slate-400 uppercase block" htmlFor={`m-plan-${shop.id}`}>
+                                Plan
+                              </label>
+                              <select
+                                id={`m-plan-${shop.id}`}
+                                value={shop.plan}
+                                onChange={(e) => handlePlanChange(shop, e.target.value as SubscriptionPlan)}
+                                className="mt-0.5 w-full text-[11px] font-semibold bg-white border border-slate-200 rounded-md px-1.5 py-1 text-slate-800 focus:outline-none focus:border-[#FF6B00] cursor-pointer"
+                              >
+                                <option value="trial">Trial</option>
+                                <option value="monthly">Monthly</option>
+                                <option value="yearly">Yearly</option>
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setManagedShopId(shop.id)}
+                              className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                            >
+                              <Store className="w-3.5 h-3.5" aria-hidden="true" />
+                              Manage
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onNavigate({ view: 'storefront', shopSlug: shop.slug })}
+                              className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 cursor-pointer"
+                              aria-label={`Open ${shop.name} storefront`}
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(shop)}
+                              className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 cursor-pointer"
+                              aria-label={`Edit ${shop.name}`}
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEmailModalTarget({
+                                  shop,
+                                  currentEmail: owner?.email || shop.ownerEmail || '',
+                                })
+                              }
+                              className="inline-flex items-center justify-center rounded-md border border-[#FED7AA] bg-[#FFF5EB] p-1.5 text-[#FF6B00] cursor-pointer"
+                              aria-label={`Edit email for ${shop.name}`}
+                            >
+                              <Mail className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setGuideDrawer({
+                                  open: true,
+                                  category:
+                                    shop.businessType === 'restaurant' ? 'restaurant' : 'retail',
+                                  shopSlug: shop.slug,
+                                  shopName: shop.name,
+                                  phone: shop.phoneWhatsApp || '',
+                                })
+                              }
+                              className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 cursor-pointer"
+                              aria-label={`View setup and printer steps for ${shop.name}`}
+                            >
+                              <BookOpen className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={resendingWelcomeId === shop.id}
+                              onClick={async () => {
+                                if (!onResendWelcomeEmail) return;
+                                setResendingWelcomeId(shop.id);
+                                try {
+                                  await onResendWelcomeEmail(shop);
+                                } finally {
+                                  setResendingWelcomeId(null);
+                                }
+                              }}
+                              className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 cursor-pointer disabled:opacity-50"
+                              aria-label={`Resend welcome email for ${shop.name}`}
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                            </button>
+                            {shop.isBanned ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateShop({
+                                    ...shop,
+                                    isBanned: false,
+                                    banReason: '',
+                                    status: 'active',
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-[#ECFDF5] px-2 py-1.5 text-[11px] font-bold text-[#0C831F] cursor-pointer"
+                              >
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                                Unban
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setBanStoreTarget(shop);
+                                  setBanStoreReason(shop.banReason || '');
+                                  setBanStoreError('');
+                                }}
+                                className="inline-flex items-center justify-center rounded-md border border-red-200 bg-red-50 p-1.5 text-red-700 cursor-pointer"
+                                aria-label={`Ban ${shop.name}`}
+                              >
+                                <Ban className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => toggleStatus(shop)}
+                              className={`inline-flex items-center justify-center rounded-md border px-2 py-1.5 text-xs font-semibold cursor-pointer ${
+                                shop.status === 'active'
+                                  ? 'border-amber-200 bg-amber-50 text-amber-800'
+                                  : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                              }`}
+                              aria-label={`${shop.status === 'active' ? 'Pause' : 'Activate'} ${shop.name}`}
+                            >
+                              {shop.status === 'active' ? (
+                                <Pause className="w-3.5 h-3.5" />
+                              ) : (
+                                <Play className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(shop.id)}
+                              className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-500 hover:text-red-700 hover:border-red-200 cursor-pointer"
+                              aria-label={`Delete Store ${shop.name}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Desktop Table View */}
+                <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">

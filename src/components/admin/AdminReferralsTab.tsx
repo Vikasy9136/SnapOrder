@@ -378,11 +378,140 @@ export const AdminReferralsTab: React.FC<AdminReferralsTabProps> = ({
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px]">
-                  <tr>
-                    <th className="px-4 py-3 font-bold">Referrer → Joined</th>
+            <>
+              <div className="md:hidden divide-y divide-slate-100">
+                {filteredReferrals.map((row) => {
+                  const referrer = shopById.get(row.referrerStoreId);
+                  const referee = shopById.get(row.refereeStoreId);
+                  const badge = getReferralStatusMeta(row.status);
+                  return (
+                    <div key={row.id} className="p-4 space-y-2.5 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900">
+                            {referrer?.name || 'Unknown Store'}{' '}
+                            <span className="text-slate-400 font-normal">→</span>{' '}
+                            {referee?.name || 'New Store'}
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            {new Date(row.createdAt).toLocaleDateString('en-IN', {
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                            })}
+                            {row.adminNote ? ` · Note: ${row.adminNote}` : ''}
+                          </div>
+                        </div>
+                        <span
+                          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold shrink-0 ${badge.className}`}
+                        >
+                          {badge.label}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-100 rounded-lg px-2.5 py-2">
+                        <div>
+                          <div className="text-[10px] font-semibold text-slate-400 uppercase">Code</div>
+                          <div className="font-mono font-bold text-slate-800">{row.referralCodeUsed}</div>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-[10px] font-semibold text-slate-400 uppercase capitalize">
+                            {row.rewardType} Reward
+                          </div>
+                          <div className="font-mono font-bold text-slate-900">
+                            {formatReferralRewardValue(row.referrerRewardAmount, settings.rewardUnit)}
+                            <span className="text-[10px] font-normal text-slate-500">
+                              {' '}
+                              (referee {formatReferralRewardValue(row.refereeRewardAmount, settings.rewardUnit)})
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {row.status === 'pending' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActionTarget({
+                                row,
+                                status: 'eligible',
+                                rewardType: row.rewardType,
+                                label: 'Approve as Eligible',
+                              });
+                              setAdminNote(row.adminNote || '');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 text-sky-800 px-2.5 py-1.5 text-[11px] font-bold cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3 h-3" />
+                            Approve
+                          </button>
+                        )}
+                        {row.status !== 'paid' && row.status !== 'rejected' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActionTarget({
+                                row,
+                                status: 'paid',
+                                rewardType: 'cashback',
+                                label: 'Mark Cashback Paid',
+                              });
+                              setAdminNote(row.adminNote || '');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 px-2.5 py-1.5 text-[11px] font-bold cursor-pointer"
+                          >
+                            <Wallet className="w-3 h-3" />
+                            Cashback Paid
+                          </button>
+                        )}
+                        {row.status !== 'applied_discount' && row.status !== 'rejected' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActionTarget({
+                                row,
+                                status: 'applied_discount',
+                                rewardType: 'discount',
+                                label: 'Apply Subscription Discount',
+                              });
+                              setAdminNote(row.adminNote || '');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 text-violet-800 px-2.5 py-1.5 text-[11px] font-bold cursor-pointer"
+                          >
+                            <Tag className="w-3 h-3" />
+                            Discount
+                          </button>
+                        )}
+                        {row.status !== 'rejected' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActionTarget({
+                                row,
+                                status: 'rejected',
+                                rewardType: row.rewardType,
+                                label: 'Reject Referral',
+                              });
+                              setAdminNote(row.adminNote || '');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 text-red-700 px-2.5 py-1.5 text-[11px] font-bold cursor-pointer"
+                          >
+                            <XCircle className="w-3 h-3" />
+                            Reject
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px]">
+                    <tr>
+                      <th className="px-4 py-3 font-bold">Referrer → Joined</th>
                     <th className="px-3 py-3 font-bold">Code</th>
                     <th className="px-3 py-3 font-bold">Reward</th>
                     <th className="px-3 py-3 font-bold">Status</th>
@@ -510,7 +639,8 @@ export const AdminReferralsTab: React.FC<AdminReferralsTabProps> = ({
                   })}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </>
           )}
         </div>
       )}

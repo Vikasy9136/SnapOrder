@@ -862,8 +862,145 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
           />
         </div>
 
-        {/* Inventory Table (batch metadata stays strictly here for internal tracking) */}
-        <div className="overflow-x-auto border border-slate-200 rounded-xl">
+        {/* Inventory — Mobile Cards + Desktop Table */}
+        <div className="md:hidden divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden bg-white">
+          {filtered.length === 0 ? (
+            <div className="py-10 px-4 text-center text-sm text-slate-500">
+              No QR codes found. Generate a new batch above to get started.
+            </div>
+          ) : (
+            filtered.map((item) => (
+              <div key={item.id} className="p-3.5 space-y-2.5">
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-10 h-10 rounded border border-slate-200 bg-white p-0.5 shrink-0">
+                      <QRCodeImage
+                        value={buildQrRedirectUrl(item.code, siteBaseUrl)}
+                        size={36}
+                        alt={item.code}
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-mono font-bold tracking-wide text-sm text-slate-900 truncate">
+                        {item.code}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void copyUrl(item.code)}
+                        className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-[#FF6B00] cursor-pointer"
+                      >
+                        <Copy className="w-3 h-3" aria-hidden="true" />
+                        /q/{item.code}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="shrink-0">
+                    {item.status === 'active' && (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-bold text-[#0C831F]">
+                        <CheckCircle2 className="w-3 h-3" aria-hidden="true" /> Active
+                      </span>
+                    )}
+                    {item.status === 'unassigned' && (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-[#FFF5EB] border border-[#FED7AA] px-2 py-0.5 text-[11px] font-bold text-[#C2410C]">
+                        Unassigned
+                      </span>
+                    )}
+                    {item.status === 'blocked' && (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-rose-50 border border-rose-200 px-2 py-0.5 text-[11px] font-bold text-rose-700">
+                        <Ban className="w-3 h-3" aria-hidden="true" /> Blocked
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-slate-50 border border-slate-100 rounded-lg px-2.5 py-2">
+                  <div className="min-w-0">
+                    {item.storeName ? (
+                      <>
+                        <div className="font-semibold text-slate-900 truncate">{item.storeName}</div>
+                        <div className="font-mono text-slate-500 truncate">
+                          /{item.storeSlug}
+                          {item.tableNumber ? ` · ${item.tableNumber}` : ''}
+                        </div>
+                      </>
+                    ) : (
+                      <span className="text-slate-400">Not linked to a store</span>
+                    )}
+                  </div>
+                  {item.batchName && (
+                    <span className="rounded bg-white border border-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-600 shrink-0">
+                      {item.batchName}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      item.status === 'unassigned'
+                        ? openLinkModal(item.code)
+                        : openEditModal(item)
+                    }
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer"
+                  >
+                    <Link2 className="w-3 h-3 text-[#FF6B00]" aria-hidden="true" />
+                    {item.status === 'active' ? 'Edit / Reassign' : 'Link QR'}
+                  </button>
+                  {item.status === 'active' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleQuickAction(item, 'unlink')}
+                      title="Unlink back to Unassigned"
+                      className="p-1.5 rounded-md border border-amber-200 bg-amber-50 text-amber-800 cursor-pointer"
+                    >
+                      <Unlink className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                  {item.status !== 'blocked' ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleQuickAction(item, 'block')}
+                      title="Block QR code"
+                      className="p-1.5 rounded-md border border-rose-200 bg-rose-50 text-rose-700 cursor-pointer"
+                    >
+                      <Ban className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void handleQuickAction(item, 'unblock')}
+                      className="px-2 py-1 rounded-md border border-emerald-200 bg-emerald-50 text-[#0C831F] text-[11px] font-semibold cursor-pointer"
+                    >
+                      Restore
+                    </button>
+                  )}
+                  <a
+                    href={buildQrRedirectUrl(item.code, siteBaseUrl)}
+                    target="_blank"
+                    rel="noreferrer"
+                    title="Open /q/:code link"
+                    className="p-1.5 rounded-md border border-slate-200 text-slate-500"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                  </a>
+                  {item.status !== 'active' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleQuickAction(item, 'delete')}
+                      title="Delete QR code"
+                      className="p-1.5 rounded-md border border-slate-200 text-slate-400 hover:text-rose-600 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto border border-slate-200 rounded-xl">
           <table className="w-full text-left border-collapse text-xs sm:text-sm">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">

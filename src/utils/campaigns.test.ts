@@ -4,6 +4,7 @@ import {
   computeCampaignBillingSummary,
   getActiveCampaigns,
   getDefaultQRDesign,
+  resolveQRDesignForShop,
 } from './campaigns';
 import type { Campaign } from '../types';
 
@@ -109,6 +110,62 @@ test('computeCampaignBillingSummary calculates collected, pending, and subscript
 test('getDefaultQRDesign returns restaurant vs retail copy cleanly', () => {
   const rest = getDefaultQRDesign({ name: 'Spice Hub', themeColor: '#C83E2B', businessType: 'restaurant' });
   assert.equal(rest.headerText, 'SCAN FOR LIVE MENU');
+  assert.equal(rest.logoStyle, 'icon');
   const retail = getDefaultQRDesign({ name: 'Sharma Kirana', themeColor: '#0C831F', businessType: 'retail' });
   assert.equal(retail.headerText, 'SCAN TO ORDER FRESH');
+  assert.equal(retail.logoStyle, 'icon');
+});
+
+test('resolveQRDesignForShop syncs dynamic store logo above and inside QR code', () => {
+  const logoUrl = 'https://cdn.example.com/spice-hub-logo.png';
+  const withLogo = getDefaultQRDesign({
+    name: 'Spice Hub',
+    themeColor: '#C83E2B',
+    businessType: 'restaurant',
+    themeConfig: { logoUrl },
+  });
+  assert.equal(withLogo.logoStyle, 'image');
+  assert.equal(withLogo.logoImageUrl, logoUrl);
+  assert.equal(withLogo.showCenterLogo, true);
+
+  // Saved icon-only design without a custom QR logo inherits the live store logo
+  const resolved = resolveQRDesignForShop({
+    name: 'Spice Hub',
+    themeColor: '#C83E2B',
+    businessType: 'restaurant',
+    themeConfig: { logoUrl },
+    qrDesign: {
+      ...getDefaultQRDesign({ name: 'Spice Hub', themeColor: '#C83E2B', businessType: 'restaurant' }),
+      logoStyle: 'icon',
+      logoImageUrl: undefined,
+    },
+  });
+  assert.equal(resolved.logoStyle, 'image');
+  assert.equal(resolved.logoImageUrl, logoUrl);
+
+  // Explicit custom QR image or monogram choice is preserved
+  const customImg = resolveQRDesignForShop({
+    name: 'Spice Hub',
+    themeColor: '#C83E2B',
+    businessType: 'restaurant',
+    themeConfig: { logoUrl },
+    qrDesign: {
+      ...withLogo,
+      logoImageUrl: 'https://cdn.example.com/custom-qr-logo.png',
+    },
+  });
+  assert.equal(customImg.logoImageUrl, 'https://cdn.example.com/custom-qr-logo.png');
+
+  const monogram = resolveQRDesignForShop({
+    name: 'Spice Hub',
+    themeColor: '#C83E2B',
+    businessType: 'restaurant',
+    themeConfig: { logoUrl },
+    qrDesign: {
+      ...withLogo,
+      logoStyle: 'monogram',
+      logoImageUrl: undefined,
+    },
+  });
+  assert.equal(monogram.logoStyle, 'monogram');
 });

@@ -953,9 +953,162 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
         ))}
       </div>
 
-      {/* Products & Quick Inventory Table */}
+      {/* Products & Quick Inventory — Mobile Cards + Desktop Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile Card View */}
+        <div className="md:hidden divide-y divide-slate-100">
+          {filtered.length === 0 ? (
+            <div className="py-10 px-4 text-center text-sm text-slate-500">
+              No items match the selected stock or category filter.
+            </div>
+          ) : (
+            filtered.map((product) => {
+              const status = getStockStatus(product);
+              const isBusy = busyStockId === product.id;
+              const badgeClass =
+                status.kind === 'out_of_stock'
+                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                  : status.kind === 'low_stock'
+                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                    : 'bg-emerald-50 text-[#0C831F] border-emerald-200';
+              const priceRange = getProductPriceRange(product);
+              return (
+                <div key={product.id} className="p-3.5 space-y-2.5">
+                  <div className="flex items-start gap-3">
+                    <div className="w-12 h-12 rounded-lg overflow-hidden border border-slate-200 shrink-0 bg-slate-50">
+                      <ProductImage
+                        src={product.imageUrl}
+                        alt={product.name}
+                        category={product.category}
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            {shop.businessType === 'restaurant' && (
+                              <DietaryMark dietary={product.dietary} />
+                            )}
+                            <span className="font-semibold text-sm text-slate-900 truncate">
+                              {product.name}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                            {product.category} ·{' '}
+                            {hasProductVariants(product)
+                              ? `${product.variants!.length} variants: ${product.variants!.map((v) => v.label).join(', ')}`
+                              : product.unit}
+                          </div>
+                        </div>
+                        <div className="font-mono tabular-nums text-xs font-bold text-slate-900 shrink-0">
+                          {priceRange.hasRange
+                            ? `${formatINR(priceRange.min)}–${formatINR(priceRange.max)}`
+                            : formatINR(priceRange.min)}
+                        </div>
+                      </div>
+
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateProduct({
+                              ...product,
+                              inStock: !product.inStock,
+                              isAvailable: !product.inStock,
+                            })
+                          }
+                          title="Click to toggle storefront availability"
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold border cursor-pointer ${badgeClass}`}
+                        >
+                          {status.kind === 'low_stock' && (
+                            <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                          )}
+                          {status.label}
+                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEdit(product)}
+                            className="p-1.5 rounded-md border border-slate-200 text-slate-600 cursor-pointer"
+                            aria-label={`Edit ${product.name}`}
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteProduct(product.id)}
+                            className="p-1.5 rounded-md border border-slate-200 text-slate-500 hover:text-red-600 hover:border-red-200 cursor-pointer"
+                            aria-label={`Delete ${product.name}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 1-Tap Quick Stock Bar */}
+                  <div className="flex flex-wrap items-center gap-1.5 pl-15">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() =>
+                        void handleQuickStockChange(
+                          product,
+                          -1,
+                          'offline_sale',
+                          'Quick -1 walk-in sale'
+                        )
+                      }
+                      className="inline-flex items-center gap-0.5 rounded-md border border-orange-200 bg-orange-50 px-2.5 py-1 text-[11px] font-semibold text-[#C2410C] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                    >
+                      {isBusy ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Minus className="w-3 h-3" aria-hidden="true" />
+                      )}
+                      -1 Offline
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() =>
+                        setBulkModal({
+                          product,
+                          mode: 'offline_sale',
+                          qty: '5',
+                          note: '',
+                        })
+                      }
+                      className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                    >
+                      - Qty
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() =>
+                        setBulkModal({
+                          product,
+                          mode: 'restock',
+                          qty: '10',
+                          note: '',
+                        })
+                      }
+                      className="inline-flex items-center gap-0.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-[#0C831F] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                    >
+                      <Plus className="w-3 h-3" aria-hidden="true" />
+                      Add Stock
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop Table View */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">

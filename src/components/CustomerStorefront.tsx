@@ -38,7 +38,7 @@ import type {
   Shop,
   StoreBanner,
 } from '../types';
-import { getDefaultQRDesign } from '../utils/campaigns';
+import { resolveQRDesignForShop } from '../utils/campaigns';
 import {
   calculateDelivery,
   calculateLoyalty,
@@ -3521,11 +3521,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                     : 'Scan to Order Online'
               }
               upiId={shop.upiId}
-              design={
-                shop.qrDesign
-                  ? { ...getDefaultQRDesign(shop), ...shop.qrDesign }
-                  : getDefaultQRDesign(shop)
-              }
+              design={resolveQRDesignForShop(shop)}
               size={180}
               downloadName={`${shop.slug}${isTableLocked ? `-table-${activeTableFromQr}` : ''}-qr.png`}
             />

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertCircle, CalendarClock, Check, Clock, Copy, Loader2, LocateFixed, MapPin, MessageCircle, Play, Plus, Printer, RotateCcw, Share2, Trash2, Upload, Volume2, VolumeX } from 'lucide-react';
 import { uploadMediaFile } from '../../lib/mediaUpload';
 import { isSupabaseConfigured } from '../../lib/supabase';
@@ -19,7 +19,7 @@ import type {
   QRPatternStyle,
   Shop,
 } from '../../types';
-import { getDefaultQRDesign } from '../../utils/campaigns';
+import { getDefaultQRDesign, resolveQRDesignForShop } from '../../utils/campaigns';
 import {
   buildOfferWhatsAppMessage,
   buildWhatsAppLink,
@@ -549,14 +549,20 @@ export const QRGeneratorTab: React.FC<{
   const [customLabelsInput, setCustomLabelsInput] = useState(() =>
     formatCustomTableLabels(shop.tableLabels)
   );
-  const [design, setDesign] = useState<QRDesignConfig>(() => {
-    const base = getDefaultQRDesign(shop);
-    return shop.qrDesign ? { ...base, ...shop.qrDesign } : base;
-  });
+  const dynamicLogoUrl = shop.themeConfig?.logoUrl?.trim() || undefined;
+  const [design, setDesign] = useState<QRDesignConfig>(() => resolveQRDesignForShop(shop));
   const [saved, setSaved] = useState(false);
   const [logoError, setLogoError] = useState<string | null>(null);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const MAX_LOGO_BYTES = 500 * 1024;
+
+  // Keep QR Studio preview synced when switching stores or when the store logo updates
+  useEffect(() => {
+    setDesign(resolveQRDesignForShop(shop));
+    setTables(tableOrderingEnabled ? Math.max(1, shop.tableCount || 6) : 0);
+    setCustomLabelsInput(formatCustomTableLabels(shop.tableLabels));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shop.id, dynamicLogoUrl]);
 
   const parsedCustomLabels = tableOrderingEnabled
     ? parseCustomTableLabels(customLabelsInput)
@@ -685,9 +691,9 @@ export const QRGeneratorTab: React.FC<{
   ];
 
   const logoModes: Array<{ id: QRLogoStyle; label: string }> = [
+    { id: 'image', label: dynamicLogoUrl ? 'Store Logo' : 'Upload Logo' },
     { id: 'icon', label: 'Shop Icon' },
     { id: 'monogram', label: 'Monogram' },
-    { id: 'image', label: 'Upload Logo' },
   ];
 
   return (
@@ -784,16 +790,31 @@ export const QRGeneratorTab: React.FC<{
             </div>
           </div>
 
-          {/* Shop Logo / Emblem Above QR */}
+          {/* Shop Logo / Emblem Above & Inside QR */}
           <div className="space-y-3 pt-1 border-t border-slate-100">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2">
-              <div className="text-xs font-bold text-slate-800">Shop Logo &amp; Emblem (Above QR)</div>
-              <div className="inline-flex p-1 bg-slate-100 rounded-lg gap-1 self-start">
+              <div>
+                <div className="text-xs font-bold text-slate-800">
+                  Shop Logo &amp; Emblem (Above &amp; Inside QR)
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Updates both the standee medallion above and the icon inside the QR code.
+                </p>
+              </div>
+              <div className="inline-flex p-1 bg-slate-100 rounded-lg gap-1 self-start shrink-0">
                 {logoModes.map((mode) => (
                   <button
                     key={mode.id}
                     type="button"
-                    onClick={() => setDesign((p) => ({ ...p, logoStyle: mode.id }))}
+                    onClick={() =>
+                      setDesign((p) => ({
+                        ...p,
+                        logoStyle: mode.id,
+                        logoImageUrl:
+                          mode.id === 'image' ? p.logoImageUrl || dynamicLogoUrl : p.logoImageUrl,
+                        showCenterLogo: mode.id === 'image' ? true : p.showCenterLogo,
+                      }))
+                    }
                     className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                       (design.logoStyle || 'icon') === mode.id
                         ? 'bg-white text-slate-900 shadow-sm'
@@ -830,7 +851,46 @@ export const QRGeneratorTab: React.FC<{
             )}
 
             {design.logoStyle === 'image' && (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
+                {dynamicLogoUrl && (
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-emerald-200 bg-[#ECFDF5] px-3 py-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <img
+                        src={dynamicLogoUrl}
+                        alt={`${shop.name} store logo`}
+                        className="w-9 h-9 rounded-full object-cover border border-white shadow-sm shrink-0 bg-white"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#065F46] truncate">
+                          {design.logoImageUrl === dynamicLogoUrl
+                            ? 'Using your live Store Logo'
+                            : 'Dynamic Store Logo available'}
+                        </div>
+                        <div className="text-[11px] text-[#047857] truncate">
+                          Shown above and inside the center of every QR code.
+                        </div>
+                      </div>
+                    </div>
+                    {design.logoImageUrl !== dynamicLogoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLogoError(null);
+                          setDesign((p) => ({
+                            ...p,
+                            logoStyle: 'image',
+                            logoImageUrl: dynamicLogoUrl,
+                            showCenterLogo: true,
+                          }));
+                        }}
+                        className="rounded-lg bg-[#0C831F] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#096918] whitespace-nowrap cursor-pointer"
+                      >
+                        Use Store Logo
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 <div className="flex flex-wrap items-center gap-3">
                   <label className="inline-flex items-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer">
                     {uploadingLogo ? (
@@ -838,7 +898,11 @@ export const QRGeneratorTab: React.FC<{
                     ) : (
                       <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                     )}
-                    {uploadingLogo ? 'Uploading logo...' : 'Choose Logo Image (max 500KB)'}
+                    {uploadingLogo
+                      ? 'Uploading logo...'
+                      : dynamicLogoUrl
+                        ? 'Upload Custom QR Logo (max 500KB)'
+                        : 'Choose Logo Image (max 500KB)'}
                     <input
                       type="file"
                       accept="image/*"
@@ -847,22 +911,26 @@ export const QRGeneratorTab: React.FC<{
                       className="sr-only"
                     />
                   </label>
-                  {design.logoImageUrl && (
+                  {design.logoImageUrl && design.logoImageUrl !== dynamicLogoUrl && (
                     <div className="flex items-center gap-2 text-xs text-slate-600">
                       <img
                         src={design.logoImageUrl}
-                        alt="Uploaded logo preview"
+                        alt="Uploaded QR logo preview"
                         className="w-8 h-8 rounded-full object-cover border border-slate-200"
                       />
                       <button
                         type="button"
                         onClick={() => {
                           setLogoError(null);
-                          setDesign((p) => ({ ...p, logoImageUrl: undefined, logoStyle: 'icon' }));
+                          setDesign((p) => ({
+                            ...p,
+                            logoImageUrl: dynamicLogoUrl,
+                            logoStyle: dynamicLogoUrl ? 'image' : 'icon',
+                          }));
                         }}
                         className="text-red-600 hover:underline font-medium cursor-pointer"
                       >
-                        Remove
+                        {dynamicLogoUrl ? 'Use Store Logo Instead' : 'Remove'}
                       </button>
                     </div>
                   )}
@@ -1053,7 +1121,7 @@ export const QRGeneratorTab: React.FC<{
                 onChange={(e) => setDesign((p) => ({ ...p, showCenterLogo: e.target.checked }))}
                 className="w-3.5 h-3.5 accent-[#FF6B00]"
               />
-              Center Emblem
+              Center Logo / Icon
             </label>
             <label className="flex items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-2 text-[11px] font-semibold text-slate-800 cursor-pointer hover:bg-slate-50">
               <input

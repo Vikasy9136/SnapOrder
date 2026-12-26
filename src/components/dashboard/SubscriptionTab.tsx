@@ -585,54 +585,95 @@ export const SubscriptionTab: React.FC<SubscriptionTabProps> = ({
             No subscription invoices recorded for {shop.name} yet.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 font-semibold">
-                  <th className="px-5 py-3">Date</th>
-                  <th className="px-5 py-3">Plan</th>
-                  <th className="px-5 py-3">Reference</th>
-                  <th className="px-5 py-3">Status</th>
-                  <th className="px-5 py-3 text-right">Amount</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {shopInvoices.map((inv) => (
-                  <tr key={inv.id} className="hover:bg-slate-50/70">
-                    <td className="px-5 py-3 font-mono tabular-nums text-slate-600 whitespace-nowrap">
+          <>
+            <div className="md:hidden divide-y divide-slate-100">
+              {shopInvoices.map((inv) => (
+                <div key={`m-${inv.id}`} className="p-4 space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-slate-900 truncate">{inv.planName}</div>
+                      <div className="text-[11px] font-mono text-slate-500 truncate">
+                        {inv.razorpayPaymentId || inv.id}
+                      </div>
+                    </div>
+                    <div className="text-right font-mono font-bold text-sm tabular-nums text-slate-900 shrink-0">
+                      {formatINR(inv.amountInr)}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-mono text-[11px] text-slate-500 tabular-nums">
                       {new Date(inv.createdAt).toLocaleDateString('en-IN', {
                         day: '2-digit',
                         month: 'short',
                         year: 'numeric',
                       })}
-                    </td>
-                    <td className="px-5 py-3 font-semibold text-slate-900">{inv.planName}</td>
-                    <td className="px-5 py-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">
-                      {inv.razorpayPaymentId || inv.id}
-                    </td>
-                    <td className="px-5 py-3 whitespace-nowrap">
-                      <span
-                        className={`font-semibold capitalize ${
-                          inv.status === 'paid'
-                            ? 'text-[#0C831F]'
-                            : inv.status === 'simulated'
-                              ? 'text-amber-700'
-                              : inv.status === 'failed'
-                                ? 'text-red-700'
-                                : 'text-slate-600'
-                        }`}
-                      >
-                        {inv.status === 'simulated' ? 'Sandbox Paid' : inv.status}
-                      </span>
-                    </td>
-                    <td className="px-5 py-3 text-right font-mono font-bold tabular-nums text-slate-900 whitespace-nowrap">
-                      {formatINR(inv.amountInr)}
-                    </td>
+                    </span>
+                    <span
+                      className={`font-semibold capitalize ${
+                        inv.status === 'paid'
+                          ? 'text-[#0C831F]'
+                          : inv.status === 'simulated'
+                            ? 'text-amber-700'
+                            : inv.status === 'failed'
+                              ? 'text-red-700'
+                              : 'text-slate-600'
+                      }`}
+                    >
+                      {inv.status === 'simulated' ? 'Sandbox Paid' : inv.status}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 font-semibold">
+                    <th className="px-5 py-3">Date</th>
+                    <th className="px-5 py-3">Plan</th>
+                    <th className="px-5 py-3">Reference</th>
+                    <th className="px-5 py-3">Status</th>
+                    <th className="px-5 py-3 text-right">Amount</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {shopInvoices.map((inv) => (
+                    <tr key={inv.id} className="hover:bg-slate-50/70">
+                      <td className="px-5 py-3 font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                        {new Date(inv.createdAt).toLocaleDateString('en-IN', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                        })}
+                      </td>
+                      <td className="px-5 py-3 font-semibold text-slate-900">{inv.planName}</td>
+                      <td className="px-5 py-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                        {inv.razorpayPaymentId || inv.id}
+                      </td>
+                      <td className="px-5 py-3 whitespace-nowrap">
+                        <span
+                          className={`font-semibold capitalize ${
+                            inv.status === 'paid'
+                              ? 'text-[#0C831F]'
+                              : inv.status === 'simulated'
+                                ? 'text-amber-700'
+                                : inv.status === 'failed'
+                                  ? 'text-red-700'
+                                  : 'text-slate-600'
+                          }`}
+                        >
+                          {inv.status === 'simulated' ? 'Sandbox Paid' : inv.status}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3 text-right font-mono font-bold tabular-nums text-slate-900 whitespace-nowrap">
+                        {formatINR(inv.amountInr)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
 

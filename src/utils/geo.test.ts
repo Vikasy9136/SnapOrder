@@ -3,6 +3,7 @@ import test from 'node:test';
 import type { Product, Shop } from '../types';
 import {
   doesShopDeliverToLocation,
+  filterShopsByLocationRadius,
   findNearbyMatchingProducts,
   formatDistanceLabel,
   getDistanceKm,
@@ -110,3 +111,47 @@ test('findNearbyMatchingProducts matches normalized names and ranks nearest in-s
   assert.equal(matches[0].shop.id, 'near');
   assert.equal(matches[1].shop.id, 'far');
 });
+
+test('doesShopDeliverToLocation matches area/city/address bidirectionally when GPS is absent', () => {
+  const shop = baseShop({
+    id: 'noida-1',
+    slug: 'noida-1',
+    area: 'Sector 62',
+    city: 'Noida',
+    address: 'Block B, Sector 62, Near Metro Station, Noida',
+  });
+
+  assert.equal(
+    doesShopDeliverToLocation(shop, { area: 'Sector 62', label: 'Sector 62', updatedAt: '' }),
+    true
+  );
+  assert.equal(
+    doesShopDeliverToLocation(shop, { area: 'Metro Station', city: 'Noida', label: 'Metro Station, Noida', updatedAt: '' }),
+    true
+  );
+  assert.equal(
+    doesShopDeliverToLocation(shop, { area: 'Sector 62, Noida', label: 'Sector 62, Noida', updatedAt: '' }),
+    true
+  );
+});
+
+test('filterShopsByLocationRadius buckets matched, outsideRadius, and unlocated stores cleanly', () => {
+  const userLoc = { latitude: 12.9716, longitude: 77.5946, area: 'MG Road', label: 'MG Road', updatedAt: '' };
+  const sNear = baseShop({ id: 'near', slug: 'near', name: 'Near', latitude: 12.98, longitude: 77.5946 });
+  const sFar = baseShop({ id: 'far', slug: 'far', name: 'Far', latitude: 13.06, longitude: 77.5946 });
+  const sAreaMatch = baseShop({ id: 'area', slug: 'area', name: 'Area Match', area: 'MG Road' });
+  const sNoGps = baseShop({ id: 'nogps', slug: 'nogps', name: 'Other Area', area: 'Whitefield' });
+
+  const sorted = sortShopsByDistance([sNear, sFar, sAreaMatch, sNoGps], userLoc);
+  const buckets = filterShopsByLocationRadius(sorted, 5, userLoc);
+
+  assert.deepEqual(buckets.matched.map((x) => x.shop.id), ['near', 'area']);
+  assert.deepEqual(buckets.outsideRadius.map((x) => x.shop.id), ['far']);
+  assert.deepEqual(buckets.unlocated.map((x) => x.shop.id), ['nogps']);
+
+  const allBucket = filterShopsByLocationRadius(sorted, 'all', userLoc);
+  assert.equal(allBucket.matched.length, 4);
+  assert.equal(allBucket.outsideRadius.length, 0);
+  assert.equal(allBucket.unlocated.length, 0);
+});
+

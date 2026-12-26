@@ -82,7 +82,8 @@ export function getShopDistanceKm(
 }
 
 export function doesShopDeliverToLocation(
-  shop: Pick<Shop, 'latitude' | 'longitude' | 'deliveryRadiusKm' | 'pincode' | 'area' | 'city'>,
+  shop: Pick<Shop, 'latitude' | 'longitude' | 'deliveryRadiusKm' | 'pincode' | 'area' | 'city'> &
+    Partial<Pick<Shop, 'address'>>,
   location?: CustomerLocation | null,
   precomputedDistanceKm?: number | null
 ): boolean | null {
@@ -100,18 +101,36 @@ export function doesShopDeliverToLocation(
     return dist <= radius;
   }
 
-  // Soft fallback match by pincode, area, or city text when GPS coordinates aren't set
+  // Soft fallback match by pincode, area, city, or address text when GPS coordinates aren't set
   const locPin = (location.pincode || '').trim();
   const shopPin = (shop.pincode || '').trim();
   if (locPin && shopPin) {
     return locPin === shopPin;
   }
 
-  const locArea = (location.area || '').trim().toLowerCase();
-  const shopArea = (shop.area || '').trim().toLowerCase();
-  const shopCity = (shop.city || '').trim().toLowerCase();
-  if (locArea && (shopArea.includes(locArea) || shopCity.includes(locArea))) {
-    return true;
+  const locTerms = [location.area, location.city, location.label]
+    .map((v) => (v || '').trim().toLowerCase())
+    .flatMap((v) => v.split(/[,/|-]+/).map((part) => part.trim()))
+    .filter((v) => v.length >= 3 && !v.startsWith('pin ') && v !== 'current location' && v !== 'saved location');
+
+  const shopHaystack = [shop.area, shop.city, shop.address]
+    .map((v) => (v || '').trim().toLowerCase())
+    .filter(Boolean)
+    .join(' ');
+
+  if (locTerms.length > 0 && shopHaystack) {
+    for (const term of locTerms) {
+      if (shopHaystack.includes(term)) {
+        return true;
+      }
+    }
+    const shopArea = (shop.area || '').trim().toLowerCase();
+    const shopCity = (shop.city || '').trim().toLowerCase();
+    for (const term of locTerms) {
+      if ((shopArea.length >= 3 && term.includes(shopArea)) || (shopCity.length >= 3 && term.includes(shopCity))) {
+        return true;
+      }
+    }
   }
 
   return null;
@@ -145,6 +164,135 @@ export function sortShopsByDistance(
     if (b.deliversHere === true && a.deliversHere !== true) return 1;
     return a.shop.name.localeCompare(b.shop.name);
   });
+}
+
+export interface RadiusBucketResult<T extends ShopWithDistance = ShopWithDistance> {
+  matched: T[];
+  outsideRadius: T[];
+  unlocated: T[];
+}
+
+/**
+ * Splits distance-enriched stores into radius matches, beyond-radius stores,
+ * and stores that haven't configured GPS coordinates or matching area text yet.
+ */
+export function filterShopsByLocationRadius<T extends ShopWithDistance>(
+  entries: T[],
+  radiusKm: number | 'all',
+  location?: CustomerLocation | null
+): RadiusBucketResult<T> {
+  if (radiusKm === 'all' || !location) {
+    return { matched: entries, outsideRadius: [], unlocated: [] };
+  }
+
+  const matched: T[] = [];
+  const outsideRadius: T[] = [];
+  const unlocated: T[] = [];
+
+  for (const entry of entries) {
+    if (entry.distanceKm !== null) {
+      if (entry.distanceKm <= radiusKm) {
+        matched.push(entry);
+      } else {
+        outsideRadius.push(entry);
+      }
+    } else if (entry.deliversHere === true) {
+      matched.push(entry);
+    } else {
+      unlocated.push(entry);
+    }
+  }
+
+  return { matched, outsideRadius, unlocated };
+}
+
+/**
+ * Free zero-key OpenStreetMap Nominatim reverse lookup to turn GPS coords into Area/City.
+ * Fails silently with null if offline or rate-limited.
+ */
+export async function reverseGeocodeCoords(
+  lat: number,
+  lng: number
+): Promise<{ area?: string; city?: string; pincode?: string } | null> {
+  if (!hasValidCoords(lat, lng) || typeof fetch !== 'function') return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(String(lat))}&lon=${encodeURIComponent(String(lng))}&zoom=16&addressdetails=1`,
+      { signal: controller.signal, headers: { Accept: 'application/json' } }
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      address?: Record<string, string | undefined>;
+    };
+    const addr = data?.address;
+    if (!addr) return null;
+    const area =
+      addr.suburb ||
+      addr.neighbourhood ||
+      addr.quarter ||
+      addr.road ||
+      addr.village ||
+      addr.town;
+    const city = addr.city || addr.state_district || addr.county || addr.town;
+    const rawPin = (addr.postcode || '').replace(/\D/g, '').slice(0, 6);
+    return {
+      area: area || undefined,
+      city: city && city !== area ? city : undefined,
+      pincode: isValidIndianPincode(rawPin) ? rawPin : undefined,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Free zero-key OpenStreetMap Nominatim forward lookup for manual Area/City/Pincode inputs.
+ * Resolves real lat/lng so distance chips (Within 2/5/10/25 km) work even without browser GPS.
+ */
+export async function geocodeLocationQuery(params: {
+  area?: string;
+  city?: string;
+  pincode?: string;
+}): Promise<{ latitude: number; longitude: number; area?: string; city?: string; pincode?: string } | null> {
+  const parts = [params.area?.trim(), params.city?.trim(), params.pincode?.trim(), 'India'].filter(Boolean);
+  if (parts.length <= 1 || typeof fetch !== 'function') return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const q = parts.join(', ');
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=in&addressdetails=1&q=${encodeURIComponent(q)}`,
+      { signal: controller.signal, headers: { Accept: 'application/json' } }
+    );
+    if (!res.ok) return null;
+    const rows = (await res.json()) as Array<{
+      lat?: string;
+      lon?: string;
+      address?: Record<string, string | undefined>;
+    }>;
+    const first = rows?.[0];
+    if (!first) return null;
+    const lat = Number(first.lat);
+    const lng = Number(first.lon);
+    if (!hasValidCoords(lat, lng)) return null;
+    const addr = first.address || {};
+    const rawPin = (addr.postcode || params.pincode || '').replace(/\D/g, '').slice(0, 6);
+    return {
+      latitude: Number(lat.toFixed(6)),
+      longitude: Number(lng.toFixed(6)),
+      area: params.area?.trim() || addr.suburb || addr.neighbourhood || addr.town || undefined,
+      city: params.city?.trim() || addr.city || addr.state_district || addr.county || undefined,
+      pincode: isValidIndianPincode(rawPin) ? rawPin : undefined,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

@@ -161,7 +161,49 @@ export const AdminSupportDeskTab: React.FC<AdminSupportDeskTabProps> = ({
             <History className="w-4 h-4 text-[#FF6B00]" aria-hidden="true" />
             <h2 className="text-sm font-bold text-slate-900">Store Email Change Audit Log</h2>
           </div>
-          <div className="overflow-x-auto">
+          <div className="md:hidden divide-y divide-slate-100">
+            {auditLogs.length === 0 ? (
+              <div className="py-10 px-4 text-center text-xs text-slate-500">
+                No store email changes recorded yet.
+              </div>
+            ) : (
+              auditLogs.map((log) => {
+                const matchedShop = shopById.get(log.storeId);
+                return (
+                  <div key={log.id} className="p-4 space-y-2 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-900 truncate">
+                          {log.storeName || matchedShop?.name || 'Store'}
+                        </div>
+                        {(log.storeSlug || matchedShop?.slug) && (
+                          <div className="font-mono text-[11px] text-slate-400">
+                            /{log.storeSlug || matchedShop?.slug}
+                          </div>
+                        )}
+                      </div>
+                      <div className="text-[10px] text-slate-400 whitespace-nowrap shrink-0">
+                        {new Date(log.updatedAt).toLocaleDateString('en-IN', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                        })}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 border border-slate-100 p-2.5 space-y-1 font-mono text-[11px] break-all">
+                      <div className="text-slate-500">{log.oldEmail}</div>
+                      <div className="font-semibold text-[#0C831F]">→ {log.newEmail}</div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500">
+                      <span>{log.reason || '—'}</span>
+                      <span className="font-mono">By {log.updatedBy}</span>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px]">
                 <tr>

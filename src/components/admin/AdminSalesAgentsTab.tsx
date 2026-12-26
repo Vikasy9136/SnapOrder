@@ -262,7 +262,7 @@ export const AdminSalesAgentsTab: React.FC<AdminSalesAgentsTabProps> = ({
                 )}
 
                 {/* Performance Strip */}
-                <div className="grid grid-cols-4 gap-2 text-center">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
                   <div className="rounded-xl bg-slate-50 border border-slate-100 p-2">
                     <div className="text-base font-extrabold text-[#111827] tabular-nums">
                       {perf.total}

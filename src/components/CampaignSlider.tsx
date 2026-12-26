@@ -47,7 +47,7 @@ export const CampaignSlider: React.FC<CampaignSliderProps> = ({
                 Featured Placement · Open Slot
               </p>
               <h2 className="mt-1 text-lg sm:text-xl font-bold text-[#111827]">
-                Promote your shop on the SnapOrder homepage
+                Promote your shop on the Duklo homepage
               </h2>
               <p className="mt-1.5 text-sm text-[#4B5563] leading-relaxed">
                 No active campaign banners are running right now. Merchants on eligible plans can request a featured homepage spotlight to drive direct store orders.

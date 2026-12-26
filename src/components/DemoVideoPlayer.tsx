@@ -10,7 +10,7 @@ interface DemoVideoPlayerProps {
 
 export const DemoVideoPlayer: React.FC<DemoVideoPlayerProps> = ({
   url,
-  title = 'SnapOrder Demo Video',
+  title = 'Duklo Demo Video',
   autoPlay = false,
   className = '',
 }) => {

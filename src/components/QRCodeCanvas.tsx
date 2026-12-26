@@ -626,7 +626,7 @@ async function exportStyledPosterPng(params: {
   ctx.font = '500 18px "Manrope", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'bottom';
-  ctx.fillText('Powered by SnapOrder', width / 2, height - pad - 28);
+  ctx.fillText('Powered by Duklo', width / 2, height - pad - 28);
 
   const link = document.createElement('a');
   link.href = canvas.toDataURL('image/png');

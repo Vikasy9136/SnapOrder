@@ -617,6 +617,7 @@ export interface QrCodeRecord {
   batchName?: string | null;
   status: QrCodeStatus;
   assignedBy?: string | null;
+  assignedRole?: 'admin' | 'reseller' | null;
   assignedByAgentId?: string | null;
   assignedAt?: string | null;
   createdAt: string;

@@ -193,7 +193,7 @@ export const SupportFeedbackTab: React.FC<SupportFeedbackTabProps> = ({
             Support, Issues &amp; Feedback
           </h1>
           <p className="text-sm text-[#4B5563] mt-0.5">
-            Request an owner email change, report technical or UPI issues, or share feature ideas with the SnapOrder team.
+            Request an owner email change, report technical or UPI issues, or share feature ideas with the Duklo team.
           </p>
         </div>
 
@@ -204,7 +204,7 @@ export const SupportFeedbackTab: React.FC<SupportFeedbackTabProps> = ({
           className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0C831F] hover:bg-[#096918] px-4 py-2.5 text-xs font-bold text-white shadow-sm whitespace-nowrap shrink-0"
         >
           <MessageCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-          Chat with SnapOrder Support on WhatsApp
+          Chat with Duklo Support on WhatsApp
         </a>
       </div>
 
@@ -356,7 +356,7 @@ export const SupportFeedbackTab: React.FC<SupportFeedbackTabProps> = ({
                 type === 'Email Change Request'
                   ? 'Request to update owner login email'
                   : type === 'Feature Suggestion'
-                    ? 'Suggestion to improve SnapOrder'
+                    ? 'Suggestion to improve Duklo'
                     : 'Briefly describe your issue or feedback'
               }
               className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm focus:outline-none focus:border-[#FF6B00] focus:ring-2 focus:ring-[#FF6B00]/15"
@@ -546,7 +546,7 @@ export const SupportFeedbackTab: React.FC<SupportFeedbackTabProps> = ({
                 {ticket.adminReply && (
                   <div className="rounded-xl bg-[#FFF5EB] border border-[#FED7AA] p-3 text-xs space-y-1">
                     <div className="font-bold text-[#9A3412] uppercase tracking-wider text-[10px]">
-                      SnapOrder Support Reply
+                      Duklo Support Reply
                     </div>
                     <p className="text-[#111827] whitespace-pre-wrap leading-relaxed">
                       {ticket.adminReply}

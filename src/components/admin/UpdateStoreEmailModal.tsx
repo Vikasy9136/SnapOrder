@@ -129,7 +129,7 @@ export const UpdateStoreEmailModal: React.FC<UpdateStoreEmailModalProps> = ({
 
   const summaryCopyText = result
     ? [
-        `SnapOrder Email Updated — ${shop.name} (/${shop.slug})`,
+        `Duklo Email Updated — ${shop.name} (/${shop.slug})`,
         `Previous Email: ${result.oldEmail || 'unassigned'}`,
         `New Login Email: ${result.newEmail}`,
         `Login URL: ${origin}/${shop.slug}/login`,
@@ -272,7 +272,7 @@ export const UpdateStoreEmailModal: React.FC<UpdateStoreEmailModalProps> = ({
               <a
                 href={buildWaMeUrl(
                   shop.phoneWhatsApp,
-                  `✅ *SnapOrder Login Email Updated*\n\nStore: *${shop.name}* (/${shop.slug})\nNew Email: ${result.newEmail}\nLogin: ${origin}/${shop.slug}/login${result.tempPassword ? `\nTemp Password: ${result.tempPassword}\n_You will be asked to set a new password on next login._` : ''}`
+                  `✅ *Duklo Login Email Updated*\n\nStore: *${shop.name}* (/${shop.slug})\nNew Email: ${result.newEmail}\nLogin: ${origin}/${shop.slug}/login${result.tempPassword ? `\nTemp Password: ${result.tempPassword}\n_You will be asked to set a new password on next login._` : ''}`
                 )}
                 target="_blank"
                 rel="noopener noreferrer"

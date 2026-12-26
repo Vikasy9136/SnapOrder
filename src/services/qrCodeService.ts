@@ -55,6 +55,15 @@ function mapQrRow(row: Row, shopsById?: Map<string, Shop>): QrCodeRecord {
     rawStatus === 'active' || rawStatus === 'blocked' ? rawStatus : 'unassigned';
   const storeId = row.store_id ? String(row.store_id) : null;
   const matchedShop = storeId && shopsById ? shopsById.get(storeId) : undefined;
+  const rawAssignedRole = row.assigned_role ? String(row.assigned_role) : null;
+  const assignedRole: 'admin' | 'reseller' | null =
+    rawAssignedRole === 'admin' || rawAssignedRole === 'reseller'
+      ? rawAssignedRole
+      : row.assigned_by_agent_id
+      ? 'reseller'
+      : row.assigned_by
+      ? 'admin'
+      : null;
   return {
     id: String(row.id || ''),
     code: normalizeQrCode(String(row.code || '')),
@@ -65,11 +74,23 @@ function mapQrRow(row: Row, shopsById?: Map<string, Shop>): QrCodeRecord {
     batchName: row.batch_name ? String(row.batch_name) : null,
     status,
     assignedBy: row.assigned_by ? String(row.assigned_by) : null,
+    assignedRole,
     assignedByAgentId: row.assigned_by_agent_id ? String(row.assigned_by_agent_id) : null,
     assignedAt: row.assigned_at ? String(row.assigned_at) : null,
     createdAt: String(row.created_at || new Date().toISOString()),
     updatedAt: row.updated_at ? String(row.updated_at) : undefined,
   };
+}
+
+function isUuid(value?: string | null): value is string {
+  return Boolean(value && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value));
+}
+
+function isMissingColumnError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  const code = String(error.code || '');
+  const msg = String(error.message || '').toLowerCase();
+  return code === '42703' || code === 'PGRST204' || msg.includes('assigned_role');
 }
 
 function enrichWithShops(items: QrCodeRecord[], shops: Shop[]): QrCodeRecord[] {
@@ -92,9 +113,7 @@ export async function fetchQrCodes(shops: Shop[] = []): Promise<{
   try {
     const { data, error } = await supabase
       .from('qr_codes')
-      .select(
-        'id, code, store_id, table_number, batch_name, status, assigned_by, assigned_by_agent_id, assigned_at, created_at, updated_at'
-      )
+      .select('*')
       .order('created_at', { ascending: false })
       .limit(500);
 
@@ -406,27 +425,87 @@ export async function adminUpdateQrCode(params: {
   storeId: string | null;
   status: QrCodeStatus;
   tableNumber: string | null;
+  adminUserId?: string | null;
   shops?: Shop[];
 }): Promise<{ ok: boolean; qr?: QrCodeRecord; error?: string }> {
   const shops = params.shops || [];
   const shopMap = new Map(shops.map((s) => [s.id, s]));
   const nextStoreId = params.status === 'unassigned' ? null : params.storeId;
   const nextTable = params.status === 'unassigned' ? null : params.tableNumber?.trim() || null;
+  const nowIso = new Date().toISOString();
 
   if (isSupabaseConfigured && supabase) {
     try {
-      const { data, error } = await supabase
+      const { data: sessionData } = await supabase.auth.getSession();
+      const authUid = sessionData?.session?.user?.id || (isUuid(params.adminUserId) ? params.adminUserId : null);
+
+      // Prefer atomic Super Admin RPC (sets assigned_by = auth.uid(), assigned_role = 'admin', assigned_at = now())
+      if (isUuid(params.record.id) && sessionData?.session) {
+        const { data: rpcData, error: rpcError } = await supabase.rpc('admin_manage_qr_code', {
+          p_qr_id: params.record.id,
+          p_status: params.status,
+          p_store_id: nextStoreId,
+          p_table_number: nextTable,
+        });
+
+        if (!rpcError && rpcData && typeof rpcData === 'object') {
+          const res = rpcData as { ok?: boolean; error?: string; qr?: Row };
+          if (!res.ok || !res.qr) {
+            return { ok: false, error: res.error || 'Could not update QR code.' };
+          }
+          const mapped = mapQrRow(res.qr, shopMap);
+          const list = readLocalQrCodes();
+          writeLocalQrCodes(list.map((i) => (i.id === mapped.id ? mapped : i)));
+          return { ok: true, qr: mapped };
+        }
+
+        if (rpcError && !isMissingRelationOrRpc(rpcError)) {
+          return { ok: false, error: rpcError.message || 'Could not update QR code.' };
+        }
+      }
+
+      // Direct table fallback (works before admin_manage_qr_code RPC migration is executed)
+      const basePayload: Record<string, unknown> = {
+        store_id: nextStoreId,
+        status: params.status,
+        table_number: nextTable,
+        updated_at: nowIso,
+      };
+      if (params.status === 'active') {
+        basePayload.assigned_at = nowIso;
+        if (authUid) basePayload.assigned_by = authUid;
+        basePayload.assigned_by_agent_id = null;
+      } else if (params.status === 'unassigned') {
+        basePayload.assigned_at = null;
+        basePayload.assigned_by = null;
+        basePayload.assigned_by_agent_id = null;
+      }
+
+      let { data, error } = await supabase
         .from('qr_codes')
         .update({
-          store_id: nextStoreId,
-          status: params.status,
-          table_number: nextTable,
-          assigned_at: params.status === 'active' ? new Date().toISOString() : null,
-          updated_at: new Date().toISOString(),
+          ...basePayload,
+          ...(params.status === 'active'
+            ? { assigned_role: 'admin' }
+            : params.status === 'unassigned'
+            ? { assigned_role: null }
+            : {}),
         })
         .eq('id', params.record.id)
         .select('*')
         .single();
+
+      // Retry without assigned_role if the column hasn't been added yet
+      if (error && isMissingColumnError(error)) {
+        const retry = await supabase
+          .from('qr_codes')
+          .update(basePayload)
+          .eq('id', params.record.id)
+          .select('*')
+          .single();
+        data = retry.data;
+        error = retry.error;
+      }
 
       if (!error && data) {
         const mapped = mapQrRow(data as Row, shopMap);
@@ -454,13 +533,78 @@ export async function adminUpdateQrCode(params: {
     storeName: shop?.name,
     tableNumber: nextTable,
     status: params.status,
-    assignedAt: params.status === 'active' ? new Date().toISOString() : null,
-    updatedAt: new Date().toISOString(),
+    assignedBy:
+      params.status === 'active'
+        ? params.adminUserId || 'admin'
+        : params.status === 'unassigned'
+        ? null
+        : params.record.assignedBy || null,
+    assignedRole:
+      params.status === 'active'
+        ? 'admin'
+        : params.status === 'unassigned'
+        ? null
+        : params.record.assignedRole || null,
+    assignedByAgentId: params.status === 'blocked' ? params.record.assignedByAgentId || null : null,
+    assignedAt:
+      params.status === 'active'
+        ? nowIso
+        : params.status === 'unassigned'
+        ? null
+        : params.record.assignedAt || null,
+    updatedAt: nowIso,
   };
 
   const list = readLocalQrCodes();
   writeLocalQrCodes(list.map((i) => (i.id === updated.id ? updated : i)));
   return { ok: true, qr: updated };
+}
+
+/**
+ * Allows Super Admin to link or reassign any QR code directly by manual code or camera scan.
+ * Sets status='active', store_id, assigned_by (admin ID), assigned_role='admin', and assigned_at.
+ */
+export async function adminLinkQrByCode(params: {
+  rawCode: string;
+  storeId: string;
+  tableNumber?: string | null;
+  adminUserId?: string | null;
+  existingItems: QrCodeRecord[];
+  shops?: Shop[];
+}): Promise<{ ok: boolean; qr?: QrCodeRecord; error?: string }> {
+  const code = extractQrCodeFromScan(params.rawCode) || normalizeQrCode(params.rawCode);
+  if (!code) {
+    return { ok: false, error: 'Please enter or scan a valid QR code (e.g. aB7k9mQ2).' };
+  }
+  if (!params.storeId) {
+    return { ok: false, error: 'Please select a store to link.' };
+  }
+
+  const shops = params.shops || [];
+  const matchedLocal =
+    params.existingItems.find((i) => normalizeQrCode(i.code) === code) ||
+    params.existingItems.find((i) => normalizeQrCode(i.code).toLowerCase() === code.toLowerCase());
+
+  if (matchedLocal) {
+    return adminUpdateQrCode({
+      record: matchedLocal,
+      storeId: params.storeId,
+      status: 'active',
+      tableNumber: params.tableNumber || null,
+      adminUserId: params.adminUserId || null,
+      shops,
+    });
+  }
+
+  // Fallback to atomic RPC lookup by code in case the item wasn't in the current cached page
+  return activatePreprintedQr({
+    rawCode: code,
+    storeId: params.storeId,
+    tableNumber: params.tableNumber || null,
+    role: 'admin',
+    actorAgentId: null,
+    shops,
+  });
 }
 
 export async function adminDeleteQrCode(id: string): Promise<{ ok: boolean; error?: string }> {

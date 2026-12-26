@@ -1178,6 +1178,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <AdminQrInventoryTab
               qrCodes={qrCodes}
               shops={shops}
+              adminUserId={currentUser.id}
               migrationMissing={qrMigrationMissing}
               siteBaseUrl={
                 (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_SITE_URL
@@ -1948,7 +1949,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       to: welcomeKit.details.ownerEmail,
                       subject:
                         welcomeKit.emailResult?.rendered.subject ||
-                        `Welcome to SnapOrder — ${welcomeKit.details.shopName} is live!`,
+                        `Welcome to Duklo — ${welcomeKit.details.shopName} is live!`,
                       body:
                         welcomeKit.emailResult?.rendered.text ||
                         buildWelcomeCredentialsText(welcomeKit.details),
@@ -2648,7 +2649,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className="mt-0.5 h-4 w-4 accent-[#FF6B00] rounded shrink-0"
                 />
                 <span className="text-[11px] leading-relaxed text-[#4B5563]">
-                  I confirm the store owner has consented to SnapOrder storing their name, email,
+                  I confirm the store owner has consented to Duklo storing their name, email,
                   and WhatsApp number for store onboarding, order alerts, and account security per
                   the{' '}
                   <a

@@ -283,3 +283,43 @@ export function canModifyQrRecord(
   }
   return { allowed: true };
 }
+
+export interface QrLinkableShop {
+  id: string;
+  name: string;
+  slug: string;
+  city?: string | null;
+  ownerEmail?: string | null;
+}
+
+/**
+ * Searches stores for the Admin "Link QR to Store" picker by name, slug, city, or owner email.
+ */
+export function filterShopsForQrLink<T extends QrLinkableShop>(
+  shops: T[],
+  query: string
+): T[] {
+  const q = (query || '').trim().toLowerCase();
+  if (!q) return shops;
+  return shops.filter((shop) => {
+    const hay = [shop.name, shop.slug, shop.city || '', shop.ownerEmail || '']
+      .join(' ')
+      .toLowerCase();
+    return hay.includes(q);
+  });
+}
+
+/**
+ * Returns a clean human-readable label for who linked a QR code (Admin vs Reseller).
+ */
+export function describeQrAssignment(
+  record: Pick<QrCodeRecord, 'status' | 'assignedRole' | 'assignedByAgentId' | 'assignedBy'>
+): 'Admin' | 'Reseller' | null {
+  if (record.status !== 'active') return null;
+  if (record.assignedRole === 'admin') return 'Admin';
+  if (record.assignedRole === 'reseller') return 'Reseller';
+  if (record.assignedByAgentId) return 'Reseller';
+  if (record.assignedBy) return 'Admin';
+  return null;
+}
+

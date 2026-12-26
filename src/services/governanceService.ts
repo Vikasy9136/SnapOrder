@@ -80,7 +80,7 @@ function mapNoticeRow(row: Row): StoreImprovementNotice {
     message: String(row.message || ''),
     priority,
     status,
-    createdBy: String(row.created_by || 'SnapOrder Admin'),
+    createdBy: String(row.created_by || 'Duklo Admin'),
     createdAt: String(row.created_at || new Date().toISOString()),
     updatedAt: row.updated_at ? String(row.updated_at) : undefined,
   };
@@ -223,7 +223,7 @@ export async function authenticateSalesAgent(
   }
   if (match.isBanned) {
     return {
-      error: `Account suspended${match.banReason ? `: ${match.banReason}` : '. Contact SnapOrder Admin.'}`,
+      error: `Account suspended${match.banReason ? `: ${match.banReason}` : '. Contact Duklo Admin.'}`,
     };
   }
   if (!match.isActive) {
@@ -374,7 +374,7 @@ export async function createImprovementNotice(params: {
     message: params.message.trim(),
     priority: params.priority,
     status: 'open',
-    createdBy: params.createdBy || 'SnapOrder Admin',
+    createdBy: params.createdBy || 'Duklo Admin',
     createdAt: new Date().toISOString(),
   };
 

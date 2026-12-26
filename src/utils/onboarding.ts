@@ -144,7 +144,7 @@ export function checkSlugAvailability(
     return {
       slug,
       available: false,
-      reason: `"/${slug}" is reserved by SnapOrder. Choose another store URL.`,
+      reason: `"/${slug}" is reserved by Duklo. Choose another store URL.`,
     };
   }
   const formatErr = getSlugValidationError(slug);

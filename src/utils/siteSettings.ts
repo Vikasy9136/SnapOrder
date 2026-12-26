@@ -19,12 +19,12 @@ export const DEFAULT_SITE_CONTACT: SiteContactSettings = {
   grievanceSla: 'Ack. 24h · Resolved ≤15 business days',
   supportHeadline: 'Contact Us',
   supportDescription:
-    'Need help setting up your SnapOrder storefront, verifying a Razorpay subscription invoice, or submitting a privacy/grievance request? Reach our team using the details below.',
+    'Need help setting up your Duklo storefront, verifying a Razorpay subscription invoice, or submitting a privacy/grievance request? Reach our team using the details below.',
 };
 
 export const DEFAULT_DEMO_VIDEO: DemoVideoSettings = {
   url: '',
-  title: 'How SnapOrder works in 60 seconds',
+  title: 'How Duklo works in 60 seconds',
   description:
     'See how a local shop launches a QR storefront, accepts direct UPI payments, and manages live orders.',
   sourceType: '',
@@ -191,6 +191,6 @@ export function parseDemoVideoEmbed(rawUrl?: string | null): ParsedDemoVideo {
 export function buildSupportWhatsAppUrl(phone: string, message?: string): string | null {
   const normalized = normalizeIndianWhatsAppPhone(phone);
   if (normalized.length < 10) return null;
-  const text = message || 'Hi SnapOrder team, I need help with my storefront.';
+  const text = message || 'Hi Duklo team, I need help with my storefront.';
   return `https://wa.me/${normalized}?text=${encodeURIComponent(text)}`;
 }

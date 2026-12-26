@@ -1198,7 +1198,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                     className="mt-0.5 accent-[#0C831F]"
                   />
                   <span>
-                    Share this photo to SnapOrder Master Library{' '}
+                    Share this photo to Duklo Master Library{' '}
                     <span className="text-slate-400">
                       (helps other stores auto-match packaged items faster)
                     </span>

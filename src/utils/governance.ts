@@ -265,7 +265,7 @@ export const IMPROVEMENT_NOTICE_PRESETS: Array<{
     priority: 'critical',
     title: 'Urgent Quality Warning — Suspension Risk',
     message:
-      'Customer complaints about wrong/late orders have exceeded SnapOrder quality guidelines. Please resolve these issues immediately and acknowledge this notice.',
+      'Customer complaints about wrong/late orders have exceeded Duklo quality guidelines. Please resolve these issues immediately and acknowledge this notice.',
   },
   {
     id: 'plan_upgrade',
@@ -273,7 +273,7 @@ export const IMPROVEMENT_NOTICE_PRESETS: Array<{
     priority: 'info',
     title: 'Tip: Unlock Multi-Staff & Faster Kitchen Flow',
     message:
-      'Upgrading your SnapOrder plan unlocks additional staff accounts (Chef KDS + Waiter Panel) so your team can handle peak-hour orders faster and improve ratings.',
+      'Upgrading your Duklo plan unlocks additional staff accounts (Chef KDS + Waiter Panel) so your team can handle peak-hour orders faster and improve ratings.',
   },
 ];
 
@@ -290,7 +290,7 @@ export function buildApprovalWhatsAppUrl(params: {
     (typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.ai.studio')
   ).replace(/\/+$/, '');
   const lines = [
-    `Congratulations! Your SnapOrder store *${params.shopName}* is now APPROVED & LIVE!`,
+    `Congratulations! Your Duklo store *${params.shopName}* is now APPROVED & LIVE!`,
     ``,
     `Live Store URL: ${base}/${params.shopSlug}`,
     `Owner Login: ${base}/${params.shopSlug}/login`,
@@ -300,6 +300,6 @@ export function buildApprovalWhatsAppUrl(params: {
     lines.push(`Temporary Password: ${params.tempPassword}`);
     lines.push(`(You will be prompted to set a new password on first login.)`);
   }
-  lines.push('', 'Welcome to SnapOrder!');
+  lines.push('', 'Welcome to Duklo!');
   return buildWaMeUrl(params.phone, lines.join('\n'));
 }

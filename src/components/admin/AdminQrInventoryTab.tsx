@@ -28,6 +28,7 @@ import {
 import {
   buildQrCsvContent,
   buildQrRedirectUrl,
+  describeQrAssignment,
   filterQrCodes,
 } from '../../utils/qrInventory';
 import { exportQrBatchPdf } from '../../utils/qrPdfExport';
@@ -44,10 +45,12 @@ import { QRCodeImage } from '../QRCodeCanvas';
 import { useToast } from '../Toast';
 import { usePlatformSettings } from '../../contexts/PlatformSettingsContext';
 import { DEFAULT_APP_LOGO_URL } from '../../utils/platformSettings';
+import { AdminLinkQrModal, AdminQrUnlinkConfirmModal } from './AdminQrLinkModal';
 
 interface AdminQrInventoryTabProps {
   qrCodes: QrCodeRecord[];
   shops: Shop[];
+  adminUserId?: string | null;
   migrationMissing?: boolean;
   siteBaseUrl?: string;
   onQrCodesChange: (next: QrCodeRecord[]) => void;
@@ -60,6 +63,7 @@ const MAX_CUSTOM_LOGO_BYTES = 2 * 1024 * 1024; // 2 MB
 export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
   qrCodes,
   shops,
+  adminUserId,
   migrationMissing = false,
   siteBaseUrl,
   onQrCodesChange,
@@ -97,11 +101,16 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
   const [exportingPdf, setExportingPdf] = useState(false);
   const [sheetPreviewOpen, setSheetPreviewOpen] = useState(false);
 
-  // Admin override modal
+  // Admin link / override / unlink confirmation modals
+  const [linkModalOpen, setLinkModalOpen] = useState(false);
+  const [linkModalInitialCode, setLinkModalInitialCode] = useState('');
+  const [unlinkTarget, setUnlinkTarget] = useState<QrCodeRecord | null>(null);
+  const [unlinkingBusy, setUnlinkingBusy] = useState(false);
   const [editing, setEditing] = useState<QrCodeRecord | null>(null);
   const [editStoreId, setEditStoreId] = useState('');
   const [editTable, setEditTable] = useState('');
   const [editStatus, setEditStatus] = useState<QrCodeStatus>('unassigned');
+  const [confirmEditReassign, setConfirmEditReassign] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
 
   const selectedCustomShop = useMemo(
@@ -282,11 +291,31 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
     showToast({ title: `Exported ${target.length} rows to CSV`, variant: 'success' });
   };
 
+  const openLinkModal = (initialCode = '') => {
+    setLinkModalInitialCode(initialCode);
+    setLinkModalOpen(true);
+  };
+
+  const handleLinkedFromModal = (qr: QrCodeRecord, wasReassign: boolean) => {
+    const exists = qrCodes.some((q) => q.id === qr.id || q.code === qr.code);
+    onQrCodesChange(
+      exists ? qrCodes.map((q) => (q.id === qr.id || q.code === qr.code ? qr : q)) : [qr, ...qrCodes]
+    );
+    showToast({
+      title: wasReassign ? `${qr.code} reassigned` : `${qr.code} linked to store`,
+      description: qr.storeName
+        ? `Linked to ${qr.storeName}${qr.tableNumber ? ` (${qr.tableNumber})` : ''} by Admin.`
+        : 'Linked by Super Admin.',
+      variant: 'success',
+    });
+  };
+
   const openEditModal = (record: QrCodeRecord) => {
     setEditing(record);
     setEditStoreId(record.storeId || shops[0]?.id || '');
     setEditTable(record.tableNumber || '');
     setEditStatus(record.status);
+    setConfirmEditReassign(false);
   };
 
   const handleSaveOverride = async (e: React.FormEvent) => {
@@ -296,6 +325,19 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
       showToast({ title: 'Please select a store to link', variant: 'error' });
       return;
     }
+    const isReassigning =
+      editing.status === 'active' &&
+      editStatus === 'active' &&
+      Boolean(editing.storeId) &&
+      editStoreId !== editing.storeId;
+    if (isReassigning && !confirmEditReassign) {
+      showToast({
+        title: 'Confirm reassignment first',
+        description: 'Check the confirmation box before moving this active QR to another store.',
+        variant: 'info',
+      });
+      return;
+    }
     setSavingEdit(true);
     try {
       const res = await adminUpdateQrCode({
@@ -303,6 +345,7 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
         storeId: editStatus === 'unassigned' ? null : editStoreId || null,
         status: editStatus,
         tableNumber: editStatus === 'unassigned' ? null : editTable.trim() || null,
+        adminUserId: adminUserId || null,
         shops,
       });
       if (!res.ok || !res.qr) {
@@ -315,7 +358,7 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
         title: `${res.qr.code} updated`,
         description:
           res.qr.status === 'active'
-            ? `Linked to ${res.qr.storeName || 'store'}`
+            ? `Linked to ${res.qr.storeName || 'store'} by Admin`
             : `Status set to ${res.qr.status}`,
         variant: 'success',
       });
@@ -324,10 +367,38 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
     }
   };
 
+  const handleConfirmUnlink = async () => {
+    if (!unlinkTarget) return;
+    setUnlinkingBusy(true);
+    try {
+      const res = await adminUpdateQrCode({
+        record: unlinkTarget,
+        storeId: null,
+        status: 'unassigned',
+        tableNumber: null,
+        adminUserId: adminUserId || null,
+        shops,
+      });
+      if (!res.ok || !res.qr) {
+        showToast({ title: 'Unlink failed', description: res.error, variant: 'error' });
+        return;
+      }
+      onQrCodesChange(qrCodes.map((q) => (q.id === res.qr!.id ? res.qr! : q)));
+      showToast({ title: `${unlinkTarget.code} unlinked to Unassigned`, variant: 'success' });
+      setUnlinkTarget(null);
+    } finally {
+      setUnlinkingBusy(false);
+    }
+  };
+
   const handleQuickAction = async (
     record: QrCodeRecord,
     action: 'unlink' | 'block' | 'unblock' | 'delete'
   ) => {
+    if (action === 'unlink') {
+      setUnlinkTarget(record);
+      return;
+    }
     if (action === 'delete') {
       const res = await adminDeleteQrCode(record.id);
       if (!res.ok) {
@@ -342,16 +413,15 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
     const nextStatus: QrCodeStatus =
       action === 'block'
         ? 'blocked'
-        : action === 'unblock'
-        ? record.storeId
-          ? 'active'
-          : 'unassigned'
+        : record.storeId
+        ? 'active'
         : 'unassigned';
     const res = await adminUpdateQrCode({
       record,
-      storeId: action === 'unlink' ? null : record.storeId || null,
+      storeId: record.storeId || null,
       status: nextStatus,
-      tableNumber: action === 'unlink' ? null : record.tableNumber || null,
+      tableNumber: record.tableNumber || null,
+      adminUserId: adminUserId || null,
       shops,
     });
     if (!res.ok || !res.qr) {
@@ -360,12 +430,7 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
     }
     onQrCodesChange(qrCodes.map((q) => (q.id === res.qr!.id ? res.qr! : q)));
     showToast({
-      title:
-        action === 'unlink'
-          ? `${record.code} unlinked to Unassigned`
-          : action === 'block'
-          ? `${record.code} blocked`
-          : `${record.code} restored`,
+      title: action === 'block' ? `${record.code} blocked` : `${record.code} restored`,
       variant: action === 'block' ? 'info' : 'success',
     });
   };
@@ -396,15 +461,25 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
             Generate random 8-character mixed-case QR IDs (no ambiguous characters) and export print-ready A4 standee sheets.
           </p>
         </div>
-        {onRefresh && (
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
           <button
             type="button"
-            onClick={() => void onRefresh()}
-            className="self-start sm:self-auto rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            onClick={() => openLinkModal()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0C831F] hover:bg-emerald-800 px-3.5 py-2 text-xs font-bold text-white cursor-pointer"
           >
-            Refresh Inventory
+            <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+            Link QR to Store
           </button>
-        )}
+          {onRefresh && (
+            <button
+              type="button"
+              onClick={() => void onRefresh()}
+              className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              Refresh Inventory
+            </button>
+          )}
+        </div>
       </div>
 
       {migrationMissing && (
@@ -849,9 +924,16 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
                       {item.storeName ? (
                         <div>
                           <div className="font-semibold text-slate-900">{item.storeName}</div>
-                          <div className="text-[11px] text-slate-500 font-mono">
-                            /{item.storeSlug}
-                            {item.tableNumber ? ` · ${item.tableNumber}` : ''}
+                          <div className="text-[11px] text-slate-500 font-mono flex flex-wrap items-center gap-1.5">
+                            <span>
+                              /{item.storeSlug}
+                              {item.tableNumber ? ` · ${item.tableNumber}` : ''}
+                            </span>
+                            {describeQrAssignment(item) && (
+                              <span className="rounded bg-slate-100 border border-slate-200 px-1.5 py-0.2 font-sans text-[10px] font-semibold text-slate-600">
+                                By {describeQrAssignment(item)}
+                              </span>
+                            )}
                           </div>
                         </div>
                       ) : (
@@ -865,11 +947,15 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
                       <div className="inline-flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => openEditModal(item)}
+                          onClick={() =>
+                            item.status === 'unassigned'
+                              ? openLinkModal(item.code)
+                              : openEditModal(item)
+                          }
                           className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                         >
                           <Link2 className="w-3 h-3 text-[#FF6B00]" aria-hidden="true" />
-                          {item.status === 'active' ? 'Edit / Reassign' : 'Link Store'}
+                          {item.status === 'active' ? 'Edit / Reassign' : 'Link QR to Store'}
                         </button>
                         {item.status === 'active' && (
                           <button
@@ -1004,6 +1090,28 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
                       className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                     />
                   </div>
+                  {editing.status === 'active' &&
+                    editStatus === 'active' &&
+                    Boolean(editing.storeId) &&
+                    editStoreId &&
+                    editStoreId !== editing.storeId && (
+                      <label className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={confirmEditReassign}
+                          onChange={(e) => setConfirmEditReassign(e.target.checked)}
+                          className="mt-0.5 h-4 w-4 accent-[#FF6B00] shrink-0"
+                        />
+                        <span className="text-[11px] leading-relaxed text-amber-950">
+                          Confirm reassigning <strong className="font-mono">{editing.code}</strong>{' '}
+                          from <strong>{editing.storeName || 'previous store'}</strong> to{' '}
+                          <strong>
+                            {shops.find((s) => s.id === editStoreId)?.name || 'new store'}
+                          </strong>
+                          .
+                        </span>
+                      </label>
+                    )}
                 </>
               )}
             </div>
@@ -1228,6 +1336,25 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
           </div>
         </div>
       )}
+
+      {/* Admin Link QR to Store Modal (manual entry / camera scan / searchable store picker) */}
+      <AdminLinkQrModal
+        open={linkModalOpen}
+        initialCode={linkModalInitialCode}
+        qrCodes={qrCodes}
+        shops={shops}
+        adminUserId={adminUserId}
+        onClose={() => setLinkModalOpen(false)}
+        onLinked={handleLinkedFromModal}
+      />
+
+      {/* Admin Unlink Confirmation Modal */}
+      <AdminQrUnlinkConfirmModal
+        record={unlinkTarget}
+        busy={unlinkingBusy}
+        onCancel={() => setUnlinkTarget(null)}
+        onConfirm={() => void handleConfirmUnlink()}
+      />
     </div>
   );
 };

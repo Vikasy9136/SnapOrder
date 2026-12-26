@@ -206,7 +206,7 @@ export const AdminSalesAgentsTab: React.FC<AdminSalesAgentsTabProps> = ({
           <Users className="w-10 h-10 text-slate-300 mx-auto" />
           <h3 className="text-base font-bold text-slate-800">No sales agents yet</h3>
           <p className="text-sm text-slate-500 max-w-md mx-auto">
-            Add your first sales agent or reseller to let them pitch SnapOrder, demo stores, and submit shops for your approval.
+            Add your first sales agent or reseller to let them pitch Duklo, demo stores, and submit shops for your approval.
           </p>
         </div>
       ) : (

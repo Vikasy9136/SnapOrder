@@ -135,7 +135,7 @@ export function validateAdminEmailChangeForm(input: {
   if (dupUser) {
     return {
       valid: false,
-      error: 'This email is already registered to another SnapOrder account.',
+      error: 'This email is already registered to another Duklo account.',
     };
   }
   return { valid: true };
@@ -182,13 +182,13 @@ export function buildSupportWhatsAppUrl(params: {
   subject?: string;
 }): string {
   const lines = [
-    `Hi SnapOrder Support Team,`,
+    `Hi Duklo Support Team,`,
     '',
     `Store: *${params.storeName}* (/${params.storeSlug})`,
     params.ticketCode ? `Ticket ID: *#${params.ticketCode}*` : '',
     params.subject ? `Topic: ${params.subject}` : '',
     '',
-    `I need assistance with my SnapOrder store.`,
+    `I need assistance with my Duklo store.`,
   ].filter(Boolean);
   return buildWaMeUrl(params.supportNumber || '9876543210', lines.join('\n'));
 }

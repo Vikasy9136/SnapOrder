@@ -223,7 +223,7 @@ export const SubscriptionTab: React.FC<SubscriptionTabProps> = ({
         key: razorpayKeyId,
         amount: orderData.order.amount,
         currency: orderData.order.currency || 'INR',
-        name: 'SnapOrder',
+        name: 'Duklo',
         description: `${plan.name} Subscription · ${shop.name}`,
         order_id: orderData.order.id,
         theme: { color: shop.themeColor || '#FF6B00' },
@@ -302,7 +302,7 @@ export const SubscriptionTab: React.FC<SubscriptionTabProps> = ({
         <div>
           <h2 className="text-xl font-bold text-slate-900">Subscription &amp; Billing</h2>
           <p className="text-sm text-slate-500 mt-0.5">
-            Manage your SnapOrder store plan, renewal countdown, and payment invoices.
+            Manage your Duklo store plan, renewal countdown, and payment invoices.
           </p>
         </div>
         {!razorpayKeyId && (

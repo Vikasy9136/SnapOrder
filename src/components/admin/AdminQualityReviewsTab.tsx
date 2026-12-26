@@ -90,7 +90,7 @@ export const AdminQualityReviewsTab: React.FC<AdminQualityReviewsTabProps> = ({
         title: noticeTitle.trim(),
         message: noticeMessage.trim(),
         priority: noticePriority,
-        createdBy: adminEmail || 'SnapOrder Admin',
+        createdBy: adminEmail || 'Duklo Admin',
       });
       setNoticeTarget(null);
     } finally {

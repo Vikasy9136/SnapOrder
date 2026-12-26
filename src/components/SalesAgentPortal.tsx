@@ -396,7 +396,7 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
             className="w-full inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            Back to SnapOrder Home
+            Back to Duklo Home
           </button>
         </div>
       </div>
@@ -536,7 +536,7 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
             {/* Pricing Plans Comparison */}
             <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
               <h3 className="text-base font-extrabold text-[#111827]">
-                SnapOrder Pricing Plans (Pitch Comparison)
+                Duklo Pricing Plans (Pitch Comparison)
               </h3>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {subscriptionPlans.map((p) => (

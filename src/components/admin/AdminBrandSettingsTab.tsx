@@ -216,7 +216,7 @@ export const AdminBrandSettingsTab: React.FC = () => {
                   required
                   value={draft.brandName}
                   onChange={(e) => updateField('brandName', e.target.value)}
-                  placeholder="SnapOrder"
+                  placeholder="Duklo"
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                 />
               </div>
@@ -609,7 +609,7 @@ export const AdminBrandSettingsTab: React.FC = () => {
               )}
 
               <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-                <span>© 2026 {draft.brandName || 'SnapOrder'}</span>
+                <span>© 2026 {draft.brandName || 'Duklo'}</span>
                 <span className="inline-flex items-center gap-1 font-semibold text-slate-700">
                   {draft.developerCreditText || 'Developed by Vikas Yadav'}
                   {draft.developerCreditUrl && <ExternalLink className="w-3 h-3" aria-hidden="true" />}
@@ -623,13 +623,13 @@ export const AdminBrandSettingsTab: React.FC = () => {
               Storefront &amp; Login Footer Line
             </div>
             <div className="text-xs text-slate-600">
-              Powered by <strong className="text-slate-900">{draft.brandName || 'SnapOrder'}</strong> •{' '}
+              Powered by <strong className="text-slate-900">{draft.brandName || 'Duklo'}</strong> •{' '}
               <span style={{ color: draft.primaryColor }} className="font-semibold">
                 {draft.developerCreditText || 'Developed by Vikas Yadav'}
               </span>
             </div>
             <div className="text-[11px] text-slate-400 pt-1">
-              Browser Tab Title: <span className="font-mono text-slate-600">{draft.brandName || 'SnapOrder'} — {draft.brandTagline || 'Smart QR Menu & Local Ordering'}</span>
+              Browser Tab Title: <span className="font-mono text-slate-600">{draft.brandName || 'Duklo'} — {draft.brandTagline || 'Smart QR Menu & Local Ordering'}</span>
             </div>
           </div>
         </aside>

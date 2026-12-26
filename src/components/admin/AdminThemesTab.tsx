@@ -380,7 +380,7 @@ export const AdminThemesTab: React.FC<AdminThemesTabProps> = ({ shops, onUpdateS
             </span>
           </div>
           <MiniStorePreview
-            storeName={selectedShop?.name || 'SnapOrder Store'}
+            storeName={selectedShop?.name || 'Duklo Store'}
             tagline={selectedShop?.tagline || ''}
             theme={previewTheme}
           />

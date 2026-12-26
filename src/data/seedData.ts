@@ -870,7 +870,7 @@ export const SEED_DATABASE: SnapOrderDatabase = {
     {
       id: 'plan-starter-trial',
       name: 'Starter Trial',
-      description: 'Try SnapOrder free for 14 days with QR ordering and WhatsApp checkout.',
+      description: 'Try Duklo free for 14 days with QR ordering and WhatsApp checkout.',
       priceInr: 0,
       billingCycle: 'trial',
       durationDays: 14,

@@ -145,3 +145,26 @@ test('filterQrCodes filters by status, batch, and case-insensitive search query'
   assert.equal(filterQrCodes(items, { query: 'gupta' })[0].code, 'aB7k9mQ2');
   assert.equal(filterQrCodes(items, { query: 'table 2' })[0].code, 'aB7k9mQ2');
 });
+
+test('filterShopsForQrLink matches store name, slug, city, and owner email', async () => {
+  const { filterShopsForQrLink } = await import('./qrInventory');
+  const stores = [
+    { id: '1', name: 'Gupta Kirana', slug: 'gupta-kirana', city: 'Patna', ownerEmail: 'gupta@example.com' },
+    { id: '2', name: 'Spice Hub Cafe', slug: 'spice-hub', city: 'Pune', ownerEmail: 'spice@example.com' },
+  ];
+  assert.equal(filterShopsForQrLink(stores, '').length, 2);
+  assert.equal(filterShopsForQrLink(stores, 'patna')[0].id, '1');
+  assert.equal(filterShopsForQrLink(stores, 'spice-hub')[0].id, '2');
+  assert.equal(filterShopsForQrLink(stores, 'gupta@')[0].id, '1');
+  assert.equal(filterShopsForQrLink(stores, 'nonexistent').length, 0);
+});
+
+test('describeQrAssignment distinguishes Admin vs Reseller accurately', async () => {
+  const { describeQrAssignment } = await import('./qrInventory');
+  assert.equal(describeQrAssignment({ status: 'unassigned', assignedRole: 'admin' }), null);
+  assert.equal(describeQrAssignment({ status: 'active', assignedRole: 'admin' }), 'Admin');
+  assert.equal(describeQrAssignment({ status: 'active', assignedRole: 'reseller' }), 'Reseller');
+  assert.equal(describeQrAssignment({ status: 'active', assignedByAgentId: 'agent-1' }), 'Reseller');
+  assert.equal(describeQrAssignment({ status: 'active', assignedBy: 'admin-uuid' }), 'Admin');
+});
+

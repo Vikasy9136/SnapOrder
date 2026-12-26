@@ -10,7 +10,7 @@ interface DeleteDataPageProps {
 }
 
 const DELETION_REASONS = [
-  'I no longer use SnapOrder',
+  'I no longer use Duklo',
   'Privacy or data minimization concern',
   'Duplicate or test account',
   'Closed my shop or business',

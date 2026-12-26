@@ -194,7 +194,7 @@ export function buildSetupGuideWhatsAppMessage(
 
   if (category === 'printer') {
     return [
-      `🖨️ *SnapOrder Thermal Printer Silent Auto-Print Guide*${shopHeader}`,
+      `🖨️ *Duklo Thermal Printer Silent Auto-Print Guide*${shopHeader}`,
       '',
       'Follow these 5 steps on your Windows PC:',
       '1. Connect your 58mm/80mm thermal printer (USB/Bluetooth) and set it as *Default Printer* in Windows Settings → Printers & Scanners.',
@@ -210,7 +210,7 @@ export function buildSetupGuideWhatsAppMessage(
 
   if (category === 'restaurant') {
     return [
-      `🍽️ *SnapOrder Restaurant / Cafe Onboarding Checklist*${shopHeader}`,
+      `🍽️ *Duklo Restaurant / Cafe Onboarding Checklist*${shopHeader}`,
       '',
       `1. Owner Login: ${baseOrigin}/${slug}/login (change temp password on 1st login)`,
       '2. Settings → Set GPS Location, Opening/Closing Timings & Direct UPI ID',
@@ -223,7 +223,7 @@ export function buildSetupGuideWhatsAppMessage(
   }
 
   return [
-    `🏪 *SnapOrder Retail Shop / Kirana Onboarding Checklist*${shopHeader}`,
+    `🏪 *Duklo Retail Shop / Kirana Onboarding Checklist*${shopHeader}`,
     '',
     `1. Owner Login: ${baseOrigin}/${slug}/login (change temp password on 1st login)`,
     '2. Settings → Set GPS Location, Delivery Radius (km), Timings & Direct UPI ID',

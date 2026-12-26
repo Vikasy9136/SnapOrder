@@ -318,7 +318,7 @@ export interface WelcomeKitDetails {
 
 export function buildWelcomeCredentialsText(details: WelcomeKitDetails): string {
   return [
-    `SnapOrder Store Onboarding — ${details.shopName}`,
+    `Duklo Store Onboarding — ${details.shopName}`,
     `Category: ${details.categoryLabel}`,
     `Registered Address: ${details.registeredAddress}`,
     `Mobile / WhatsApp: +91 ${normalizeIndianMobile(details.mobileNumber)}`,
@@ -334,7 +334,7 @@ export function buildWelcomeCredentialsText(details: WelcomeKitDetails): string 
 
 export function buildWelcomeWhatsAppMessage(details: WelcomeKitDetails): string {
   return [
-    `🎉 *Welcome to SnapOrder, ${details.ownerName}!*`,
+    `🎉 *Welcome to Duklo, ${details.ownerName}!*`,
     '',
     `Your store *${details.shopName}* (${details.categoryLabel}) is now LIVE for zero-commission direct orders.`,
     '',

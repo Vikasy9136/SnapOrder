@@ -142,7 +142,7 @@ export const ReviewsTab: React.FC<ReviewsTabProps> = ({
       {/* Notices History */}
       {notices.length > 0 && (
         <div className="space-y-2.5">
-          <h3 className="text-sm font-bold text-slate-800">SnapOrder Quality Notices</h3>
+          <h3 className="text-sm font-bold text-slate-800">Duklo Quality Notices</h3>
           {notices.map((ntc) => (
             <div
               key={ntc.id}

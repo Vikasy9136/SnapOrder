@@ -34,7 +34,7 @@ export function resolveSupabaseAuthUser(
       ? userMeta.name.trim()
       : typeof userMeta.full_name === 'string' && userMeta.full_name.trim()
         ? userMeta.full_name.trim()
-        : (sbUser.email || '').split('@')[0] || 'SnapOrder User';
+        : (sbUser.email || '').split('@')[0] || 'Duklo User';
 
   const mustChangePassword =
     role === 'owner' &&

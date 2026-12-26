@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, LayoutGrid, List, Palette, Save } from 'lucide-react';
+import { SearchableSelect } from '../SearchableSelect';
 import {
   getThemesByCategory,
   THEME_CATEGORY_LABELS,
@@ -127,21 +128,22 @@ export const AdminThemesTab: React.FC<AdminThemesTabProps> = ({ shops, onUpdateS
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor="theme-store-select" className="sr-only">
-            Select store to customize
-          </label>
-          <select
+          <SearchableSelect
             id="theme-store-select"
+            ariaLabel="Select store to customize"
+            options={shops.map((s) => ({
+              value: s.id,
+              label: s.name,
+              subtitle: `/${s.slug}`,
+              keywords: [s.phoneWhatsApp || '', s.ownerEmail || '', s.id],
+            }))}
             value={selectedShop?.id || ''}
-            onChange={(e) => setSelectedShopId(e.target.value)}
-            className="text-xs font-semibold bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-800 cursor-pointer focus:outline-none focus:border-[#FF6B00]"
-          >
-            {shops.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name} (/{s.slug})
-              </option>
-            ))}
-          </select>
+            onChange={(val) => setSelectedShopId(val)}
+            placeholder="Select store..."
+            searchPlaceholder="Search store by name, phone, or ID..."
+            emptyText="No stores found"
+            className="min-w-[200px]"
+          />
           <button
             type="button"
             onClick={handleSaveTheme}

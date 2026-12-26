@@ -3,22 +3,23 @@ import {
   AlertTriangle,
   Camera,
   CheckCircle2,
+  Keyboard,
   Link2,
   Loader2,
   QrCode,
-  Search,
   Store,
   Unlink,
   X,
 } from 'lucide-react';
 import type { QrCodeRecord, Shop } from '../../types';
-import { adminLinkQrByCode } from '../../services/qrCodeService';
 import {
-  extractQrCodeFromScan,
-  filterShopsForQrLink,
-  normalizeQrCode,
-} from '../../utils/qrInventory';
+  adminLinkQrByCode,
+  resolveQrCode,
+  type ResolveQrResult,
+} from '../../services/qrCodeService';
+import { extractQrCodeFromScan, normalizeQrCode } from '../../utils/qrInventory';
 import { QrScannerModal } from '../QrScannerModal';
+import { SearchableSelect, type SearchableSelectOption } from '../SearchableSelect';
 
 interface AdminLinkQrModalProps {
   open: boolean;
@@ -40,21 +41,25 @@ export const AdminLinkQrModal: React.FC<AdminLinkQrModalProps> = ({
   onLinked,
 }) => {
   const [qrInput, setQrInput] = useState(initialCode);
-  const [storeSearch, setStoreSearch] = useState('');
+  const [manualEntryOpen, setManualEntryOpen] = useState(Boolean(initialCode));
   const [selectedStoreId, setSelectedStoreId] = useState('');
   const [tableNumber, setTableNumber] = useState('');
   const [scannerOpen, setScannerOpen] = useState(false);
   const [confirmReassign, setConfirmReassign] = useState(false);
+  const [validating, setValidating] = useState(false);
+  const [resolvedStatus, setResolvedStatus] = useState<ResolveQrResult | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setQrInput(initialCode);
-    setStoreSearch('');
+    setManualEntryOpen(false);
     setSelectedStoreId(shops[0]?.id || '');
     setTableNumber('');
     setConfirmReassign(false);
+    setResolvedStatus(null);
+    setValidating(false);
     setError(null);
     setScannerOpen(false);
   }, [open, initialCode, shops]);
@@ -64,7 +69,43 @@ export const AdminLinkQrModal: React.FC<AdminLinkQrModalProps> = ({
     [qrInput]
   );
 
-  const matchedQr = useMemo(() => {
+  // Validate scanned/entered QR code in real time against live database
+  useEffect(() => {
+    if (!open) return;
+    if (!normalizedInput || normalizedInput.length < 3) {
+      setResolvedStatus(null);
+      setValidating(false);
+      return;
+    }
+
+    let cancelled = false;
+    setValidating(true);
+    const timer = window.setTimeout(() => {
+      void resolveQrCode(normalizedInput, shops)
+        .then((res) => {
+          if (!cancelled) {
+            setResolvedStatus(res);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setResolvedStatus(null);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setValidating(false);
+          }
+        });
+    }, 220);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, normalizedInput, shops]);
+
+  const matchedLocalQr = useMemo(() => {
     if (!normalizedInput) return null;
     return (
       qrCodes.find((q) => normalizeQrCode(q.code) === normalizedInput) ||
@@ -73,14 +114,22 @@ export const AdminLinkQrModal: React.FC<AdminLinkQrModalProps> = ({
     );
   }, [normalizedInput, qrCodes]);
 
-  const unassignedOptions = useMemo(
-    () => qrCodes.filter((q) => q.status === 'unassigned').slice(0, 100),
-    [qrCodes]
-  );
+  const effectiveStatus = resolvedStatus?.status || matchedLocalQr?.status || null;
+  const effectiveFound = resolvedStatus ? resolvedStatus.found : Boolean(matchedLocalQr);
+  const effectiveStoreName = resolvedStatus?.storeName || matchedLocalQr?.storeName || '';
+  const effectiveStoreSlug = resolvedStatus?.storeSlug || matchedLocalQr?.storeSlug || '';
+  const effectiveTable = resolvedStatus?.tableNumber || matchedLocalQr?.tableNumber || '';
+  const displayCode = resolvedStatus?.code || matchedLocalQr?.code || normalizedInput;
 
-  const filteredShops = useMemo(
-    () => filterShopsForQrLink(shops, storeSearch),
-    [shops, storeSearch]
+  const storeOptions: SearchableSelectOption[] = useMemo(
+    () =>
+      shops.map((shop) => ({
+        value: shop.id,
+        label: shop.name,
+        subtitle: `/${shop.slug}${shop.city ? ` · ${shop.city}` : ''}`,
+        keywords: [shop.phoneWhatsApp || '', shop.ownerEmail || '', shop.city || '', shop.id],
+      })),
+    [shops]
   );
 
   const selectedShop = useMemo(
@@ -89,19 +138,18 @@ export const AdminLinkQrModal: React.FC<AdminLinkQrModalProps> = ({
   );
 
   const isReassigningOtherStore = Boolean(
-    matchedQr &&
-      matchedQr.status === 'active' &&
-      matchedQr.storeId &&
-      selectedStoreId &&
-      matchedQr.storeId !== selectedStoreId
+    effectiveStatus === 'active' &&
+      selectedShop &&
+      ((effectiveStoreSlug && effectiveStoreSlug !== selectedShop.slug) ||
+        (matchedLocalQr?.storeId && matchedLocalQr.storeId !== selectedShop.id))
   );
 
   useEffect(() => {
-    if (matchedQr?.tableNumber && !tableNumber) {
-      setTableNumber(matchedQr.tableNumber);
+    if (effectiveTable && !tableNumber) {
+      setTableNumber(effectiveTable);
     }
     setConfirmReassign(false);
-  }, [matchedQr?.id, selectedStoreId]);
+  }, [displayCode, selectedStoreId]);
 
   if (!open) return null;
 
@@ -110,11 +158,15 @@ export const AdminLinkQrModal: React.FC<AdminLinkQrModalProps> = ({
     setError(null);
 
     if (!normalizedInput) {
-      setError('Enter a valid QR code or scan it with the camera.');
+      setError('Scan a pre-printed QR standee (or use "Enter code manually").');
+      return;
+    }
+    if (resolvedStatus && !resolvedStatus.found) {
+      setError(`QR code "${displayCode}" was not found in the database.`);
       return;
     }
     if (!selectedStoreId) {
-      setError('Search and select a store to link this QR code.');
+      setError('Select a store to link this QR code.');
       return;
     }
     if (isReassigningOtherStore && !confirmReassign) {
@@ -125,7 +177,7 @@ export const AdminLinkQrModal: React.FC<AdminLinkQrModalProps> = ({
     setSubmitting(true);
     try {
       const res = await adminLinkQrByCode({
-        rawCode: normalizedInput,
+        rawCode: displayCode,
         storeId: selectedStoreId,
         tableNumber: tableNumber.trim() || null,
         adminUserId: adminUserId || null,
@@ -136,7 +188,7 @@ export const AdminLinkQrModal: React.FC<AdminLinkQrModalProps> = ({
         setError(res.error || 'Could not link QR code to store.');
         return;
       }
-      onLinked(res.qr, Boolean(matchedQr && matchedQr.status === 'active'));
+      onLinked(res.qr, effectiveStatus === 'active');
       onClose();
     } finally {
       setSubmitting(false);
@@ -163,7 +215,7 @@ export const AdminLinkQrModal: React.FC<AdminLinkQrModalProps> = ({
               <div>
                 <h3 className="text-base font-extrabold text-slate-900">Link QR to Store</h3>
                 <p className="text-[11px] text-slate-500">
-                  Assign any pre-printed QR code directly as Super Admin.
+                  Scan a physical standee with your camera to link or reassign it as Super Admin.
                 </p>
               </div>
             </div>
@@ -178,185 +230,162 @@ export const AdminLinkQrModal: React.FC<AdminLinkQrModalProps> = ({
           </div>
 
           <div className="p-5 space-y-4 overflow-y-auto">
-            {/* Step 1: Enter / Scan / Pick QR Code */}
-            <div className="space-y-2">
-              <label
-                htmlFor="admin-link-qr-code"
-                className="block text-xs font-bold text-slate-800"
-              >
-                1. Pre-Printed QR Code
-              </label>
-              <div className="flex gap-2">
-                <div className="relative flex-1">
-                  <QrCode
-                    className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
-                    aria-hidden="true"
-                  />
-                  <input
-                    id="admin-link-qr-code"
-                    type="text"
-                    value={qrInput}
-                    onChange={(e) => {
-                      setQrInput(e.target.value);
-                      setError(null);
-                    }}
-                    placeholder="Type code (e.g. aB7k9mQ2) or paste URL"
-                    className="w-full rounded-lg border border-slate-200 pl-9 pr-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
-                    autoComplete="off"
-                  />
-                </div>
+            {/* Step 1: Camera Scan ONLY (No Dropdown!) + optional desktop manual fallback */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-800">1. Scan Pre-Printed QR Code</span>
                 <button
                   type="button"
-                  onClick={() => setScannerOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white px-3.5 py-2 text-xs font-bold whitespace-nowrap cursor-pointer"
+                  onClick={() => setManualEntryOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-900 cursor-pointer"
                 >
-                  <Camera className="w-3.5 h-3.5" aria-hidden="true" />
-                  Scan QR
+                  <Keyboard className="w-3 h-3" aria-hidden="true" />
+                  {manualEntryOpen ? 'Hide manual entry' : 'Enter code manually'}
                 </button>
               </div>
 
-              {unassignedOptions.length > 0 && (
-                <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setScannerOpen(true)}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white px-4 py-3 text-sm font-bold shadow-sm cursor-pointer transition-colors"
+              >
+                <Camera className="w-4 h-4 text-[#FF6B00]" aria-hidden="true" />
+                {normalizedInput ? 'Scan Different QR Code' : 'Scan QR Code'}
+              </button>
+
+              {manualEntryOpen && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1.5">
                   <label
-                    htmlFor="admin-link-unassigned-pick"
-                    className="text-[11px] font-semibold text-slate-500 whitespace-nowrap"
+                    htmlFor="admin-link-qr-manual"
+                    className="block text-[11px] font-semibold text-slate-600"
                   >
-                    Quick pick:
+                    Desktop fallback — type exact 8-character code (or paste /q/ URL):
                   </label>
-                  <select
-                    id="admin-link-unassigned-pick"
-                    value=""
-                    onChange={(e) => {
-                      if (e.target.value) {
+                  <div className="relative">
+                    <QrCode
+                      className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="admin-link-qr-manual"
+                      type="text"
+                      value={qrInput}
+                      onChange={(e) => {
                         setQrInput(e.target.value);
                         setError(null);
-                      }
-                    }}
-                    className="flex-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-mono text-slate-700 focus:outline-none focus:border-[#FF6B00]"
-                  >
-                    <option value="">Choose an unassigned QR ({unassignedOptions.length})...</option>
-                    {unassignedOptions.map((q) => (
-                      <option key={q.id} value={q.code}>
-                        {q.code}
-                      </option>
-                    ))}
-                  </select>
+                      }}
+                      placeholder="e.g. aB7k9mQ2"
+                      maxLength={80}
+                      autoComplete="off"
+                      className="w-full rounded-lg border border-slate-200 bg-white pl-9 pr-8 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
+                    />
+                    {qrInput && (
+                      <button
+                        type="button"
+                        aria-label="Clear QR code"
+                        onClick={() => {
+                          setQrInput('');
+                          setResolvedStatus(null);
+                          setError(null);
+                        }}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
-              {/* Live QR status banner */}
+              {/* Live Scanned QR Confirmation Card */}
               {normalizedInput && (
                 <div
-                  className={`rounded-lg border px-3 py-2 text-[11px] flex items-start gap-2 ${
-                    !matchedQr
+                  className={`rounded-xl border p-3.5 text-xs space-y-1 ${
+                    validating
                       ? 'border-slate-200 bg-slate-50 text-slate-700'
-                      : matchedQr.status === 'unassigned'
+                      : !effectiveFound
+                      ? 'border-rose-200 bg-rose-50 text-rose-800'
+                      : effectiveStatus === 'unassigned'
                       ? 'border-emerald-200 bg-emerald-50 text-[#065F46]'
-                      : matchedQr.status === 'active'
-                      ? 'border-amber-200 bg-amber-50 text-amber-900'
+                      : effectiveStatus === 'active'
+                      ? 'border-amber-200 bg-amber-50 text-amber-950'
                       : 'border-rose-200 bg-rose-50 text-rose-800'
                   }`}
                 >
-                  {matchedQr?.status === 'unassigned' ? (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-[#0C831F] shrink-0 mt-0.5" aria-hidden="true" />
-                  ) : matchedQr?.status === 'active' || matchedQr?.status === 'blocked' ? (
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
-                  ) : (
-                    <QrCode className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
-                  )}
-                  <div>
-                    <span className="font-mono font-bold">{matchedQr?.code || normalizedInput}</span>{' '}
-                    {!matchedQr && '— not in local list; will verify directly in database.'}
-                    {matchedQr?.status === 'unassigned' && '— Unassigned and ready to link.'}
-                    {matchedQr?.status === 'active' &&
-                      `— Currently linked to ${matchedQr.storeName || 'another store'}${
-                        matchedQr.tableNumber ? ` (${matchedQr.tableNumber})` : ''
-                      }. Linking here will reassign it as Super Admin.`}
-                    {matchedQr?.status === 'blocked' &&
-                      '— Currently blocked. Linking as Admin will reactivate it for the selected store.'}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {validating ? (
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+                      ) : !effectiveFound || effectiveStatus === 'blocked' ? (
+                        <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      ) : effectiveStatus === 'unassigned' ? (
+                        <CheckCircle2 className="w-4 h-4 text-[#0C831F] shrink-0" aria-hidden="true" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" aria-hidden="true" />
+                      )}
+                      <span className="font-mono text-sm font-extrabold truncate">
+                        {displayCode}
+                      </span>
+                    </div>
+                    <span className="rounded-md bg-white/80 border border-black/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide shrink-0">
+                      {validating
+                        ? 'Checking…'
+                        : !effectiveFound
+                        ? 'Not Found'
+                        : effectiveStatus === 'unassigned'
+                        ? 'Unassigned'
+                        : effectiveStatus === 'active'
+                        ? 'Already Linked'
+                        : 'Blocked'}
+                    </span>
                   </div>
+
+                  <p className="text-[11px] leading-relaxed pl-6">
+                    {validating && 'Checking QR code status in database...'}
+                    {!validating &&
+                      !effectiveFound &&
+                      'This code does not exist in your QR inventory. Generate it first or scan a valid standee.'}
+                    {!validating &&
+                      effectiveFound &&
+                      effectiveStatus === 'unassigned' &&
+                      'Verified in database — unassigned and ready to link to the selected store.'}
+                    {!validating &&
+                      effectiveFound &&
+                      effectiveStatus === 'active' &&
+                      `Currently linked to ${effectiveStoreName || 'another store'}${
+                        effectiveStoreSlug ? ` (/${effectiveStoreSlug})` : ''
+                      }${effectiveTable ? ` · ${effectiveTable}` : ''}.`}
+                    {!validating &&
+                      effectiveFound &&
+                      effectiveStatus === 'blocked' &&
+                      'Currently blocked. Linking as Super Admin will reactivate it for the selected store.'}
+                  </p>
                 </div>
               )}
             </div>
 
-            {/* Step 2: Search & Select Store */}
-            <div className="space-y-2">
+            {/* Step 2: Store Selection using reusable SearchableSelect (>5 searchable, <=5 native) */}
+            <div className="space-y-1.5">
               <label
-                htmlFor="admin-link-store-search"
-                className="block text-xs font-bold text-slate-800"
+                htmlFor="admin-link-store-select"
+                className="flex items-center gap-1.5 text-xs font-bold text-slate-800"
               >
+                <Store className="w-3.5 h-3.5 text-[#0C831F]" aria-hidden="true" />
                 2. Select Store / Shop
               </label>
-              <div className="relative">
-                <Search
-                  className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
-                  aria-hidden="true"
-                />
-                <input
-                  id="admin-link-store-search"
-                  type="text"
-                  value={storeSearch}
-                  onChange={(e) => setStoreSearch(e.target.value)}
-                  placeholder="Search store name, /slug, city, or owner email..."
-                  className="w-full rounded-lg border border-slate-200 pl-9 pr-3 py-2 text-xs focus:outline-none focus:border-[#0C831F]"
-                />
-              </div>
-
-              <div
-                className="max-h-44 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100"
-                role="radiogroup"
-                aria-label="Stores"
-              >
-                {filteredShops.length === 0 ? (
-                  <div className="p-4 text-center text-xs text-slate-500">
-                    No stores match &ldquo;{storeSearch}&rdquo;.
-                  </div>
-                ) : (
-                  filteredShops.map((shop) => {
-                    const isSelected = shop.id === selectedStoreId;
-                    return (
-                      <button
-                        key={shop.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={isSelected}
-                        onClick={() => {
-                          setSelectedStoreId(shop.id);
-                          setError(null);
-                        }}
-                        className={`w-full text-left px-3 py-2.5 flex items-center justify-between gap-2 transition-colors cursor-pointer ${
-                          isSelected
-                            ? 'bg-[#ECFDF5] text-[#065F46]'
-                            : 'bg-white hover:bg-slate-50 text-slate-800'
-                        }`}
-                      >
-                        <div className="min-w-0 flex items-center gap-2.5">
-                          <Store
-                            className={`w-4 h-4 shrink-0 ${
-                              isSelected ? 'text-[#0C831F]' : 'text-slate-400'
-                            }`}
-                            aria-hidden="true"
-                          />
-                          <div className="min-w-0">
-                            <div className="text-xs font-bold truncate">{shop.name}</div>
-                            <div className="text-[11px] text-slate-500 font-mono truncate">
-                              /{shop.slug}
-                              {shop.city ? ` · ${shop.city}` : ''}
-                            </div>
-                          </div>
-                        </div>
-                        <span
-                          className={`w-4 h-4 rounded-full border-2 shrink-0 flex items-center justify-center ${
-                            isSelected ? 'border-[#0C831F] bg-[#0C831F]' : 'border-slate-300'
-                          }`}
-                        >
-                          {isSelected && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
-                        </span>
-                      </button>
-                    );
-                  })
-                )}
-              </div>
+              <SearchableSelect
+                id="admin-link-store-select"
+                options={storeOptions}
+                value={selectedStoreId}
+                onChange={(val) => {
+                  setSelectedStoreId(val);
+                  setError(null);
+                }}
+                placeholder="Choose a store..."
+                searchPlaceholder="Search store by name, phone, slug, or ID..."
+                emptyText="No stores found"
+                clearable
+              />
             </div>
 
             {/* Step 3: Optional Table Number */}
@@ -373,12 +402,12 @@ export const AdminLinkQrModal: React.FC<AdminLinkQrModalProps> = ({
                 value={tableNumber}
                 onChange={(e) => setTableNumber(e.target.value)}
                 placeholder="e.g. Counter 1 or Table 4"
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs focus:outline-none focus:border-[#0C831F]"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs sm:text-sm focus:outline-none focus:border-[#0C831F]"
               />
             </div>
 
             {/* Confirmation required when reassigning an already-active QR to another store */}
-            {isReassigningOtherStore && matchedQr && selectedShop && (
+            {isReassigningOtherStore && selectedShop && (
               <label className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3 cursor-pointer">
                 <input
                   type="checkbox"
@@ -390,8 +419,8 @@ export const AdminLinkQrModal: React.FC<AdminLinkQrModalProps> = ({
                   className="mt-0.5 h-4 w-4 accent-[#FF6B00] shrink-0"
                 />
                 <span className="text-[11px] leading-relaxed text-amber-950">
-                  I confirm reassigning <strong className="font-mono">{matchedQr.code}</strong> from{' '}
-                  <strong>{matchedQr.storeName || 'its current store'}</strong> to{' '}
+                  I confirm reassigning <strong className="font-mono">{displayCode}</strong> from{' '}
+                  <strong>{effectiveStoreName || 'its current store'}</strong> to{' '}
                   <strong>{selectedShop.name}</strong>. Scans will immediately open the new store.
                 </span>
               </label>
@@ -414,7 +443,13 @@ export const AdminLinkQrModal: React.FC<AdminLinkQrModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={submitting || !selectedStoreId || !normalizedInput}
+              disabled={
+                submitting ||
+                validating ||
+                !selectedStoreId ||
+                !normalizedInput ||
+                Boolean(resolvedStatus && !resolvedStatus.found)
+              }
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#0C831F] hover:bg-emerald-800 text-white px-4 py-2 text-xs font-bold disabled:opacity-50 cursor-pointer"
             >
               {submitting ? (

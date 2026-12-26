@@ -46,6 +46,7 @@ import { useToast } from '../Toast';
 import { usePlatformSettings } from '../../contexts/PlatformSettingsContext';
 import { DEFAULT_APP_LOGO_URL } from '../../utils/platformSettings';
 import { AdminLinkQrModal, AdminQrUnlinkConfirmModal } from './AdminQrLinkModal';
+import { SearchableSelect } from '../SearchableSelect';
 
 interface AdminQrInventoryTabProps {
   qrCodes: QrCodeRecord[];
@@ -692,19 +693,21 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
               <label htmlFor="custom-shop-select" className="block text-[11px] font-bold text-slate-700 mb-1">
                 Select Existing Store (optional)
               </label>
-              <select
+              <SearchableSelect
                 id="custom-shop-select"
+                options={shops.map((s) => ({
+                  value: s.id,
+                  label: s.name,
+                  subtitle: `/${s.slug}`,
+                  keywords: [s.phoneWhatsApp || '', s.ownerEmail || '', s.city || '', s.id],
+                }))}
                 value={customShopId}
-                onChange={(e) => handleSelectCustomShop(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#0C831F]"
-              >
-                <option value="">Type custom name instead...</option>
-                {shops.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} (/{s.slug})
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => handleSelectCustomShop(val)}
+                placeholder="Type custom name instead..."
+                searchPlaceholder="Search store by name, phone, or ID..."
+                emptyText="No stores found"
+                clearable
+              />
             </div>
             <div>
               <label htmlFor="custom-store-name" className="block text-[11px] font-bold text-slate-700 mb-1">
@@ -844,19 +847,19 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
               className="w-full rounded-lg border border-slate-200 pl-9 pr-3 py-2 text-xs focus:outline-none focus:border-[#FF6B00]"
             />
           </div>
-          <select
-            aria-label="Filter by batch"
+          <SearchableSelect
+            ariaLabel="Filter by batch"
+            options={[
+              { value: 'all', label: 'All Batches (Internal)' },
+              ...batchNames.map((b) => ({ value: b, label: b })),
+            ]}
             value={batchFilter}
-            onChange={(e) => setBatchFilter(e.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:border-[#FF6B00]"
-          >
-            <option value="all">All Batches (Internal)</option>
-            {batchNames.map((b) => (
-              <option key={b} value={b}>
-                {b}
-              </option>
-            ))}
-          </select>
+            onChange={(val) => setBatchFilter(val || 'all')}
+            placeholder="All Batches (Internal)"
+            searchPlaceholder="Search batch name..."
+            emptyText="No batches found"
+            className="sm:w-56 shrink-0"
+          />
         </div>
 
         {/* Inventory Table (batch metadata stays strictly here for internal tracking) */}
@@ -1062,21 +1065,23 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
               {editStatus !== 'unassigned' && (
                 <>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    <label htmlFor="admin-override-store-select" className="block text-xs font-semibold text-slate-700 mb-1">
                       Store / Restaurant
                     </label>
-                    <select
+                    <SearchableSelect
+                      id="admin-override-store-select"
+                      options={shops.map((s) => ({
+                        value: s.id,
+                        label: s.name,
+                        subtitle: `/${s.slug}`,
+                        keywords: [s.phoneWhatsApp || '', s.ownerEmail || '', s.city || '', s.id],
+                      }))}
                       value={editStoreId}
-                      onChange={(e) => setEditStoreId(e.target.value)}
-                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
-                    >
-                      <option value="">Select store...</option>
-                      {shops.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name} (/{s.slug})
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(val) => setEditStoreId(val)}
+                      placeholder="Select store..."
+                      searchPlaceholder="Search store by name, phone, or ID..."
+                      emptyText="No stores found"
+                    />
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">

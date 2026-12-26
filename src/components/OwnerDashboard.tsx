@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { SearchableSelect } from './SearchableSelect';
 import {
   ArrowLeft,
   BarChart3,
@@ -442,21 +443,24 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
               </span>
             ) : (
               <>
-                <label htmlFor="owner-shop-switch" className="sr-only">Switch active store</label>
-                <select
-                  id="owner-shop-switch"
-                  value={activeShop.slug}
-                  onChange={(e) =>
-                    onNavigate({ view: 'dashboard', shopSlug: e.target.value, tab: activeTab })
-                  }
-                  className="text-xs sm:text-sm font-bold text-[#111827] bg-transparent border border-slate-200 rounded-xl px-2.5 py-1.5 max-w-[165px] sm:max-w-[260px] truncate cursor-pointer focus:outline-none focus:border-[#FF6B00]"
-                >
-                  {shops.map((s) => (
-                    <option key={s.id} value={s.slug}>
-                      {s.name} ({s.businessType})
-                    </option>
-                  ))}
-                </select>
+              <SearchableSelect
+                id="owner-shop-switch"
+                ariaLabel="Switch active store"
+                options={shops.map((s) => ({
+                  value: s.slug,
+                  label: s.name,
+                  subtitle: `${s.businessType} · /${s.slug}`,
+                  keywords: [s.phoneWhatsApp || '', s.city || '', s.id],
+                }))}
+                value={activeShop.slug}
+                onChange={(nextSlug) =>
+                  onNavigate({ view: 'dashboard', shopSlug: nextSlug, tab: activeTab })
+                }
+                placeholder="Switch store..."
+                searchPlaceholder="Search store..."
+                emptyText="No stores found"
+                className="min-w-[155px] sm:min-w-[230px]"
+              />
               </>
             )}
           </div>

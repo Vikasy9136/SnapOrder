@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Search, ShoppingBag } from 'lucide-react';
 import type { Order, OrderStatus, Shop } from '../../types';
 import { formatINR } from '../../utils/commerce';
+import { SearchableSelect } from '../SearchableSelect';
 
 interface AdminOrdersTabProps {
   shops: Shop[];
@@ -84,20 +85,25 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
           />
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor="admin-orders-shop" className="sr-only">Filter by store</label>
-          <select
+          <SearchableSelect
             id="admin-orders-shop"
+            ariaLabel="Filter by store"
+            options={[
+              { value: 'all', label: `All Stores (${shops.length})` },
+              ...shops.map((s) => ({
+                value: s.id,
+                label: s.name,
+                subtitle: `/${s.slug}`,
+                keywords: [s.phoneWhatsApp || '', s.ownerEmail || '', s.id],
+              })),
+            ]}
             value={shopFilter}
-            onChange={(e) => setShopFilter(e.target.value)}
-            className="text-xs font-semibold bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:border-[#FF6B00] cursor-pointer"
-          >
-            <option value="all">All Stores ({shops.length})</option>
-            {shops.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
+            onChange={(val) => setShopFilter(val || 'all')}
+            placeholder={`All Stores (${shops.length})`}
+            searchPlaceholder="Search store by name, phone, or ID..."
+            emptyText="No stores found"
+            className="min-w-[165px]"
+          />
 
           <label htmlFor="admin-orders-status" className="sr-only">Filter by status</label>
           <select

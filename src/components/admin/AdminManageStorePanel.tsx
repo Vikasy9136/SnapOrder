@@ -17,6 +17,7 @@ import {
   TrendingUp,
   Upload,
 } from 'lucide-react';
+import { SearchableSelect } from '../SearchableSelect';
 import type {
   BannerPlacement,
   BannerStyle,
@@ -620,21 +621,30 @@ export const AdminManageStorePanel: React.FC<AdminManageStorePanelProps> = ({
             <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
               <h3 className="text-sm font-bold text-slate-900">Plan &amp; Status</h3>
               <div>
-                <label className="text-[11px] font-semibold text-slate-500 block mb-1">
+                <label htmlFor="manage-store-plan" className="text-[11px] font-semibold text-slate-500 block mb-1">
                   Subscription Plan
                 </label>
-                <select
+                <SearchableSelect
+                  id="manage-store-plan"
                   value={shop.planId || ''}
-                  onChange={(e) => handlePlanChange(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#FF6B00]"
-                >
-                  <option value="">{shop.plan.toUpperCase()} Plan</option>
-                  {subscriptionPlans.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} — {formatINR(p.priceInr)} / {p.billingCycle}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => handlePlanChange(val)}
+                  placeholder={`${shop.plan.toUpperCase()} Plan`}
+                  searchPlaceholder="Search plan by name or billing cycle..."
+                  options={[
+                    {
+                      value: '',
+                      label: `${shop.plan.toUpperCase()} Plan`,
+                      subtitle: 'Current fallback plan',
+                    },
+                    ...subscriptionPlans.map((p) => ({
+                      value: p.id,
+                      label: p.name,
+                      subtitle: `${formatINR(p.priceInr)} / ${p.billingCycle}`,
+                      keywords: [p.billingCycle, p.id],
+                    })),
+                  ]}
+                  triggerClassName="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#FF6B00]"
+                />
               </div>
               <div className="flex items-center justify-between pt-2 border-t border-slate-100">
                 <div>

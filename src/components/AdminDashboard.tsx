@@ -40,6 +40,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { SearchableSelect } from './SearchableSelect';
 import {
   getDefaultThemeForBusinessType,
   THEME_TEMPLATES,
@@ -2129,11 +2130,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <label htmlFor="shop-plan" className="block text-xs font-semibold text-slate-700 mb-1">
                     Subscription Plan
                   </label>
-                  <select
+                  <SearchableSelect
                     id="shop-plan"
                     value={form.planId || form.plan}
-                    onChange={(e) => {
-                      const val = e.target.value;
+                    onChange={(val) => {
                       const matched = subscriptionPlans.find((p) => p.id === val);
                       if (matched) {
                         setForm((prev) => ({
@@ -2149,22 +2149,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         }));
                       }
                     }}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#FF6B00]"
-                  >
-                    {subscriptionPlans.length > 0 ? (
-                      subscriptionPlans.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} ({formatINR(p.priceInr)})
-                        </option>
-                      ))
-                    ) : (
-                      <>
-                        <option value="trial">Trial</option>
-                        <option value="monthly">Monthly</option>
-                        <option value="yearly">Yearly</option>
-                      </>
-                    )}
-                  </select>
+                    placeholder="Select subscription plan"
+                    searchPlaceholder="Search plan by name or billing cycle..."
+                    options={
+                      subscriptionPlans.length > 0
+                        ? subscriptionPlans.map((p) => ({
+                            value: p.id,
+                            label: p.name,
+                            subtitle: `${formatINR(p.priceInr)} / ${p.billingCycle}`,
+                            keywords: [p.billingCycle, p.id],
+                          }))
+                        : [
+                            { value: 'trial', label: 'Trial' },
+                            { value: 'monthly', label: 'Monthly' },
+                            { value: 'yearly', label: 'Yearly' },
+                          ]
+                    }
+                    triggerClassName="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#FF6B00]"
+                  />
                 </div>
 
                 <div>

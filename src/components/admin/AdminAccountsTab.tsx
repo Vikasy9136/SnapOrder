@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { SearchableSelect } from '../SearchableSelect';
 import {
   Mail,
   Pencil,
@@ -466,23 +467,25 @@ export const AdminAccountsTab: React.FC<AdminAccountsTabProps> = ({
                     {isSupabaseConfigured ? (
                       <>
                         {shops.length > 0 && !accountsRpcMissing && (
-                          <select
-                            aria-label={`Assign store for ${u.email}`}
+                          <SearchableSelect
+                            ariaLabel={`Assign store for ${u.email}`}
                             disabled={isBusy}
+                            options={shops.map((s) => ({
+                              value: s.id,
+                              label: s.name,
+                              subtitle: `/${s.slug}`,
+                              keywords: [s.phoneWhatsApp || '', s.ownerEmail || '', s.id],
+                            }))}
                             value={u.shopId || assignedShop?.id || ''}
-                            onChange={(e) => {
-                              const nextShopId = e.target.value;
+                            onChange={(nextShopId) => {
                               if (!nextShopId) return;
                               void handleRoleUpdate(u, 'owner', nextShopId);
                             }}
-                            className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer focus:outline-none focus:border-[#FF6B00]"
-                          >
-                            {shops.map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.name}
-                              </option>
-                            ))}
-                          </select>
+                            placeholder="Assign store..."
+                            searchPlaceholder="Search store by name, phone, or ID..."
+                            emptyText="No stores found"
+                            className="min-w-[160px]"
+                          />
                         )}
                         <button
                           type="button"
@@ -552,23 +555,26 @@ export const AdminAccountsTab: React.FC<AdminAccountsTabProps> = ({
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     {shops.length > 0 && (
                       <>
-                        <select
-                          aria-label={`Select store for ${u.email}`}
+                        <SearchableSelect
+                          ariaLabel={`Select store for ${u.email}`}
+                          options={shops.map((s) => ({
+                            value: s.id,
+                            label: s.name,
+                            subtitle: `/${s.slug}`,
+                            keywords: [s.phoneWhatsApp || '', s.ownerEmail || '', s.id],
+                          }))}
                           value={selectedShopId}
-                          onChange={(e) =>
+                          onChange={(nextId) =>
                             setSelectedShopByUser((prev) => ({
                               ...prev,
-                              [u.id]: e.target.value,
+                              [u.id]: nextId,
                             }))
                           }
-                          className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer"
-                        >
-                          {shops.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.name}
-                            </option>
-                          ))}
-                        </select>
+                          placeholder="Select store..."
+                          searchPlaceholder="Search store by name, phone, or ID..."
+                          emptyText="No stores found"
+                          className="min-w-[160px]"
+                        />
                         <button
                           type="button"
                           disabled={isBusy || !selectedShopId}

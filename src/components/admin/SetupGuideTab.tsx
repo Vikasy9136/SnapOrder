@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { SearchableSelect } from '../SearchableSelect';
 import {
   BookOpen,
   Check,
@@ -174,19 +175,21 @@ export const SetupGuideTab: React.FC<SetupGuideTabProps> = ({
               <label htmlFor="guide-store-select" className="block text-[11px] font-semibold text-slate-600 mb-1">
                 Personalize for store (optional)
               </label>
-              <select
+              <SearchableSelect
                 id="guide-store-select"
+                options={shops.map((s) => ({
+                  value: s.slug,
+                  label: s.name,
+                  subtitle: `/${s.slug}`,
+                  keywords: [s.phoneWhatsApp || '', s.ownerEmail || '', s.id],
+                }))}
                 value={selectedSlug}
-                onChange={(e) => handleSelectShop(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#FF6B00] cursor-pointer"
-              >
-                <option value="">General template</option>
-                {shops.map((s) => (
-                  <option key={s.id} value={s.slug}>
-                    {s.name} (/{s.slug})
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => handleSelectShop(val)}
+                placeholder="General template"
+                searchPlaceholder="Search store by name, phone, or ID..."
+                emptyText="No stores found"
+                clearable
+              />
             </div>
           )}
         </div>

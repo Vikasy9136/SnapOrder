@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { SearchableSelect } from '../SearchableSelect';
 import {
   ArrowDown,
   ArrowUp,
@@ -508,18 +509,21 @@ export const CampaignsManager: React.FC<CampaignsManagerProps> = ({
                   <label htmlFor="camp-shop" className="block text-xs font-semibold text-slate-700 mb-1">
                     Linked Shop *
                   </label>
-                  <select
+                  <SearchableSelect
                     id="camp-shop"
+                    options={shops.map((s) => ({
+                      value: s.id,
+                      label: s.name,
+                      subtitle: `/${s.slug}`,
+                      keywords: [s.phoneWhatsApp || '', s.ownerEmail || '', s.id],
+                    }))}
                     value={form.shopId}
-                    onChange={(e) => handleShopChange(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#FF6B00]"
-                  >
-                    {shops.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name} (/{s.slug})
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => handleShopChange(val)}
+                    placeholder="Select store..."
+                    searchPlaceholder="Search store by name, phone, or ID..."
+                    emptyText="No stores found"
+                    required
+                  />
                 </div>
 
                 <div>

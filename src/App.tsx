@@ -1720,11 +1720,14 @@ function AppContent() {
       }
 
       if (isSupabaseConfigured) {
+        const updatedShops = db.shops.map((s) =>
+          s.id === params.shopId ? { ...s, mustChangePassword: false } : s
+        );
         const res = await updateSupabasePasswordWithGateClear({
           email: currentUser.email,
           currentPassword: params.currentPassword,
           newPassword: params.newPassword,
-          shops: db.shops,
+          shops: updatedShops,
         });
         if (res.error || !res.user) {
           return { error: res.error || 'Could not update your password.' };
@@ -1734,6 +1737,12 @@ function AppContent() {
         } catch {
           // User metadata is already cleared; keep going smoothly
         }
+        setDb((prev) => ({
+          ...prev,
+          shops: prev.shops.map((s) =>
+            s.id === params.shopId ? { ...s, mustChangePassword: false } : s
+          ),
+        }));
         setCurrentUser({ ...res.user, mustChangePassword: false });
       } else {
         const localRes = updateUserPasswordAndClearGate(
@@ -1746,15 +1755,14 @@ function AppContent() {
           return { error: localRes.error || 'Could not update your password.' };
         }
         setUsers(localRes.users);
+        setDb((prev) => ({
+          ...prev,
+          shops: prev.shops.map((s) =>
+            s.id === params.shopId ? { ...s, mustChangePassword: false } : s
+          ),
+        }));
         setCurrentUser(localRes.user);
       }
-
-      setDb((prev) => ({
-        ...prev,
-        shops: prev.shops.map((s) =>
-          s.id === params.shopId ? { ...s, mustChangePassword: false } : s
-        ),
-      }));
 
       showToast({
         title: 'Password updated!',

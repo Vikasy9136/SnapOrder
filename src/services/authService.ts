@@ -218,18 +218,75 @@ export async function updateSupabasePasswordWithGateClear(params: {
   if (!isSupabaseConfigured || !supabase) {
     return { error: 'Supabase Auth is not configured.' };
   }
+  const normEmail = normalizeEmail(params.email);
   const ephemeral = createEphemeralSupabaseClient();
+
   if (ephemeral) {
-    const { error: verifyErr } = await ephemeral.auth.signInWithPassword({
-      email: normalizeEmail(params.email),
+    // 1. Verify the current/temporary password on an isolated client so we never
+    //    clobber the active session if the user mistypes it.
+    //    IMPORTANT: Never call ephemeral.auth.signOut() with default scope ('global'),
+    //    because global sign-out revokes the owner's main Auth session and causes
+    //    "Auth session missing!" on the very next updateUser() call.
+    const { data: verifyData, error: verifyErr } = await ephemeral.auth.signInWithPassword({
+      email: normEmail,
       password: params.currentPassword,
     });
-    if (verifyErr) {
+    if (verifyErr || !verifyData.session || !verifyData.user) {
       return {
         error: 'Current / temporary password is incorrect. Please check your welcome email.',
       };
     }
-    await ephemeral.auth.signOut();
+
+    // 2. Update the password and clear must_change_password on the guaranteed-live
+    //    verified session (works even if the main browser session expired while
+    //    the owner switched apps on mobile to copy their temporary password).
+    const { data: updateData, error: updateErr } = await ephemeral.auth.updateUser({
+      password: params.newPassword,
+      data: { must_change_password: false },
+    });
+    if (updateErr || !updateData.user) {
+      return { error: updateErr?.message || 'Could not update your password. Please try again.' };
+    }
+
+    // 3. Hand the fresh valid session back to the main Supabase client so the owner
+    //    stays cleanly authenticated when entering the dashboard.
+    const { data: freshSessionData } = await ephemeral.auth.getSession();
+    const freshSession = freshSessionData.session || verifyData.session;
+    const { error: setSessionErr } = await supabase.auth.setSession({
+      access_token: freshSession.access_token,
+      refresh_token: freshSession.refresh_token,
+    });
+    if (setSessionErr) {
+      // Fallback: if Supabase rotated/invalidated the old token on password change,
+      // establish a brand-new session with the new password directly.
+      const { error: reSignInErr } = await supabase.auth.signInWithPassword({
+        email: normEmail,
+        password: params.newPassword,
+      });
+      if (reSignInErr) {
+        return {
+          error:
+            'Your password was updated, but we could not refresh your session. Please sign in with your new password.',
+        };
+      }
+    }
+
+    const hydrated = await hydrateSupabaseAuthUser(updateData.user, params.shops || []);
+    return { user: { ...hydrated, mustChangePassword: false } };
+  }
+
+  // Fallback path if ephemeral client cannot be created
+  const { data: sessionCheck } = await supabase.auth.getSession();
+  if (!sessionCheck.session) {
+    const { error: reauthErr } = await supabase.auth.signInWithPassword({
+      email: normEmail,
+      password: params.currentPassword,
+    });
+    if (reauthErr) {
+      return {
+        error: 'Current / temporary password is incorrect. Please check your welcome email.',
+      };
+    }
   }
 
   const { data, error } = await supabase.auth.updateUser({
@@ -277,8 +334,8 @@ export async function provisionOwnerAccountAsAdmin(params: {
     }
     return { error: error.message || 'Could not create owner auth account.' };
   }
-  // Immediately clear any ephemeral session object
-  await ephemeral.auth.signOut();
+  // Immediately clear only the ephemeral local session so no other session is revoked
+  await ephemeral.auth.signOut({ scope: 'local' });
   return {
     userId: data.user?.id,
     created: Boolean(data.user?.id),

@@ -49,14 +49,14 @@ function sanitizeHeaderValue(value: string): string {
 }
 
 function sanitizePdfFilename(raw: unknown, fallbackOrderCode: string): string {
-  const base = String(raw || `SnapOrder-Receipt-${fallbackOrderCode || 'ORDER'}.pdf`)
+  const base = String(raw || `Duklo-Receipt-${fallbackOrderCode || 'ORDER'}.pdf`)
     .trim()
     .replace(/[\r\n"\\/:*?<>|]+/g, '-')
     .replace(/\s+/g, '-')
     .replace(/-+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 80);
-  const withExt = base.toLowerCase().endsWith('.pdf') ? base : `${base || 'SnapOrder-Receipt'}.pdf`;
+  const withExt = base.toLowerCase().endsWith('.pdf') ? base : `${base || 'Duklo-Receipt'}.pdf`;
   return withExt;
 }
 
@@ -714,7 +714,7 @@ Deno.serve(async (req: Request) => {
       .eq('id', 1)
       .maybeSingle();
     const pRow = (platformRow || {}) as Record<string, unknown>;
-    const brandName = String(pRow.brand_name || pRow.app_name || 'SnapOrder').trim();
+    const brandName = String(pRow.brand_name || pRow.app_name || 'Duklo').trim();
     const primaryColor = /^#[0-9a-fA-F]{6}$/.test(String(pRow.primary_color || '').trim())
       ? String(pRow.primary_color).trim()
       : '#FF6B00';

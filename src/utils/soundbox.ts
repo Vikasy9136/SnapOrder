@@ -50,7 +50,7 @@ export function buildSoundboxAnnouncement(params: {
 }): string {
   const lang = normalizeSoundboxLanguage(params.language);
   const amt = Math.max(0, Math.round(Number(params.amount) || 0));
-  const fallbackApp = (params.appName || 'SnapOrder').trim().slice(0, 40) || 'SnapOrder';
+  const fallbackApp = (params.appName || 'Duklo').trim().slice(0, 40) || 'Duklo';
   const store = (params.storeName || fallbackApp).trim().slice(0, 60);
 
   if (params.isTest) {

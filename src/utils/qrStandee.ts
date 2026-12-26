@@ -86,7 +86,7 @@ export function buildStandeeFooterLines(params: {
   appName: string;
   supportPhone?: string | null;
 }): { phoneLine: string | null; poweredByLine: string } {
-  const cleanAppName = String(params.appName || 'SnapOrder').trim() || 'SnapOrder';
+  const cleanAppName = String(params.appName || 'Duklo').trim() || 'Duklo';
   const cleanPhone = String(params.supportPhone || '').trim();
   return {
     phoneLine: cleanPhone ? cleanPhone : null,
@@ -121,7 +121,7 @@ export function buildStandeePdfFilename(params: {
       .replace(/^-+|-+$/g, '')
       .slice(0, 32);
 
-  const brand = slug(params.appName || 'snaporder') || 'snaporder';
+  const brand = slug(params.appName || 'duklo') || 'duklo';
   const suffix =
     params.mode === 'custom' && params.customStoreName?.trim()
       ? `standee-${slug(params.customStoreName)}`

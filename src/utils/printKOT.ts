@@ -166,7 +166,7 @@ export function buildKotHtmlDocument(
     <span>Prep Target:</span>
     <span>${order.prepTimeMins || 15} mins</span>
   </div>
-  <div class="footer">--- Powered by SnapOrder KDS ---</div>
+  <div class="footer">--- Powered by Duklo KDS ---</div>
 </body>
 </html>`;
 }

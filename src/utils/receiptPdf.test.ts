@@ -67,9 +67,9 @@ const sampleOrder: Order = {
 };
 
 test('buildReceiptFilename sanitizes unsafe characters and forces .pdf', () => {
-  assert.equal(buildReceiptFilename('SR-1001'), 'SnapOrder-Receipt-SR-1001.pdf');
-  assert.equal(buildReceiptFilename('../bad code/12'), 'SnapOrder-Receipt-bad-code-12.pdf');
-  assert.equal(buildReceiptFilename(''), 'SnapOrder-Receipt-ORDER.pdf');
+  assert.equal(buildReceiptFilename('SR-1001'), 'Duklo-Receipt-SR-1001.pdf');
+  assert.equal(buildReceiptFilename('../bad code/12'), 'Duklo-Receipt-bad-code-12.pdf');
+  assert.equal(buildReceiptFilename(''), 'Duklo-Receipt-ORDER.pdf');
 });
 
 test('formatInrPdf uses ASCII Rs. prefix for standard PDF font support', () => {
@@ -79,7 +79,7 @@ test('formatInrPdf uses ASCII Rs. prefix for standard PDF font support', () => {
 
 test('generateOrderReceiptPdfBase64 produces a valid Base64 PDF payload', () => {
   const { base64, filename, dataUri } = generateOrderReceiptPdfBase64(sampleOrder, sampleShop);
-  assert.equal(filename, 'SnapOrder-Receipt-SR-1001.pdf');
+  assert.equal(filename, 'Duklo-Receipt-SR-1001.pdf');
   assert.ok(dataUri.startsWith('data:application/pdf;'));
   assert.ok(base64.startsWith('JVBERi0')); // Base64 of "%PDF-"
   assert.ok(base64.length > 500);

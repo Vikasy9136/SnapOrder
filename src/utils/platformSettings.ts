@@ -23,9 +23,11 @@ export interface PlatformSettings {
   updatedAt?: string;
 }
 
+export const DEFAULT_APP_LOGO_URL = '/brand/snaporder-mark.png';
+
 export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   id: 1,
-  brandName: 'SnapOrder',
+  brandName: 'Duklo',
   brandTagline: 'Smart QR Menu & Local Ordering',
   logoUrl: '',
   supportEmail: 'vikashometv91@gmail.com',
@@ -157,10 +159,10 @@ export function toPlatformSettingsDbPayload(settings: PlatformSettings): Record<
 
 /**
  * Splits a brand name into two halves for the two-tone wordmark
- * (e.g. "SnapOrder" -> ["Snap", "Order"], "Quick Menu" -> ["Quick ", "Menu"]).
+ * (e.g. "Duklo" -> ["Duklo", ""], "Quick Menu" -> ["Quick ", "Menu"]).
  */
 export function splitBrandWordmark(brandName: string): [string, string] {
-  const clean = (brandName || 'SnapOrder').trim();
+  const clean = (brandName || 'Duklo').trim();
   if (clean.includes(' ')) {
     const idx = clean.lastIndexOf(' ');
     return [clean.slice(0, idx + 1), clean.slice(idx + 1)];

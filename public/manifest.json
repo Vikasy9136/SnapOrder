@@ -1,7 +1,7 @@
 {
   "id": "/dashboard",
-  "name": "SnapOrder — Smart QR Ordering",
-  "short_name": "SnapOrder",
+  "name": "Duklo — Smart QR Ordering",
+  "short_name": "Duklo",
   "description": "Multi-tenant QR ordering and merchant Soundbox PWA for local shops and restaurants.",
   "display": "standalone",
   "start_url": "/dashboard",

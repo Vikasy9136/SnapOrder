@@ -8,6 +8,10 @@ import { DashboardSkeleton, StorefrontSkeleton } from './components/LoadingSkele
 import { OfflineIndicator } from './components/PWAControls';
 import { SnapOrderLogo } from './components/SnapOrderLogo';
 import { ToastProvider, useToast } from './components/Toast';
+import {
+  getPlatformSettingsSnapshot,
+  usePlatformSettings,
+} from './contexts/PlatformSettingsContext';
 import type {
   CompleteOnboardingPayload,
   CompleteOnboardingResult,
@@ -431,13 +435,14 @@ function routeToPath(route: PortalRoute): string {
       return q ? `${base}?${q}` : base;
     }
     case 'qr_redirect':
-      return `/q/${encodeURIComponent(route.code.toUpperCase())}`;
+      return `/q/${encodeURIComponent(route.code)}`;
     case 'not_found':
       return route.path || '/404';
   }
 }
 
 function AppContent() {
+  const { settings: brandSettings } = usePlatformSettings();
   const [db, setDb] = useState<SnapOrderDatabase>(() => loadDatabase());
   const [users, setUsers] = useState<AuthUser[]>(() =>
     isSupabaseConfigured ? [] : loadUsers()
@@ -1580,7 +1585,7 @@ function AppContent() {
 
       showToast({
         title: 'Password updated!',
-        description: 'Welcome to your SnapOrder dashboard.',
+        description: `Welcome to your ${getPlatformSettingsSnapshot().brandName || 'Duklo'} dashboard.`,
         variant: 'success',
       });
       return {};
@@ -2915,7 +2920,7 @@ function AppContent() {
                 onClick={() => navigate({ view: 'landing' })}
                 className="mt-6 rounded-full btn-brand-orange px-6 py-2.5 text-sm font-bold cursor-pointer"
               >
-                Back to SnapOrder
+                Back to {brandSettings.brandName}
               </button>
             </div>
           );
@@ -2928,14 +2933,14 @@ function AppContent() {
                 Store activation pending approval
               </h1>
               <p className="mt-2 max-w-md text-sm text-[#4B5563]">
-                <strong>{targetShop.name}</strong> owner login is paused until SnapOrder Super Admin reviews and approves this store.
+                <strong>{targetShop.name}</strong> owner login is paused until {brandSettings.brandName} Super Admin reviews and approves this store.
               </p>
               <button
                 type="button"
                 onClick={() => navigate({ view: 'landing' })}
                 className="mt-6 rounded-full btn-brand-orange px-6 py-2.5 text-sm font-bold cursor-pointer"
               >
-                Back to SnapOrder
+                Back to {brandSettings.brandName}
               </button>
             </div>
           );
@@ -2982,7 +2987,7 @@ function AppContent() {
                 onClick={() => navigate({ view: 'landing' })}
                 className="mt-6 rounded-full btn-brand-orange px-6 py-2.5 text-sm font-bold cursor-pointer"
               >
-                Back to SnapOrder
+                Back to {brandSettings.brandName}
               </button>
             </div>
           );
@@ -3053,7 +3058,7 @@ function AppContent() {
                 onClick={() => navigate({ view: 'landing' })}
                 className="mt-6 rounded-full btn-brand-orange px-6 py-2.5 text-sm font-bold cursor-pointer"
               >
-                Back to SnapOrder
+                Back to {brandSettings.brandName}
               </button>
             </div>
           );
@@ -3066,7 +3071,7 @@ function AppContent() {
                 This store is currently unavailable
               </h1>
               <p className="mt-2 max-w-md text-sm text-[#4B5563]">
-                Ordering for <strong>{shop.name}</strong> has been temporarily suspended by SnapOrder.
+                Ordering for <strong>{shop.name}</strong> has been temporarily suspended by {brandSettings.brandName}.
               </p>
               <button
                 type="button"
@@ -3086,7 +3091,7 @@ function AppContent() {
                 Store activation pending approval
               </h1>
               <p className="mt-2 max-w-md text-sm text-[#4B5563]">
-                <strong>{shop.name}</strong> is being verified by SnapOrder Admin and will go live shortly.
+                <strong>{shop.name}</strong> is being verified by {brandSettings.brandName} Admin and will go live shortly.
               </p>
               <button
                 type="button"
@@ -3132,7 +3137,7 @@ function AppContent() {
                 onClick={() => navigate({ view: 'landing' })}
                 className="mt-6 rounded-full btn-brand-orange px-6 py-2.5 text-sm font-bold cursor-pointer"
               >
-                Back to SnapOrder
+                Back to {brandSettings.brandName}
               </button>
             </div>
           );

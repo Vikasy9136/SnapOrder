@@ -20,6 +20,7 @@ import {
 import { usePlatformSettings } from '../../contexts/PlatformSettingsContext';
 import { deletePlatformAssetFile, uploadPlatformAssetFile } from '../../lib/mediaUpload';
 import {
+  DEFAULT_APP_LOGO_URL,
   DEFAULT_PLATFORM_SETTINGS,
   splitBrandWordmark,
   type PlatformSettings,
@@ -101,8 +102,8 @@ export const AdminBrandSettingsTab: React.FC = () => {
       if (saved.ok) {
         await refreshSettings();
         showToast({
-          title: 'Logo removed',
-          description: `Reverted to the clean ${nextDraft.brandName} text wordmark.`,
+          title: 'Custom logo removed',
+          description: `Reverted to the built-in ${nextDraft.brandName} logo.`,
           variant: 'success',
         });
       }
@@ -530,20 +531,11 @@ export const AdminBrandSettingsTab: React.FC = () => {
 
             <div className="p-4 bg-white border-b border-slate-200 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2 min-w-0">
-                {draft.logoUrl ? (
-                  <img
-                    src={draft.logoUrl}
-                    alt={draft.brandName}
-                    className="w-8 h-8 rounded-lg object-contain bg-white border border-slate-200 p-0.5 shrink-0"
-                  />
-                ) : (
-                  <span
-                    className="w-8 h-8 rounded-lg flex items-center justify-center text-sm font-extrabold text-white shrink-0"
-                    style={{ backgroundColor: draft.primaryColor || '#FF6B00' }}
-                  >
-                    {(draft.brandName || 'S').trim().charAt(0).toUpperCase()}
-                  </span>
-                )}
+                <img
+                  src={draft.logoUrl || DEFAULT_APP_LOGO_URL}
+                  alt={draft.brandName}
+                  className="w-8 h-8 rounded-lg object-contain bg-white border border-slate-200 p-0.5 shrink-0"
+                />
                 <span className="text-sm font-bold font-display leading-none text-[#0B1220] truncate">
                   {wordFirst}
                   {wordSecond && (

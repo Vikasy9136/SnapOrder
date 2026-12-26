@@ -141,7 +141,7 @@ Deno.serve(async (req: Request) => {
     const appName = String(
       (platformRow as Record<string, unknown> | null)?.brand_name ||
       (platformRow as Record<string, unknown> | null)?.app_name ||
-      'SnapOrder'
+      'Duklo'
     ).trim();
     const logoUrl = String(
       (platformRow as Record<string, unknown> | null)?.logo_url || '/pwa-192x192.png'

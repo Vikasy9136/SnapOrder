@@ -27,7 +27,7 @@ export function formatInrPdf(amount: number): string {
 export function buildReceiptFilename(orderCode: string): string {
   const brand = getPlatformSettingsSnapshot()
     .brandName.replace(/[^a-zA-Z0-9]+/g, '')
-    .slice(0, 24) || 'SnapOrder';
+    .slice(0, 24) || 'Duklo';
   const safe = String(orderCode || 'ORDER')
     .trim()
     .replace(/[^a-zA-Z0-9_-]+/g, '-')
@@ -96,7 +96,7 @@ export function buildOrderReceiptPdf(
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(17);
-  doc.text(brand.brandName || 'SnapOrder', marginX, 11.5);
+  doc.text(brand.brandName || 'Duklo', marginX, 11.5);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
@@ -119,7 +119,7 @@ export function buildOrderReceiptPdf(
   doc.setTextColor(17, 24, 39);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
-  doc.text(shop.name || 'SnapOrder Store', marginX, y);
+  doc.text(shop.name || 'Duklo Store', marginX, y);
   y += 5;
 
   doc.setFont('helvetica', 'normal');
@@ -334,7 +334,7 @@ export function buildOrderReceiptPdf(
   doc.setFontSize(8);
   doc.setTextColor(sr, sg, sb);
   doc.text(
-    `Thank you for ordering directly — 0% Commission via ${brand.brandName || 'SnapOrder'}!`,
+    `Thank you for ordering directly — 0% Commission via ${brand.brandName || 'Duklo'}!`,
     pageWidth / 2,
     footerY,
     { align: 'center' }

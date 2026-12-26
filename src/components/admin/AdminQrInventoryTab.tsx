@@ -43,6 +43,7 @@ import {
 import { QRCodeImage } from '../QRCodeCanvas';
 import { useToast } from '../Toast';
 import { usePlatformSettings } from '../../contexts/PlatformSettingsContext';
+import { DEFAULT_APP_LOGO_URL } from '../../utils/platformSettings';
 
 interface AdminQrInventoryTabProps {
   qrCodes: QrCodeRecord[];
@@ -87,6 +88,7 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
   const [customStoreLogoDataUrl, setCustomStoreLogoDataUrl] = useState<string | null>(null);
   const [customLogoName, setCustomLogoName] = useState('');
   const [brandLogoFailed, setBrandLogoFailed] = useState(false);
+  const [defaultLogoFailed, setDefaultLogoFailed] = useState(false);
 
   // Filters & export
   const [statusFilter, setStatusFilter] = useState<'all' | QrCodeStatus>('all');
@@ -1081,7 +1083,13 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
                 {filtered.slice(0, 36).map((item) => {
                   const printedStoreName =
                     standeeMode === 'custom' ? customStoreName.trim() || item.storeName || '' : '';
-                  const showLogo = Boolean(brandSettings.logoUrl) && !brandLogoFailed;
+                  const usingCustomLogo = Boolean(brandSettings.logoUrl) && !brandLogoFailed;
+                  const activeHeaderLogo = usingCustomLogo
+                    ? brandSettings.logoUrl
+                    : !defaultLogoFailed
+                    ? DEFAULT_APP_LOGO_URL
+                    : '';
+                  const showLogo = Boolean(activeHeaderLogo);
 
                   return (
                     <div
@@ -1091,19 +1099,22 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
                       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col text-center shadow-xs h-full">
                         {/* Top Header Band */}
                         <div
-                          className="w-full px-3 py-2.5 flex items-center justify-center gap-2 text-white relative"
+                          className="w-full px-3 py-2.5 flex items-center justify-center gap-2.5 text-white relative"
                           style={{
                             backgroundColor: headerColor,
                             borderBottom: standeeTheme === 'dark_matte' ? `3px solid ${primaryHex}` : undefined,
                           }}
                         >
                           {showLogo && (
-                            <div className="w-7 h-7 rounded-md bg-white p-0.5 shrink-0 flex items-center justify-center">
+                            <div className="w-8 h-8 rounded-lg bg-white p-0.5 shrink-0 flex items-center justify-center shadow-xs">
                               <img
-                                src={brandSettings.logoUrl || ''}
+                                src={activeHeaderLogo}
                                 alt={brandSettings.brandName}
                                 className="w-full h-full object-contain"
-                                onError={() => setBrandLogoFailed(true)}
+                                onError={() => {
+                                  if (usingCustomLogo) setBrandLogoFailed(true);
+                                  else setDefaultLogoFailed(true);
+                                }}
                               />
                             </div>
                           )}

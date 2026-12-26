@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
-import { splitBrandWordmark } from '../utils/platformSettings';
+import { DEFAULT_APP_LOGO_URL, splitBrandWordmark } from '../utils/platformSettings';
 
 interface SnapOrderLogoProps {
   size?: 'sm' | 'md' | 'lg';
@@ -18,12 +18,13 @@ export const SnapOrderLogo: React.FC<SnapOrderLogoProps> = ({
   const { settings } = usePlatformSettings();
   const [logoFailed, setLogoFailed] = useState(false);
   const [firstPart, secondPart] = splitBrandWordmark(settings.brandName);
-  const customLogo = settings.logoUrl && !logoFailed ? settings.logoUrl : '';
-  const initial = (settings.brandName || 'S').trim().charAt(0).toUpperCase() || 'S';
+  const resolvedLogoUrl = settings.logoUrl || DEFAULT_APP_LOGO_URL;
+  const customLogo = !logoFailed ? resolvedLogoUrl : '';
+  const initial = (settings.brandName || 'D').trim().charAt(0).toUpperCase() || 'D';
 
   useEffect(() => {
     setLogoFailed(false);
-  }, [settings.logoUrl]);
+  }, [resolvedLogoUrl]);
 
   const iconSize =
     variant === 'stacked'

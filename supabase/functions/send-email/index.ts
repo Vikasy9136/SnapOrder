@@ -119,7 +119,7 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    let brandName = 'SnapOrder';
+    let brandName = 'Duklo';
     let primaryColor = '#FF6B00';
     if (supabaseUrl && serviceRoleKey) {
       const admin = createClient(supabaseUrl, serviceRoleKey);

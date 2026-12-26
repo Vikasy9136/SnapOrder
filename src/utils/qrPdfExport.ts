@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import type { QrCodeRecord } from '../types';
 import { buildQrRedirectUrl } from './qrInventory';
 import { getPlatformSettingsSnapshot } from '../contexts/PlatformSettingsContext';
+import { DEFAULT_APP_LOGO_URL } from './platformSettings';
 import {
   buildStandeeFooterLines,
   buildStandeePdfFilename,
@@ -163,7 +164,7 @@ export interface ExportQrBatchPdfParams {
  */
 export async function exportQrBatchPdf(params: ExportQrBatchPdfParams): Promise<string> {
   const brand = getPlatformSettingsSnapshot();
-  const appName = (brand.brandName || 'SnapOrder').trim();
+  const appName = (brand.brandName || 'Duklo').trim();
   const tagline = (brand.brandTagline || 'Smart QR Menu & Ordering').trim();
   const [pr, pg, pb] = hexToRgb(brand.primaryColor, [255, 107, 0]);
   const [sr, sg, sb] = hexToRgb(brand.secondaryColor, [12, 131, 31]);
@@ -186,11 +187,14 @@ export async function exportQrBatchPdf(params: ExportQrBatchPdfParams): Promise<
   const headerRgb: [number, number, number] = isDarkMatte ? [15, 23, 42] : [pr, pg, pb];
   const headerAccentRgb: [number, number, number] = isDarkMatte ? [pr, pg, pb] : [sr, sg, sb];
 
-  // Pre-load brand logo & optional custom store logo once as PNG dataURLs (CORS-safe)
-  const [brandLogoPng, customStoreLogoPng] = await Promise.all([
-    loadImageAsPngDataUrl(brand.logoUrl),
+  // Pre-load brand logo (always falling back to the existing built-in app logo asset)
+  // & optional custom store logo once as base64 PNG dataURLs (zero CORS issues)
+  const [primaryLogoPng, fallbackLogoPng, customStoreLogoPng] = await Promise.all([
+    brand.logoUrl ? loadImageAsPngDataUrl(brand.logoUrl) : Promise.resolve(null),
+    loadImageAsPngDataUrl(DEFAULT_APP_LOGO_URL),
     mode === 'custom' ? loadImageAsPngDataUrl(customStoreLogoUrl) : Promise.resolve(null),
   ]);
+  const brandLogoPng = primaryLogoPng || fallbackLogoPng;
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
   const grid = getStandeeGridConfig(layout);
@@ -245,37 +249,45 @@ export async function exportQrBatchPdf(params: ExportQrBatchPdfParams): Promise<
       doc.rect(x, y + headerH - 0.9 * s, grid.cardW, 0.9 * s, 'F');
     }
 
-    // Dynamic brand logo + bold app_name + short tagline inside header
+    // Dynamic brand logo (prominent rounded white plate) + bold app_name + short tagline inside header
     if (brandLogoPng) {
-      const logoSize = 8.4 * s;
-      const logoBoxX = x + 4.2 * s;
-      const logoBoxY = y + (headerH - logoSize) / 2 - 0.3 * s;
+      const logoSize = 9.8 * s;
+      const logoBoxX = x + 3.8 * s;
+      const logoBoxY = y + (headerH - logoSize) / 2 - 0.35 * s;
       doc.setFillColor(255, 255, 255);
-      doc.roundedRect(logoBoxX - 0.5 * s, logoBoxY - 0.5 * s, logoSize + 1.0 * s, logoSize + 1.0 * s, 1.6 * s, 1.6 * s, 'F');
+      doc.roundedRect(
+        logoBoxX - 0.7 * s,
+        logoBoxY - 0.7 * s,
+        logoSize + 1.4 * s,
+        logoSize + 1.4 * s,
+        2.0 * s,
+        2.0 * s,
+        'F'
+      );
       doc.addImage(brandLogoPng, 'PNG', logoBoxX, logoBoxY, logoSize, logoSize, undefined, 'FAST');
 
-      const textLeftX = logoBoxX + logoSize + 2.6 * s;
-      const maxTextW = grid.cardW - (textLeftX - x) - 3.5 * s;
+      const textLeftX = logoBoxX + logoSize + 2.8 * s;
+      const maxTextW = grid.cardW - (textLeftX - x) - 3.2 * s;
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(9.5 * s);
+      doc.setFontSize(10.8 * s);
       doc.setTextColor(255, 255, 255);
-      doc.text(truncateToFit(doc, appName, maxTextW), textLeftX, y + 6.9 * s);
+      doc.text(truncateToFit(doc, appName, maxTextW), textLeftX, y + 7.2 * s);
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(4.7 * s);
       doc.setTextColor(241, 245, 249);
-      doc.text(truncateToFit(doc, tagline, maxTextW), textLeftX, y + 10.9 * s);
+      doc.text(truncateToFit(doc, tagline, maxTextW), textLeftX, y + 11.4 * s);
     } else {
       const maxTextW = grid.cardW - 8 * s;
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10.5 * s);
+      doc.setFontSize(11.0 * s);
       doc.setTextColor(255, 255, 255);
-      doc.text(truncateToFit(doc, appName, maxTextW), cx, y + 7.2 * s, { align: 'center' });
+      doc.text(truncateToFit(doc, appName, maxTextW), cx, y + 7.4 * s, { align: 'center' });
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(4.8 * s);
       doc.setTextColor(241, 245, 249);
-      doc.text(truncateToFit(doc, tagline, maxTextW), cx, y + 11.4 * s, { align: 'center' });
+      doc.text(truncateToFit(doc, tagline, maxTextW), cx, y + 11.5 * s, { align: 'center' });
     }
 
     // 4) White Rounded Store Name Strip directly below header

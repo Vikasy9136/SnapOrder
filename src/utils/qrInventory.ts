@@ -5,7 +5,14 @@ export const QR_ALREADY_ACTIVE_ERROR =
 export const QR_BLOCKED_OR_INVALID_ERROR = 'This QR code is deactivated or invalid.';
 
 /**
- * Normalizes a QR prefix (A-Z0-9, uppercase, 2..8 chars, default 'SO').
+ * Unambiguous mixed-case alphanumeric alphabet (56 chars).
+ * Excludes visually ambiguous characters: 0, O, o, l, 1, I.
+ */
+export const QR_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+export const QR_CODE_DEFAULT_LENGTH = 8;
+
+/**
+ * Normalizes a QR prefix (kept for backward compatibility with legacy tools).
  */
 export function normalizeQrPrefix(raw?: string | null): string {
   const cleaned = (raw || '')
@@ -16,26 +23,71 @@ export function normalizeQrPrefix(raw?: string | null): string {
 }
 
 /**
- * Normalizes a short QR code like "so 0001" -> "SO-0001".
+ * Normalizes a QR short code while PRESERVING mixed case (e.g. " aB7k9mQ2 " -> "aB7k9mQ2").
+ * Legacy hyphenated codes like "SO-0001" continue to work seamlessly.
  */
 export function normalizeQrCode(raw?: string | null): string {
   return (raw || '')
-    .toUpperCase()
     .trim()
-    .replace(/\s+/g, '-')
-    .replace(/[^A-Z0-9-]/g, '')
+    .replace(/\s+/g, '')
+    .replace(/[^A-Za-z0-9-]/g, '')
     .replace(/-+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 32);
 }
 
 export function isValidQrShortCode(code: string): boolean {
-  return /^[A-Z0-9][A-Z0-9-]{2,31}$/.test(normalizeQrCode(code));
+  return /^[A-Za-z0-9][A-Za-z0-9-]{2,31}$/.test(normalizeQrCode(code));
 }
 
 /**
- * Extracts a normalized short QR code from either a raw code ("SO-0001")
- * or a scanned SnapOrder URL ("https://snaporder.ai.studio/q/SO-0001").
+ * Checks whether a code matches the modern random 8-char mixed-case unambiguous format
+ * (no prefix, no ambiguous chars 0, O, o, l, 1, I).
+ */
+export function isRandomAlphanumericQrCode(code: string, length = QR_CODE_DEFAULT_LENGTH): boolean {
+  const clean = normalizeQrCode(code);
+  if (clean.length !== length) return false;
+  for (const ch of clean) {
+    if (!QR_CODE_ALPHABET.includes(ch)) return false;
+  }
+  return true;
+}
+
+/**
+ * Generates a cryptographically secure random mixed-case alphanumeric QR code
+ * using rejection sampling for uniform distribution (zero modulo bias).
+ */
+export function generateRandomQrCode(
+  length = QR_CODE_DEFAULT_LENGTH,
+  alphabet = QR_CODE_ALPHABET
+): string {
+  const targetLen = Math.max(6, Math.min(16, Math.floor(Number(length) || QR_CODE_DEFAULT_LENGTH)));
+  const alphaLen = alphabet.length;
+  const maxUnbiased = Math.floor(256 / alphaLen) * alphaLen; // 224 for 56 chars
+
+  let out = '';
+  const buffer = new Uint8Array(Math.max(16, targetLen * 2));
+
+  while (out.length < targetLen) {
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      crypto.getRandomValues(buffer);
+    } else {
+      throw new Error('Cryptographically secure random generator is unavailable.');
+    }
+    for (let i = 0; i < buffer.length && out.length < targetLen; i += 1) {
+      const byte = buffer[i];
+      if (byte < maxUnbiased) {
+        out += alphabet[byte % alphaLen];
+      }
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Extracts a case-preserving QR code from either a bare code ("aB7k9mQ2" or "SO-0001")
+ * or a scanned URL ("https://snaporder.ai.studio/q/aB7k9mQ2").
  */
 export function extractQrCodeFromScan(rawText: string): string | null {
   const trimmed = (rawText || '').trim();
@@ -57,7 +109,7 @@ export function extractQrCodeFromScan(rawText: string): string | null {
 }
 
 /**
- * Builds the canonical scannable URL pointing to `/q/:code`.
+ * Builds the canonical scannable URL pointing to `/q/:code`, preserving exact mixed case.
  */
 export function buildQrRedirectUrl(code: string, siteBaseUrl?: string): string {
   const cleanCode = normalizeQrCode(code);
@@ -84,43 +136,36 @@ export function buildQrTargetStorePath(
 }
 
 /**
- * Generates sequential globally unique QR codes (e.g., SO-0001, SO-0002, ...)
- * skipping any existing codes with the same prefix.
+ * Generates unique random mixed-case alphanumeric QR records (no "SO-" prefix),
+ * guaranteeing zero collisions against existing codes (case-insensitive check).
  */
-export function generateSequentialQrRecords(params: {
+export function generateRandomQrRecords(params: {
   existingCodes: string[];
-  prefix?: string;
   quantity: number;
   batchName?: string;
+  length?: number;
   nowIso?: string;
+  codeGenerator?: () => string;
 }): QrCodeRecord[] {
-  const prefix = normalizeQrPrefix(params.prefix);
   const qty = Math.max(1, Math.min(500, Math.floor(Number(params.quantity) || 1)));
+  const length = params.length ?? QR_CODE_DEFAULT_LENGTH;
   const batchName = params.batchName?.trim() || null;
   const nowIso = params.nowIso || new Date().toISOString();
+  const nextCode = params.codeGenerator || (() => generateRandomQrCode(length));
 
-  const existingSet = new Set(params.existingCodes.map((c) => normalizeQrCode(c)));
-  const pattern = new RegExp(`^${prefix}-(\\d+)$`);
-  let maxNum = 0;
-
-  for (const code of existingSet) {
-    const match = code.match(pattern);
-    if (match?.[1]) {
-      const n = Number.parseInt(match[1], 10);
-      if (Number.isFinite(n) && n > maxNum) {
-        maxNum = n;
-      }
-    }
-  }
-
+  const existingLowerSet = new Set(params.existingCodes.map((c) => normalizeQrCode(c).toLowerCase()));
   const created: QrCodeRecord[] = [];
-  let cursor = maxNum;
-  while (created.length < qty) {
-    cursor += 1;
-    const padded = String(cursor).padStart(4, '0');
-    const code = `${prefix}-${padded}`;
-    if (existingSet.has(code)) continue;
-    existingSet.add(code);
+  const maxAttempts = qty * 25;
+  let attempts = 0;
+
+  while (created.length < qty && attempts < maxAttempts) {
+    attempts += 1;
+    const code = normalizeQrCode(nextCode());
+    if (!code || !isValidQrShortCode(code)) continue;
+    const key = code.toLowerCase();
+    if (existingLowerSet.has(key)) continue;
+    existingLowerSet.add(key);
+
     created.push({
       id:
         typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -140,6 +185,24 @@ export function generateSequentialQrRecords(params: {
   }
 
   return created;
+}
+
+/**
+ * Legacy helper retained only for backward compatibility with older imports.
+ */
+export function generateSequentialQrRecords(params: {
+  existingCodes: string[];
+  prefix?: string;
+  quantity: number;
+  batchName?: string;
+  nowIso?: string;
+}): QrCodeRecord[] {
+  return generateRandomQrRecords({
+    existingCodes: params.existingCodes,
+    quantity: params.quantity,
+    batchName: params.batchName,
+    nowIso: params.nowIso,
+  });
 }
 
 function escapeCsvCell(value: string): string {

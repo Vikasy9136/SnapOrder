@@ -296,7 +296,7 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
     setQrModalLocked(false);
 
     if (!qrInputCode.trim()) {
-      setQrModalError('Please enter or scan a valid pre-printed QR code (e.g. SO-0001).');
+      setQrModalError('Please enter or scan a valid pre-printed QR code (e.g. aB7k9mQ2).');
       return;
     }
 
@@ -756,8 +756,8 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
                     type="text"
                     value={onboardingQrCode}
                     onChange={(e) => setOnboardingQrCode(normalizeQrCode(e.target.value))}
-                    placeholder="e.g. SO-0001"
-                    className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-mono uppercase focus:outline-none focus:border-[#FF6B00]"
+                    placeholder="e.g. aB7k9mQ2"
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-mono focus:outline-none focus:border-[#FF6B00]"
                   />
                   <input
                     type="text"
@@ -955,8 +955,8 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
                       setQrModalError('');
                       setQrModalLocked(false);
                     }}
-                    placeholder="e.g. SO-0001"
-                    className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono uppercase focus:outline-none focus:border-[#FF6B00]"
+                    placeholder="e.g. aB7k9mQ2"
+                    className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
                   />
                   <button
                     type="button"

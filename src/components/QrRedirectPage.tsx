@@ -3,6 +3,7 @@ import { AlertTriangle, Briefcase, Home, Loader2, QrCode } from 'lucide-react';
 import type { PortalRoute, Shop } from '../types';
 import { resolveQrCode, type ResolveQrResult } from '../services/qrCodeService';
 import { SnapOrderLogo } from './SnapOrderLogo';
+import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 
 interface QrRedirectPageProps {
   code: string;
@@ -11,6 +12,7 @@ interface QrRedirectPageProps {
 }
 
 export const QrRedirectPage: React.FC<QrRedirectPageProps> = ({ code, shops, onNavigate }) => {
+  const { settings: brandSettings } = usePlatformSettings();
   const [state, setState] = useState<'loading' | 'resolved'>('loading');
   const [result, setResult] = useState<ResolveQrResult | null>(null);
 
@@ -42,7 +44,7 @@ export const QrRedirectPage: React.FC<QrRedirectPageProps> = ({ code, shops, onN
         <p className="text-sm font-bold text-slate-800">
           {result?.storeName ? `Opening ${result.storeName}...` : 'Checking QR Standee...'}
         </p>
-        <span className="font-mono text-xs text-slate-500">{code.toUpperCase()}</span>
+        <span className="font-mono text-xs text-slate-500">{code}</span>
       </div>
     );
   }
@@ -91,7 +93,7 @@ export const QrRedirectPage: React.FC<QrRedirectPageProps> = ({ code, shops, onN
             className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
           >
             <Home className="w-3.5 h-3.5" aria-hidden="true" />
-            Go to SnapOrder Home
+            Go to {brandSettings.brandName} Home
           </button>
         </div>
       </div>
@@ -112,7 +114,7 @@ export const QrRedirectPage: React.FC<QrRedirectPageProps> = ({ code, shops, onN
             This QR code is deactivated or invalid.
           </h1>
           <p className="text-xs sm:text-sm text-slate-600">
-            Code <span className="font-mono font-bold">{result?.code || code.toUpperCase()}</span> could not be opened. Ask the store owner or SnapOrder support for an active QR standee.
+            Code <span className="font-mono font-bold">{result?.code || code}</span> could not be opened. Ask the store owner or {brandSettings.brandName} support for an active QR standee.
           </p>
         </div>
         <button
@@ -121,7 +123,7 @@ export const QrRedirectPage: React.FC<QrRedirectPageProps> = ({ code, shops, onN
           className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white py-2.5 px-5 text-xs font-bold cursor-pointer"
         >
           <Home className="w-4 h-4" aria-hidden="true" />
-          Back to SnapOrder Home
+          Back to {brandSettings.brandName} Home
         </button>
       </div>
     </div>

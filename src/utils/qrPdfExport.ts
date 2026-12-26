@@ -3,6 +3,20 @@ import QRCode from 'qrcode';
 import type { QrCodeRecord } from '../types';
 import { buildQrRedirectUrl } from './qrInventory';
 import { getPlatformSettingsSnapshot } from '../contexts/PlatformSettingsContext';
+import {
+  buildStandeeFooterLines,
+  buildStandeePdfFilename,
+  getStandeeGridConfig,
+  isSafeStandeeLogoUrl,
+  STANDEE_ACCEPTED_PAYMENTS,
+  STANDEE_ACTION_BADGE,
+  STANDEE_ACTION_TITLE,
+  type QrSheetLayout,
+  type QrStandeeMode,
+  type QrStandeeTheme,
+} from './qrStandee';
+
+export type { QrSheetLayout, QrStandeeMode, QrStandeeTheme };
 
 function hexToRgb(hex: string, fallback: [number, number, number]): [number, number, number] {
   const clean = String(hex || '').trim().replace('#', '');
@@ -14,150 +28,426 @@ function hexToRgb(hex: string, fallback: [number, number, number]): [number, num
   ];
 }
 
-export type QrSheetLayout = 'standee_9' | 'sticker_16';
-
 /**
- * Exports a crisp, print-ready A4 PDF sheet styled in SnapOrder Orange (#FF6B00)
- * and Emerald Green (#0C831F), containing scannable unique QR codes and readable
- * short codes underneath for acrylic standee / sticker printing.
+ * Loads an image URL (remote URL, relative path, or dataURL) and normalizes it into
+ * a crisp high-resolution PNG dataURL via canvas so jsPDF renders it with zero CORS errors
+ * and full support for SVG / WebP / JPEG / PNG logos.
  */
-export async function exportQrBatchPdf(params: {
+async function loadImageAsPngDataUrl(rawUrl?: string | null): Promise<string | null> {
+  if (!isSafeStandeeLogoUrl(rawUrl)) return null;
+  const url = String(rawUrl).trim();
+  if (typeof window === 'undefined' || typeof document === 'undefined') return null;
+
+  const rasterizeToPng = (src: string, useCrossOrigin: boolean): Promise<string | null> =>
+    new Promise((resolve) => {
+      const img = new Image();
+      if (useCrossOrigin && !src.startsWith('data:') && !src.startsWith('blob:')) {
+        img.crossOrigin = 'anonymous';
+      }
+      const timer = window.setTimeout(() => resolve(null), 5000);
+      img.onload = () => {
+        window.clearTimeout(timer);
+        try {
+          const naturalW = img.naturalWidth || 256;
+          const naturalH = img.naturalHeight || 256;
+          const targetMax = 384;
+          const scale = Math.min(1, targetMax / Math.max(naturalW, naturalH));
+          const w = Math.max(1, Math.round(naturalW * scale));
+          const h = Math.max(1, Math.round(naturalH * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(null);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/png'));
+        } catch {
+          resolve(null);
+        }
+      };
+      img.onerror = () => {
+        window.clearTimeout(timer);
+        resolve(null);
+      };
+      img.src = src;
+    });
+
+  // Fast path for already-inlined data URLs
+  if (url.startsWith('data:')) {
+    return rasterizeToPng(url, false);
+  }
+
+  // First try fetch -> Blob -> ObjectURL (avoids tainted canvas when CORS headers are present)
+  try {
+    const res = await fetch(url, { mode: 'cors', credentials: 'omit' });
+    if (res.ok) {
+      const blob = await res.blob();
+      if (blob.type.startsWith('image/')) {
+        const objectUrl = URL.createObjectURL(blob);
+        try {
+          const png = await rasterizeToPng(objectUrl, false);
+          if (png) return png;
+        } finally {
+          URL.revokeObjectURL(objectUrl);
+        }
+      }
+    }
+  } catch {
+    // Fallback to direct Image element with anonymous crossOrigin
+  }
+
+  return rasterizeToPng(url, true);
+}
+
+function drawCornerBrackets(
+  doc: jsPDF,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  len: number,
+  rgb: [number, number, number],
+  lineWidth: number
+): void {
+  doc.setDrawColor(rgb[0], rgb[1], rgb[2]);
+  doc.setLineWidth(lineWidth);
+  doc.setLineDashPattern([], 0);
+
+  // Top-left
+  doc.line(x, y + len, x, y);
+  doc.line(x, y, x + len, y);
+  // Top-right
+  doc.line(x + w - len, y, x + w, y);
+  doc.line(x + w, y, x + w, y + len);
+  // Bottom-left
+  doc.line(x, y + h - len, x, y + h);
+  doc.line(x, y + h, x + len, y + h);
+  // Bottom-right
+  doc.line(x + w - len, y + h, x + w, y + h);
+  doc.line(x + w, y + h, x + w, y + h - len);
+}
+
+function truncateToFit(doc: jsPDF, text: string, maxWidthMm: number): string {
+  const clean = String(text || '').trim();
+  if (!clean) return '';
+  if (doc.getTextWidth(clean) <= maxWidthMm) return clean;
+  let out = clean;
+  while (out.length > 2 && doc.getTextWidth(`${out}…`) > maxWidthMm) {
+    out = out.slice(0, -1);
+  }
+  return `${out}…`;
+}
+
+export interface ExportQrBatchPdfParams {
   items: QrCodeRecord[];
   siteBaseUrl?: string;
-  title?: string;
   layout?: QrSheetLayout;
-}): Promise<void> {
+  mode?: QrStandeeMode;
+  theme?: QrStandeeTheme;
+  customStoreName?: string;
+  customStoreLogoUrl?: string | null;
+}
+
+/**
+ * Exports a crisp, 300-DPI-equivalent print-ready A4 PDF sheet of QR Standees.
+ *
+ * Strictly enforces:
+ * - Dynamic branding from `platform_settings` (app_name, logo_url, primary_color, secondary_color, support_phone, tagline).
+ * - ZERO developer credit ("Developed by Vikas Yadav") anywhere on printed cards.
+ * - ZERO internal batch name/number anywhere on printed cards.
+ * - Two modes: `standard` (blank Store Name write-in box) and `custom` (bold branded Store Name + optional logo).
+ * - Clean dashed cut-marks on 3×3 (9/page), 2×2 (4/page), or 4×4 (16/page) A4 grids.
+ */
+export async function exportQrBatchPdf(params: ExportQrBatchPdfParams): Promise<string> {
   const brand = getPlatformSettingsSnapshot();
-  const brandName = brand.brandName || 'SnapOrder';
+  const appName = (brand.brandName || 'SnapOrder').trim();
+  const tagline = (brand.brandTagline || 'Smart QR Menu & Ordering').trim();
   const [pr, pg, pb] = hexToRgb(brand.primaryColor, [255, 107, 0]);
   const [sr, sg, sb] = hexToRgb(brand.secondaryColor, [12, 131, 31]);
-  const { items, siteBaseUrl, title = `${brandName} Pre-Printed QR Sheet`, layout = 'standee_9' } = params;
+
+  const {
+    items,
+    siteBaseUrl,
+    layout = 'standee_9',
+    mode = 'standard',
+    theme = 'brand',
+    customStoreName = '',
+    customStoreLogoUrl = null,
+  } = params;
+
   if (items.length === 0) {
     throw new Error('No QR codes selected to export.');
   }
 
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  const pageW = 210;
-  const pageH = 297;
-  const marginX = 12;
-  const marginTop = 18;
-  const marginBottom = 12;
-  const gap = 5;
+  const isDarkMatte = theme === 'dark_matte';
+  const headerRgb: [number, number, number] = isDarkMatte ? [15, 23, 42] : [pr, pg, pb];
+  const headerAccentRgb: [number, number, number] = isDarkMatte ? [pr, pg, pb] : [sr, sg, sb];
 
-  const cols = layout === 'sticker_16' ? 4 : 3;
-  const rows = layout === 'sticker_16' ? 4 : 3;
-  const perPage = cols * rows;
+  // Pre-load brand logo & optional custom store logo once as PNG dataURLs (CORS-safe)
+  const [brandLogoPng, customStoreLogoPng] = await Promise.all([
+    loadImageAsPngDataUrl(brand.logoUrl),
+    mode === 'custom' ? loadImageAsPngDataUrl(customStoreLogoUrl) : Promise.resolve(null),
+  ]);
 
-  const cardW = (pageW - marginX * 2 - gap * (cols - 1)) / cols;
-  const cardH = (pageH - marginTop - marginBottom - gap * (rows - 1)) / rows;
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+  const grid = getStandeeGridConfig(layout);
+  const footerLines = buildStandeeFooterLines({
+    appName,
+    supportPhone: brand.supportPhone,
+  });
+
+  // Scale factor relative to 3x3 base card (gives proportional luxury typography across 2x2 / 3x3 / 4x4)
+  const s = layout === 'standee_4' ? 1.42 : layout === 'sticker_16' ? 0.74 : 1.0;
 
   for (let i = 0; i < items.length; i += 1) {
-    const pageIndex = Math.floor(i / perPage);
-    const posInPage = i % perPage;
+    const pageIndex = Math.floor(i / grid.perPage);
+    const posInPage = i % grid.perPage;
 
-    if (posInPage === 0) {
-      if (pageIndex > 0) doc.addPage();
-      // Header bar
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10);
-      doc.setTextColor(pr, pg, pb);
-      doc.text(brandName.toUpperCase(), marginX, 11);
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8.5);
-      doc.setTextColor(71, 85, 105);
-      doc.text(`${title}  ·  Page ${pageIndex + 1}`, marginX + Math.max(26, brandName.length * 2.5 + 8), 11);
-      doc.setDrawColor(226, 232, 240);
-      doc.line(marginX, 14, pageW - marginX, 14);
+    if (posInPage === 0 && pageIndex > 0) {
+      doc.addPage();
     }
 
     const item = items[i];
-    const col = posInPage % cols;
-    const row = Math.floor(posInPage / cols);
-    const x = marginX + col * (cardW + gap);
-    const y = marginTop + row * (cardH + gap);
+    const col = posInPage % grid.cols;
+    const row = Math.floor(posInPage / grid.cols);
+    const x = grid.marginX + col * (grid.cardW + grid.gap);
+    const y = grid.marginY + row * (grid.cardH + grid.gap);
+    const cx = x + grid.cardW / 2;
 
-    // Outer standee card border (dashed feel / clean print cut border)
-    doc.setDrawColor(254, 215, 170);
-    doc.setLineWidth(0.5);
+    // 1) Outer dashed cut-mark guide around each card cell
+    doc.setDrawColor(148, 163, 184);
+    doc.setLineWidth(0.25);
+    doc.setLineDashPattern([1.6, 1.4], 0);
+    doc.rect(x - 1.0, y - 1.0, grid.cardW + 2.0, grid.cardH + 2.0, 'S');
+    doc.setLineDashPattern([], 0);
+
+    // Subtle crisp outer corner crop ticks
+    drawCornerBrackets(doc, x - 1.0, y - 1.0, grid.cardW + 2.0, grid.cardH + 2.0, 2.5 * s, [100, 116, 139], 0.35);
+
+    // 2) Card background shell
     doc.setFillColor(255, 255, 255);
-    doc.roundedRect(x, y, cardW, cardH, 3.5, 3.5, 'FD');
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.35);
+    doc.roundedRect(x, y, grid.cardW, grid.cardH, 3.2 * s, 3.2 * s, 'FD');
 
-    // Top Brand Strip
-    doc.setFillColor(pr, pg, pb);
-    doc.roundedRect(x, y, cardW, layout === 'sticker_16' ? 9 : 12, 3.5, 3.5, 'F');
-    doc.rect(x, y + (layout === 'sticker_16' ? 5 : 8), cardW, 4, 'F');
+    // 3) Top Header Band (Primary Brand Color OR Dark Tech Matte Black)
+    const headerH = 15.5 * s;
+    doc.setFillColor(headerRgb[0], headerRgb[1], headerRgb[2]);
+    doc.roundedRect(x, y, grid.cardW, headerH, 3.2 * s, 3.2 * s, 'F');
+    doc.rect(x, y + headerH - 4 * s, grid.cardW, 4 * s, 'F');
+
+    // Thin accent stripe along bottom edge of dark matte header
+    if (isDarkMatte) {
+      doc.setFillColor(pr, pg, pb);
+      doc.rect(x, y + headerH - 0.9 * s, grid.cardW, 0.9 * s, 'F');
+    }
+
+    // Dynamic brand logo + bold app_name + short tagline inside header
+    if (brandLogoPng) {
+      const logoSize = 8.4 * s;
+      const logoBoxX = x + 4.2 * s;
+      const logoBoxY = y + (headerH - logoSize) / 2 - 0.3 * s;
+      doc.setFillColor(255, 255, 255);
+      doc.roundedRect(logoBoxX - 0.5 * s, logoBoxY - 0.5 * s, logoSize + 1.0 * s, logoSize + 1.0 * s, 1.6 * s, 1.6 * s, 'F');
+      doc.addImage(brandLogoPng, 'PNG', logoBoxX, logoBoxY, logoSize, logoSize, undefined, 'FAST');
+
+      const textLeftX = logoBoxX + logoSize + 2.6 * s;
+      const maxTextW = grid.cardW - (textLeftX - x) - 3.5 * s;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5 * s);
+      doc.setTextColor(255, 255, 255);
+      doc.text(truncateToFit(doc, appName, maxTextW), textLeftX, y + 6.9 * s);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(4.7 * s);
+      doc.setTextColor(241, 245, 249);
+      doc.text(truncateToFit(doc, tagline, maxTextW), textLeftX, y + 10.9 * s);
+    } else {
+      const maxTextW = grid.cardW - 8 * s;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10.5 * s);
+      doc.setTextColor(255, 255, 255);
+      doc.text(truncateToFit(doc, appName, maxTextW), cx, y + 7.2 * s, { align: 'center' });
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(4.8 * s);
+      doc.setTextColor(241, 245, 249);
+      doc.text(truncateToFit(doc, tagline, maxTextW), cx, y + 11.4 * s, { align: 'center' });
+    }
+
+    // 4) White Rounded Store Name Strip directly below header
+    const storeBoxX = x + 3.5 * s;
+    const storeBoxW = grid.cardW - 7 * s;
+    const storeBoxY = y + headerH + 2.4 * s;
+    const storeBoxH = 10.5 * s;
+
+    const resolvedCustomName = customStoreName.trim() || item.storeName?.trim() || '';
+    if (mode === 'custom' && resolvedCustomName) {
+      doc.setFillColor(248, 250, 252);
+      doc.setDrawColor(203, 213, 225);
+      doc.setLineWidth(0.35);
+      doc.roundedRect(storeBoxX, storeBoxY, storeBoxW, storeBoxH, 2.0 * s, 2.0 * s, 'FD');
+
+      if (customStoreLogoPng) {
+        const sLogoSize = 6.8 * s;
+        const sLogoX = storeBoxX + 2.0 * s;
+        const sLogoY = storeBoxY + (storeBoxH - sLogoSize) / 2;
+        doc.setFillColor(255, 255, 255);
+        doc.roundedRect(sLogoX - 0.3 * s, sLogoY - 0.3 * s, sLogoSize + 0.6 * s, sLogoSize + 0.6 * s, 1.0 * s, 1.0 * s, 'F');
+        doc.addImage(customStoreLogoPng, 'PNG', sLogoX, sLogoY, sLogoSize, sLogoSize, undefined, 'FAST');
+
+        const nameX = sLogoX + sLogoSize + 2.2 * s;
+        const maxNameW = storeBoxW - (nameX - storeBoxX) - 2.2 * s;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.8 * s);
+        doc.setTextColor(15, 23, 42);
+        doc.text(truncateToFit(doc, resolvedCustomName, maxNameW), nameX, storeBoxY + storeBoxH / 2 + 1.0 * s);
+      } else {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.2 * s);
+        doc.setTextColor(15, 23, 42);
+        doc.text(
+          truncateToFit(doc, resolvedCustomName, storeBoxW - 4 * s),
+          cx,
+          storeBoxY + storeBoxH / 2 + 1.0 * s,
+          { align: 'center' }
+        );
+      }
+    } else {
+      // Standard Kit: clean blank write-in box for permanent marker (like Paytm/PhonePe kits)
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(148, 163, 184);
+      doc.setLineWidth(0.3);
+      doc.setLineDashPattern([1.2, 0.9], 0);
+      doc.roundedRect(storeBoxX, storeBoxY, storeBoxW, storeBoxH, 2.0 * s, 2.0 * s, 'FD');
+      doc.setLineDashPattern([], 0);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(3.8 * s);
+      doc.setTextColor(100, 116, 139);
+      doc.text('STORE NAME', storeBoxX + 2.2 * s, storeBoxY + 3.0 * s);
+    }
+
+    // 5) Action Banner: Bold "SCAN TO ORDER" + crisp secondary_color pill badge
+    const actionY = storeBoxY + storeBoxH + 4.8 * s;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.8 * s);
+    doc.setTextColor(15, 23, 42);
+    doc.text(STANDEE_ACTION_TITLE, cx, actionY, { align: 'center' });
+
+    const subBadgeW = Math.min(grid.cardW - 10 * s, 39 * s);
+    const subBadgeH = 4.4 * s;
+    const subBadgeX = cx - subBadgeW / 2;
+    const subBadgeY = actionY + 1.3 * s;
+
+    doc.setFillColor(sr, sg, sb);
+    doc.roundedRect(subBadgeX, subBadgeY, subBadgeW, subBadgeH, subBadgeH / 2, subBadgeH / 2, 'F');
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(layout === 'sticker_16' ? 8.5 : 10.5);
+    doc.setFontSize(3.9 * s);
     doc.setTextColor(255, 255, 255);
-    doc.text(brandName, x + cardW / 2, y + (layout === 'sticker_16' ? 6 : 8), {
-      align: 'center',
-    });
+    doc.text(STANDEE_ACTION_BADGE, cx, subBadgeY + subBadgeH / 2 + 0.65 * s, { align: 'center' });
 
-    // Secondary CTA line
-    const ctaY = y + (layout === 'sticker_16' ? 14 : 18);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(layout === 'sticker_16' ? 6.5 : 8);
-    doc.setTextColor(sr, sg, sb);
-    doc.text('SCAN TO ORDER', x + cardW / 2, ctaY, { align: 'center' });
-
-    // Generate high-contrast scannable QR image
+    // 6) Centered High-Contrast QR Code (900×900 PNG = 300+ DPI equivalent) + sleek corner brackets
     const qrUrl = buildQrRedirectUrl(item.code, siteBaseUrl);
     const qrDataUrl = await QRCode.toDataURL(qrUrl, {
       errorCorrectionLevel: 'H',
       margin: 1,
-      width: 420,
+      width: 900,
       color: {
-        dark: '#111827',
+        dark: '#0F172A',
         light: '#FFFFFF',
       },
     });
 
-    const maxQrSize = Math.min(cardW - 10, cardH - (layout === 'sticker_16' ? 28 : 38));
-    const qrX = x + (cardW - maxQrSize) / 2;
-    const qrY = ctaY + 3;
+    const footerBlockH = (footerLines.phoneLine ? 8.2 : 5.8) * s;
+    const paymentsY = y + grid.cardH - footerBlockH - 2.2 * s;
+    const pillH = 6.6 * s;
+    const pillY = paymentsY - pillH - 3.6 * s;
+    const qrTopSpace = subBadgeY + subBadgeH + 3.0 * s;
+    const availQrH = Math.max(18, pillY - qrTopSpace - 2.8 * s);
+    const maxQrSize = Math.min(grid.cardW - 14 * s, availQrH);
 
-    // Subtle emerald framing box around QR
-    doc.setDrawColor(167, 243, 208);
-    doc.setLineWidth(0.4);
-    doc.roundedRect(qrX - 1.5, qrY - 1.5, maxQrSize + 3, maxQrSize + 3, 2, 2, 'S');
-    doc.addImage(qrDataUrl, 'PNG', qrX, qrY, maxQrSize, maxQrSize);
+    const qrX = cx - maxQrSize / 2;
+    const qrY = qrTopSpace + (availQrH - maxQrSize) / 2;
+    const framePad = 1.9 * s;
 
-    // Readable short code badge underneath QR
-    const badgeW = Math.min(cardW - 10, layout === 'sticker_16' ? 30 : 38);
-    const badgeH = layout === 'sticker_16' ? 6.5 : 8;
-    const badgeX = x + (cardW - badgeW) / 2;
-    const badgeY = y + cardH - (layout === 'sticker_16' ? 11.5 : 15);
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(241, 245, 249);
+    doc.setLineWidth(0.25);
+    doc.roundedRect(
+      qrX - framePad,
+      qrY - framePad,
+      maxQrSize + framePad * 2,
+      maxQrSize + framePad * 2,
+      2.2 * s,
+      2.2 * s,
+      'FD'
+    );
+    drawCornerBrackets(
+      doc,
+      qrX - framePad,
+      qrY - framePad,
+      maxQrSize + framePad * 2,
+      maxQrSize + framePad * 2,
+      4.5 * s,
+      headerAccentRgb,
+      0.55 * Math.min(1.25, s)
+    );
+    doc.addImage(qrDataUrl, 'PNG', qrX, qrY, maxQrSize, maxQrSize, undefined, 'FAST');
 
-    doc.setFillColor(236, 253, 245);
-    doc.setDrawColor(sr, sg, sb);
-    doc.setLineWidth(0.35);
-    doc.roundedRect(badgeX, badgeY, badgeW, badgeH, 2, 2, 'FD');
+    // 7) Prominent pill badge below QR showing ONLY the clean 8-char alphanumeric ID (no prefix, no batch)
+    const pillW = Math.min(grid.cardW - 12 * s, 31 * s);
+    const pillX = cx - pillW / 2;
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(headerRgb[0], headerRgb[1], headerRgb[2]);
+    doc.setLineWidth(0.45);
+    doc.roundedRect(pillX, pillY, pillW, pillH, pillH / 2, pillH / 2, 'FD');
 
     doc.setFont('courier', 'bold');
-    doc.setFontSize(layout === 'sticker_16' ? 8.5 : 10.5);
-    doc.setTextColor(6, 95, 70);
-    doc.text(item.code, x + cardW / 2, badgeY + badgeH - 2, { align: 'center' });
+    doc.setFontSize(8.8 * s);
+    doc.setTextColor(15, 23, 42);
+    doc.text(item.code, cx, pillY + pillH / 2 + 1.15 * s, { align: 'center' });
 
-    // Subtle batch / footer caption
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(5.8);
-    doc.setTextColor(100, 116, 139);
-    const defaultHost = brand.websiteUrl
-      ? brand.websiteUrl.replace(/^https?:\/\//i, '').replace(/\/+$/, '')
-      : brand.supportPhone || brand.supportEmail || 'snaporder.ai.studio';
-    const footText = item.tableNumber
-      ? `Table: ${item.tableNumber}`
-      : item.batchName
-      ? item.batchName
-      : defaultHost;
-    doc.text(footText, x + cardW / 2, y + cardH - 2.6, { align: 'center' });
+    // 8) Accepted Payments Row
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(4.2 * s);
+    doc.setTextColor(71, 85, 105);
+    doc.text(STANDEE_ACCEPTED_PAYMENTS, cx, paymentsY, { align: 'center' });
+
+    // 9) Clean Mini-Footer Divider + strictly support_phone (optional) & "Powered by " + app_name
+    const footDividerY = y + grid.cardH - footerBlockH + 0.6 * s;
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.22);
+    doc.line(x + 4 * s, footDividerY, x + grid.cardW - 4 * s, footDividerY);
+
+    if (footerLines.phoneLine) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(4.4 * s);
+      doc.setTextColor(51, 65, 85);
+      doc.text(footerLines.phoneLine, cx, footDividerY + 3.0 * s, { align: 'center' });
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(4.2 * s);
+      doc.setTextColor(100, 116, 139);
+      doc.text(footerLines.poweredByLine, cx, footDividerY + 6.0 * s, { align: 'center' });
+    } else {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(4.4 * s);
+      doc.setTextColor(100, 116, 139);
+      doc.text(footerLines.poweredByLine, cx, footDividerY + 3.5 * s, { align: 'center' });
+    }
   }
 
-  const safeTitle = title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 40) || 'snaporder-qr-sheet';
-  doc.save(`${safeTitle}.pdf`);
+  const filename = buildStandeePdfFilename({
+    appName,
+    mode,
+    customStoreName: mode === 'custom' ? customStoreName : null,
+    layout,
+  });
+  doc.save(filename);
+  return filename;
 }

@@ -3,7 +3,8 @@ import type { QrCodeRecord, QrCodeStatus, Shop } from '../types';
 import {
   canModifyQrRecord,
   extractQrCodeFromScan,
-  generateSequentialQrRecords,
+  generateRandomQrCode,
+  generateRandomQrRecords,
   normalizeQrCode,
   QR_ALREADY_ACTIVE_ERROR,
   QR_BLOCKED_OR_INVALID_ERROR,
@@ -114,32 +115,92 @@ export async function fetchQrCodes(shops: Shop[] = []): Promise<{
 }
 
 export async function bulkGenerateQrCodes(params: {
-  prefix: string;
   quantity: number;
   batchName?: string;
   existingItems: QrCodeRecord[];
   shops?: Shop[];
-}): Promise<{ created: QrCodeRecord[]; migrationMissing?: boolean; error?: string }> {
+}): Promise<{
+  created: QrCodeRecord[];
+  migrationMissing?: boolean;
+  mixedCaseMigrationMissing?: boolean;
+  error?: string;
+}> {
   const shops = params.shops || [];
   const shopMap = new Map(shops.map((s) => [s.id, s]));
+  const qty = Math.max(1, Math.min(500, Math.floor(Number(params.quantity) || 1)));
+  const cleanBatch = params.batchName?.trim() || null;
 
   if (isSupabaseConfigured && supabase) {
     try {
-      const { data, error } = await supabase.rpc('bulk_generate_qr_codes', {
-        p_prefix: params.prefix,
-        p_quantity: params.quantity,
-        p_batch_name: params.batchName?.trim() || null,
-      });
+      // Collect existing codes to guarantee uniqueness before inserting
+      const existingLower = new Set(
+        params.existingItems.map((i) => normalizeQrCode(i.code).toLowerCase())
+      );
 
-      if (!error && Array.isArray(data)) {
-        const created = data.map((r) => mapQrRow(r as Row, shopMap));
-        const merged = [...created, ...readLocalQrCodes().filter((x) => !created.some((c) => c.code === x.code))];
-        writeLocalQrCodes(merged);
-        return { created };
+      // Direct insert of cryptographically random 8-char mixed-case codes
+      // (ensures no SO- prefix even before the RPC migration is re-run, once table constraint allows mixed case)
+      const candidates: Array<{ code: string; batch_name: string | null; status: 'unassigned' }> = [];
+      let attempts = 0;
+      const maxAttempts = qty * 20;
+      while (candidates.length < qty && attempts < maxAttempts) {
+        attempts += 1;
+        const code = generateRandomQrCode(8);
+        const key = code.toLowerCase();
+        if (existingLower.has(key)) continue;
+        existingLower.add(key);
+        candidates.push({ code, batch_name: cleanBatch, status: 'unassigned' });
       }
 
-      if (error && !isMissingRelationOrRpc(error)) {
-        return { created: [], error: error.message || 'Could not generate QR batch.' };
+      const { data: insertData, error: insertError } = await supabase
+        .from('qr_codes')
+        .insert(candidates)
+        .select('*');
+
+      if (!insertError && Array.isArray(insertData) && insertData.length > 0) {
+        const created = insertData.map((r) => mapQrRow(r as Row, shopMap));
+        const wasUppercased = created.every((c) => c.code === c.code.toUpperCase());
+        const merged = [
+          ...created,
+          ...readLocalQrCodes().filter((x) => !created.some((c) => c.code === x.code)),
+        ];
+        writeLocalQrCodes(merged);
+        return { created, mixedCaseMigrationMissing: wasUppercased && created.length > 0 };
+      }
+
+      // If mixed-case constraint/trigger isn't migrated yet, fall back to RPC (which checks migration)
+      const insertMsg = String(insertError?.message || '').toLowerCase();
+      if (
+        insertError &&
+        !isMissingRelationOrRpc(insertError) &&
+        !insertMsg.includes('qr_codes_code_format_check') &&
+        !insertMsg.includes('check constraint')
+      ) {
+        // Retry via RPC in case Super Admin policy only executes through RPC
+        const { data: rpcData, error: rpcError } = await supabase.rpc('bulk_generate_qr_codes', {
+          p_prefix: '',
+          p_quantity: qty,
+          p_batch_name: cleanBatch,
+        });
+        if (!rpcError && Array.isArray(rpcData)) {
+          const created = rpcData.map((r) => mapQrRow(r as Row, shopMap));
+          const hasLegacyPrefix = created.some((c) => /^SO-\d+$/i.test(c.code));
+          const merged = [
+            ...created,
+            ...readLocalQrCodes().filter((x) => !created.some((c) => c.code === x.code)),
+          ];
+          writeLocalQrCodes(merged);
+          return { created, mixedCaseMigrationMissing: hasLegacyPrefix };
+        }
+        return { created: [], error: insertError.message || 'Could not generate QR batch.' };
+      }
+
+      if (insertMsg.includes('qr_codes_code_format_check') || insertMsg.includes('check constraint')) {
+        return {
+          created: [],
+          mixedCaseMigrationMissing: true,
+          error:
+            'Run supabase/migrations/20261225_mixed_case_qr_codes.sql in Supabase SQL Editor to enable 8-character mixed-case QR codes.',
+        };
       }
     } catch (err) {
       return {
@@ -150,11 +211,10 @@ export async function bulkGenerateQrCodes(params: {
   }
 
   // Local preview fallback (or before SQL migration is executed)
-  const created = generateSequentialQrRecords({
+  const created = generateRandomQrRecords({
     existingCodes: params.existingItems.map((i) => i.code),
-    prefix: params.prefix,
-    quantity: params.quantity,
-    batchName: params.batchName,
+    quantity: qty,
+    batchName: cleanBatch || undefined,
   });
   const next = [...created, ...readLocalQrCodes()];
   writeLocalQrCodes(next);
@@ -210,8 +270,11 @@ export async function resolveQrCode(
     }
   }
 
-  // Local fallback lookup
-  const local = readLocalQrCodes().find((q) => normalizeQrCode(q.code) === code);
+  // Local fallback lookup (exact match first, case-insensitive fallback)
+  const localItems = readLocalQrCodes();
+  const local =
+    localItems.find((q) => normalizeQrCode(q.code) === code) ||
+    localItems.find((q) => normalizeQrCode(q.code).toLowerCase() === code.toLowerCase());
   if (!local) {
     return { found: false, status: 'invalid', code };
   }
@@ -247,7 +310,7 @@ export async function activatePreprintedQr(params: {
 }): Promise<{ ok: boolean; qr?: QrCodeRecord; locked?: boolean; error?: string }> {
   const code = extractQrCodeFromScan(params.rawCode) || normalizeQrCode(params.rawCode);
   if (!code) {
-    return { ok: false, error: 'Please enter a valid QR short code (e.g. SO-0001).' };
+    return { ok: false, error: 'Please enter a valid QR code (e.g. aB7k9mQ2).' };
   }
 
   const shops = params.shops || [];
@@ -301,7 +364,9 @@ export async function activatePreprintedQr(params: {
 
   // Local preview / pre-migration fallback with identical strict one-time lock check
   const list = readLocalQrCodes();
-  const existing = list.find((i) => normalizeQrCode(i.code) === code);
+  const existing =
+    list.find((i) => normalizeQrCode(i.code) === code) ||
+    list.find((i) => normalizeQrCode(i.code).toLowerCase() === code.toLowerCase());
   if (!existing) {
     return {
       ok: false,

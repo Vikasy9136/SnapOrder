@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Ban,
   CheckCircle2,
@@ -6,12 +6,15 @@ import {
   Download,
   ExternalLink,
   FileSpreadsheet,
+  ImagePlus,
   Link2,
   Loader2,
   Plus,
   Printer,
   QrCode,
   Search,
+  Sparkles,
+  Store,
   Trash2,
   Unlink,
   X,
@@ -26,9 +29,17 @@ import {
   buildQrCsvContent,
   buildQrRedirectUrl,
   filterQrCodes,
-  normalizeQrPrefix,
 } from '../../utils/qrInventory';
-import { exportQrBatchPdf, type QrSheetLayout } from '../../utils/qrPdfExport';
+import { exportQrBatchPdf } from '../../utils/qrPdfExport';
+import {
+  buildStandeeFooterLines,
+  STANDEE_ACCEPTED_PAYMENTS,
+  STANDEE_ACTION_BADGE,
+  STANDEE_ACTION_TITLE,
+  type QrSheetLayout,
+  type QrStandeeMode,
+  type QrStandeeTheme,
+} from '../../utils/qrStandee';
 import { QRCodeImage } from '../QRCodeCanvas';
 import { useToast } from '../Toast';
 import { usePlatformSettings } from '../../contexts/PlatformSettingsContext';
@@ -42,6 +53,9 @@ interface AdminQrInventoryTabProps {
   onRefresh?: () => Promise<void> | void;
 }
 
+const ALLOWED_LOGO_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml']);
+const MAX_CUSTOM_LOGO_BYTES = 2 * 1024 * 1024; // 2 MB
+
 export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
   qrCodes,
   shops,
@@ -52,22 +66,32 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
 }) => {
   const { showToast } = useToast();
   const { settings: brandSettings } = usePlatformSettings();
+  const customLogoInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Bulk generate form
-  const [prefix, setPrefix] = useState('SO');
-  const [quantity, setQuantity] = useState('10');
+  // Bulk generate form (no SO- prefix; internal batch metadata only)
+  const [quantity, setQuantity] = useState('9');
   const [batchName, setBatchName] = useState(() => {
     const now = new Date();
     const month = now.toLocaleString('en-US', { month: 'short' });
     return `Batch-${month}-${now.getFullYear()}`;
   });
   const [generating, setGenerating] = useState(false);
+  const [mixedCaseWarning, setMixedCaseWarning] = useState(false);
+
+  // Standee Print Studio options
+  const [standeeMode, setStandeeMode] = useState<QrStandeeMode>('standard');
+  const [standeeTheme, setStandeeTheme] = useState<QrStandeeTheme>('brand');
+  const [layout, setLayout] = useState<QrSheetLayout>('standee_9');
+  const [customShopId, setCustomShopId] = useState('');
+  const [customStoreName, setCustomStoreName] = useState('');
+  const [customStoreLogoDataUrl, setCustomStoreLogoDataUrl] = useState<string | null>(null);
+  const [customLogoName, setCustomLogoName] = useState('');
+  const [brandLogoFailed, setBrandLogoFailed] = useState(false);
 
   // Filters & export
   const [statusFilter, setStatusFilter] = useState<'all' | QrCodeStatus>('all');
   const [batchFilter, setBatchFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [layout, setLayout] = useState<QrSheetLayout>('standee_9');
   const [exportingPdf, setExportingPdf] = useState(false);
   const [sheetPreviewOpen, setSheetPreviewOpen] = useState(false);
 
@@ -77,6 +101,25 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
   const [editTable, setEditTable] = useState('');
   const [editStatus, setEditStatus] = useState<QrCodeStatus>('unassigned');
   const [savingEdit, setSavingEdit] = useState(false);
+
+  const selectedCustomShop = useMemo(
+    () => shops.find((s) => s.id === customShopId) || null,
+    [shops, customShopId]
+  );
+
+  const effectiveCustomStoreLogo = useMemo(
+    () => customStoreLogoDataUrl || selectedCustomShop?.themeConfig?.logoUrl || null,
+    [customStoreLogoDataUrl, selectedCustomShop]
+  );
+
+  const standeeFooter = useMemo(
+    () =>
+      buildStandeeFooterLines({
+        appName: brandSettings.brandName,
+        supportPhone: brandSettings.supportPhone,
+      }),
+    [brandSettings.brandName, brandSettings.supportPhone]
+  );
 
   const counts = useMemo(() => {
     let unassigned = 0;
@@ -103,30 +146,75 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
     [qrCodes, statusFilter, batchFilter, searchQuery]
   );
 
+  const handleSelectCustomShop = (shopId: string) => {
+    setCustomShopId(shopId);
+    const match = shops.find((s) => s.id === shopId);
+    if (match) {
+      setCustomStoreName(match.name);
+      setCustomStoreLogoDataUrl(null);
+      setCustomLogoName('');
+    }
+  };
+
+  const handleCustomLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!ALLOWED_LOGO_TYPES.has(file.type)) {
+      showToast({
+        title: 'Invalid image format',
+        description: 'Please upload a PNG, JPG, WebP, or SVG logo.',
+        variant: 'error',
+      });
+      return;
+    }
+    if (file.size > MAX_CUSTOM_LOGO_BYTES) {
+      showToast({
+        title: 'File too large',
+        description: 'Store logo must be 2 MB or smaller.',
+        variant: 'error',
+      });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setCustomStoreLogoDataUrl(reader.result);
+        setCustomLogoName(file.name);
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
   const handleBulkGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
-    const qty = Math.max(1, Math.min(500, Math.floor(Number(quantity) || 10)));
-    const cleanPrefix = normalizeQrPrefix(prefix);
+    const qty = Math.max(1, Math.min(500, Math.floor(Number(quantity) || 9)));
     setGenerating(true);
     try {
       const res = await bulkGenerateQrCodes({
-        prefix: cleanPrefix,
         quantity: qty,
         batchName: batchName.trim() || undefined,
         existingItems: qrCodes,
         shops,
       });
+      if (res.mixedCaseMigrationMissing) {
+        setMixedCaseWarning(true);
+      }
       if (res.error) {
         showToast({ title: 'Batch generation failed', description: res.error, variant: 'error' });
         return;
+      }
+      if (!res.mixedCaseMigrationMissing) {
+        setMixedCaseWarning(false);
       }
       onQrCodesChange([...res.created, ...qrCodes]);
       if (batchName.trim()) {
         setBatchFilter(batchName.trim());
       }
+      const previewList = res.created.slice(0, 3).map((r) => r.code).join(', ');
       showToast({
         title: `Generated ${res.created.length} unique QR codes`,
-        description: res.created.length > 0 ? `${res.created[0].code} → ${res.created[res.created.length - 1].code}` : undefined,
+        description: previewList ? `${previewList}${res.created.length > 3 ? '…' : ''}` : undefined,
         variant: 'success',
       });
     } finally {
@@ -140,17 +228,28 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
       showToast({ title: 'Generate QR codes first', variant: 'info' });
       return;
     }
+    if (standeeMode === 'custom' && !customStoreName.trim() && !target.some((q) => q.storeName)) {
+      showToast({
+        title: 'Store name required',
+        description: 'Select a store or type a Store Name for Custom Branded standees.',
+        variant: 'info',
+      });
+      return;
+    }
     setExportingPdf(true);
     try {
-      await exportQrBatchPdf({
+      const filename = await exportQrBatchPdf({
         items: target,
         siteBaseUrl,
         layout,
-        title: batchFilter !== 'all' ? batchFilter : `${brandSettings.brandName} QR Batch`,
+        mode: standeeMode,
+        theme: standeeTheme,
+        customStoreName: standeeMode === 'custom' ? customStoreName.trim() : undefined,
+        customStoreLogoUrl: standeeMode === 'custom' ? effectiveCustomStoreLogo : null,
       });
       showToast({
         title: 'Print-ready A4 PDF exported',
-        description: `${target.length} QR standee cards generated.`,
+        description: `${target.length} standee cards saved as ${filename}.`,
         variant: 'success',
       });
     } catch (err) {
@@ -175,7 +274,7 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${batchFilter !== 'all' ? batchFilter.toLowerCase().replace(/[^a-z0-9-]+/g, '-') : 'snaporder-qr-codes'}.csv`;
+    a.download = `${batchFilter !== 'all' ? batchFilter.toLowerCase().replace(/[^a-z0-9-]+/g, '-') : 'qr-codes'}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     showToast({ title: `Exported ${target.length} rows to CSV`, variant: 'success' });
@@ -239,7 +338,13 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
     }
 
     const nextStatus: QrCodeStatus =
-      action === 'block' ? 'blocked' : action === 'unblock' ? (record.storeId ? 'active' : 'unassigned') : 'unassigned';
+      action === 'block'
+        ? 'blocked'
+        : action === 'unblock'
+        ? record.storeId
+          ? 'active'
+          : 'unassigned'
+        : 'unassigned';
     const res = await adminUpdateQrCode({
       record,
       storeId: action === 'unlink' ? null : record.storeId || null,
@@ -273,15 +378,20 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
     }
   };
 
+  const primaryHex = brandSettings.primaryColor || '#FF6B00';
+  const secondaryHex = brandSettings.secondaryColor || '#0C831F';
+  const headerColor = standeeTheme === 'dark_matte' ? '#0F172A' : primaryHex;
+  const bracketColor = standeeTheme === 'dark_matte' ? primaryHex : secondaryHex;
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-extrabold text-[#111827]">
-            QR Inventory &amp; Bulk Print
+            QR Inventory &amp; Standee Print Studio
           </h2>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-            Generate unique pre-printed standee codes, export A4 PDF sheets for printing, and override any QR link.
+            Generate random 8-character mixed-case QR IDs (no ambiguous characters) and export print-ready A4 standee sheets.
           </p>
         </div>
         {onRefresh && (
@@ -298,8 +408,18 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
       {migrationMissing && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
           <strong>Database setup pending:</strong> Run{' '}
-          <span className="font-mono">supabase/migrations/20261224_preprinted_qr_codes.sql</span>{' '}
-          in Supabase SQL Editor to enable live DB persistence and strict Reseller RLS locks. Using local preview storage for now.
+          <span className="font-mono">supabase/migrations/20261224_preprinted_qr_codes.sql</span> and{' '}
+          <span className="font-mono">supabase/migrations/20261225_mixed_case_qr_codes.sql</span>{' '}
+          in Supabase SQL Editor to enable live DB persistence and mixed-case QR codes. Using local preview storage for now.
+        </div>
+      )}
+
+      {!migrationMissing && mixedCaseWarning && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+          <strong>Mixed-case migration needed:</strong> Run{' '}
+          <span className="font-mono">supabase/migrations/20261225_mixed_case_qr_codes.sql</span>{' '}
+          in Supabase SQL Editor so newly generated codes keep mixed-case 8-char format (e.g.{' '}
+          <span className="font-mono font-bold">aB7k9mQ2</span>) instead of legacy uppercase/prefix format.
         </div>
       )}
 
@@ -331,32 +451,24 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
         </div>
       </div>
 
-      {/* Bulk Generate Batch Card */}
+      {/* Bulk Generate Batch Card (Secure 8-char Random Mixed-Case, NO prefix) */}
       <form
         onSubmit={handleBulkGenerate}
         className="rounded-2xl bg-white border border-slate-200 p-4 sm:p-5 space-y-4"
       >
-        <div className="flex items-center gap-2">
-          <QrCode className="w-4 h-4 text-[#FF6B00]" aria-hidden="true" />
-          <h3 className="text-sm font-extrabold text-[#111827]">
-            Bulk Generate Unique QR Batch
-          </h3>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
-          <div>
-            <label htmlFor="qr-prefix" className="block text-xs font-semibold text-slate-700 mb-1">
-              Prefix
-            </label>
-            <input
-              id="qr-prefix"
-              type="text"
-              maxLength={8}
-              value={prefix}
-              onChange={(e) => setPrefix(e.target.value.toUpperCase())}
-              placeholder="SO"
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono uppercase focus:outline-none focus:border-[#FF6B00]"
-            />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <QrCode className="w-4 h-4 text-[#FF6B00]" aria-hidden="true" />
+            <h3 className="text-sm font-extrabold text-[#111827]">
+              Generate Random Mixed-Case QR Batch
+            </h3>
           </div>
+          <span className="rounded-md bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-[11px] font-mono font-bold text-slate-700">
+            Format: 8-char (e.g. aB7k9mQ2)
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
           <div>
             <label htmlFor="qr-qty" className="block text-xs font-semibold text-slate-700 mb-1">
               Quantity (1–500)
@@ -373,14 +485,14 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
           </div>
           <div>
             <label htmlFor="qr-batch" className="block text-xs font-semibold text-slate-700 mb-1">
-              Batch Name (optional)
+              Internal Batch Label (admin only)
             </label>
             <input
               id="qr-batch"
               type="text"
               value={batchName}
               onChange={(e) => setBatchName(e.target.value)}
-              placeholder="Batch-Dec-2026"
+              placeholder="e.g. Batch-Dec-2026"
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
             />
           </div>
@@ -397,19 +509,174 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
             ) : (
               <>
                 <Plus className="w-4 h-4" aria-hidden="true" />
-                Generate Batch
+                Generate Unique Batch
               </>
             )}
           </button>
         </div>
+
         <p className="text-[11px] text-slate-500">
-          Every code redirects via{' '}
-          <span className="font-mono text-slate-700">
-            {buildQrRedirectUrl(`${normalizeQrPrefix(prefix)}-0001`, siteBaseUrl)}
-          </span>
-          . Existing auto-generated <span className="font-mono">/{'{storeSlug}'}</span> QRs keep working normally.
+          Cryptographically random 8-character codes exclude confusing characters (<span className="font-mono font-semibold text-slate-700">0, O, o, l, 1, I</span>) and redirect via{' '}
+          <span className="font-mono text-slate-700">{buildQrRedirectUrl('aB7k9mQ2', siteBaseUrl)}</span>.
+          Internal batch labels stay strictly inside this table and are never printed on standees.
         </p>
       </form>
+
+      {/* Standee Print Studio Options */}
+      <div className="rounded-2xl bg-white border border-slate-200 p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-[#0C831F]" aria-hidden="true" />
+            <h3 className="text-sm font-extrabold text-[#111827]">Standee Design &amp; Print Mode</h3>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setStandeeTheme('brand')}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                standeeTheme === 'brand'
+                  ? 'border-slate-900 bg-slate-900 text-white'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <span
+                className="w-2.5 h-2.5 rounded-full border border-white/50"
+                style={{ backgroundColor: primaryHex }}
+              />
+              Brand Header
+            </button>
+            <button
+              type="button"
+              onClick={() => setStandeeTheme('dark_matte')}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                standeeTheme === 'dark_matte'
+                  ? 'border-slate-900 bg-slate-900 text-white'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <span className="w-2.5 h-2.5 rounded-full bg-[#0F172A] border border-white/50" />
+              Dark Tech Matte
+            </button>
+          </div>
+        </div>
+
+        {/* Two Standee Modes Toggle */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => setStandeeMode('standard')}
+            className={`text-left rounded-xl border-2 p-3.5 transition-colors cursor-pointer ${
+              standeeMode === 'standard'
+                ? 'border-[#FF6B00] bg-[#FFF5EB]'
+                : 'border-slate-200 bg-white hover:bg-slate-50'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-slate-900">
+                Standard Kit (Pre-Printed Batch)
+              </span>
+              <span className="rounded bg-white border border-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+                Blank Box
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-600 mt-1">
+              Includes a clean dashed <strong>STORE NAME</strong> write-in box so resellers or shopkeepers can write the shop name with a permanent marker.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStandeeMode('custom')}
+            className={`text-left rounded-xl border-2 p-3.5 transition-colors cursor-pointer ${
+              standeeMode === 'custom'
+                ? 'border-[#0C831F] bg-[#ECFDF5]'
+                : 'border-slate-200 bg-white hover:bg-slate-50'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                <Store className="w-3.5 h-3.5 text-[#0C831F]" aria-hidden="true" />
+                Custom Branded Standee
+              </span>
+              <span className="rounded bg-white border border-emerald-200 px-1.5 py-0.5 text-[10px] font-bold text-[#0C831F]">
+                Paid Add-on
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-600 mt-1">
+              Prints the shop&apos;s name (and optional store logo) boldly inside the Store Name banner for a custom store standee.
+            </p>
+          </button>
+        </div>
+
+        {/* Custom Branded Inputs */}
+        {standeeMode === 'custom' && (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 rounded-xl bg-slate-50 border border-slate-200 p-3.5 items-end">
+            <div>
+              <label htmlFor="custom-shop-select" className="block text-[11px] font-bold text-slate-700 mb-1">
+                Select Existing Store (optional)
+              </label>
+              <select
+                id="custom-shop-select"
+                value={customShopId}
+                onChange={(e) => handleSelectCustomShop(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#0C831F]"
+              >
+                <option value="">Type custom name instead...</option>
+                {shops.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} (/{s.slug})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="custom-store-name" className="block text-[11px] font-bold text-slate-700 mb-1">
+                Printed Store Name *
+              </label>
+              <input
+                id="custom-store-name"
+                type="text"
+                value={customStoreName}
+                onChange={(e) => setCustomStoreName(e.target.value)}
+                placeholder="e.g. Gupta Grocery Store"
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#0C831F]"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                ref={customLogoInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                onChange={handleCustomLogoUpload}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => customLogoInputRef.current?.click()}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700 cursor-pointer truncate"
+              >
+                <ImagePlus className="w-3.5 h-3.5 text-[#0C831F] shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  {customLogoName ? customLogoName : effectiveCustomStoreLogo ? 'Replace Store Logo' : 'Upload Store Logo'}
+                </span>
+              </button>
+              {customStoreLogoDataUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomStoreLogoDataUrl(null);
+                    setCustomLogoName('');
+                  }}
+                  title="Remove uploaded logo"
+                  className="p-2 rounded-lg border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Filter & Export Bar */}
       <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
@@ -451,8 +718,9 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
               onChange={(e) => setLayout(e.target.value as QrSheetLayout)}
               className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:outline-none focus:border-[#FF6B00]"
             >
-              <option value="standee_9">A4: 9 Standees / page</option>
-              <option value="sticker_16">A4: 16 Stickers / page</option>
+              <option value="standee_9">A4: 3×3 (9 Standees / page)</option>
+              <option value="standee_4">A4: 2×2 (4 Large Standees / page)</option>
+              <option value="sticker_16">A4: 4×4 (16 Stickers / page)</option>
             </select>
             <button
               type="button"
@@ -474,7 +742,7 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
               ) : (
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
               )}
-              Print / Export PDF
+              Export 300-DPI PDF
             </button>
             <button
               type="button"
@@ -495,7 +763,7 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search code, store name, slug, table, or batch..."
+              placeholder="Search code, store name, slug, table, or internal batch..."
               className="w-full rounded-lg border border-slate-200 pl-9 pr-3 py-2 text-xs focus:outline-none focus:border-[#FF6B00]"
             />
           </div>
@@ -505,7 +773,7 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
             onChange={(e) => setBatchFilter(e.target.value)}
             className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:border-[#FF6B00]"
           >
-            <option value="all">All Batches</option>
+            <option value="all">All Batches (Internal)</option>
             {batchNames.map((b) => (
               <option key={b} value={b}>
                 {b}
@@ -514,7 +782,7 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
           </select>
         </div>
 
-        {/* Inventory Table */}
+        {/* Inventory Table (batch metadata stays strictly here for internal tracking) */}
         <div className="overflow-x-auto border border-slate-200 rounded-xl">
           <table className="w-full text-left border-collapse text-xs sm:text-sm">
             <thead>
@@ -522,7 +790,7 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
                 <th className="py-3 px-3">QR Code</th>
                 <th className="py-3 px-3">Status</th>
                 <th className="py-3 px-3">Linked Store &amp; Table</th>
-                <th className="py-3 px-3">Batch</th>
+                <th className="py-3 px-3">Batch (Internal)</th>
                 <th className="py-3 px-3 text-right">Admin Override Controls</th>
               </tr>
             </thead>
@@ -546,7 +814,7 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
                           />
                         </div>
                         <div>
-                          <div className="font-mono font-bold text-slate-900">{item.code}</div>
+                          <div className="font-mono font-bold tracking-wide text-slate-900">{item.code}</div>
                           <button
                             type="button"
                             onClick={() => void copyUrl(item.code)}
@@ -758,7 +1026,7 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
         </div>
       )}
 
-      {/* Printable A4 Sheet Preview Modal */}
+      {/* Printable A4 Sheet Preview Modal (mirrors exact PDF output: zero developer credit, zero batch name) */}
       {sheetPreviewOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
@@ -766,19 +1034,28 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
           aria-modal="true"
           aria-label="Printable QR Sheet Preview"
         >
-          <div className="bg-slate-100 rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
-            <div className="bg-white px-5 py-3 border-b border-slate-200 flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900">
-                A4 Standee Preview ({filtered.length} codes)
-              </h3>
+          <div className="bg-slate-100 rounded-2xl shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="bg-white px-5 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  A4 Standee Preview ({standeeMode === 'custom' ? 'Custom Branded' : 'Standard Kit'} · {filtered.length} codes)
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Clean print cut-marks enabled · Developer credit and batch labels are excluded from printed cards.
+                </p>
+              </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => void handleExportPdf()}
                   disabled={exportingPdf}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0C831F] text-white px-3.5 py-1.5 text-xs font-bold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0C831F] hover:bg-emerald-800 text-white px-3.5 py-1.5 text-xs font-bold cursor-pointer disabled:opacity-50"
                 >
-                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  {exportingPdf ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
                   Download A4 PDF
                 </button>
                 <button
@@ -790,50 +1067,150 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
                 </button>
               </div>
             </div>
+
             <div className="overflow-y-auto p-5">
               <div
-                className={`grid gap-3 ${
-                  layout === 'sticker_16' ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2 sm:grid-cols-3'
+                className={`grid gap-4 ${
+                  layout === 'standee_4'
+                    ? 'grid-cols-1 sm:grid-cols-2 max-w-2xl mx-auto'
+                    : layout === 'sticker_16'
+                    ? 'grid-cols-2 sm:grid-cols-4'
+                    : 'grid-cols-1 sm:grid-cols-3'
                 }`}
               >
-                {filtered.slice(0, 36).map((item) => (
-                  <div
-                    key={item.id}
-                    className="rounded-xl border border-[#FED7AA] bg-white overflow-hidden flex flex-col items-center text-center shadow-xs"
-                  >
+                {filtered.slice(0, 36).map((item) => {
+                  const printedStoreName =
+                    standeeMode === 'custom' ? customStoreName.trim() || item.storeName || '' : '';
+                  const showLogo = Boolean(brandSettings.logoUrl) && !brandLogoFailed;
+
+                  return (
                     <div
-                      className="w-full text-white font-extrabold text-xs py-1.5"
-                      style={{ backgroundColor: brandSettings.primaryColor || '#FF6B00' }}
+                      key={item.id}
+                      className="p-1.5 border border-dashed border-slate-400 rounded-sm bg-white/60"
                     >
-                      {brandSettings.brandName}
-                    </div>
-                    <div className="p-3 flex flex-col items-center gap-2">
-                      <span
-                        className="text-[10px] font-bold tracking-wide uppercase"
-                        style={{ color: brandSettings.secondaryColor || '#0C831F' }}
-                      >
-                        Scan to Order
-                      </span>
-                      <div className="p-1.5 rounded-lg border border-emerald-200 bg-white">
-                        <QRCodeImage
-                          value={buildQrRedirectUrl(item.code, siteBaseUrl)}
-                          size={layout === 'sticker_16' ? 92 : 120}
-                          alt={item.code}
-                        />
+                      <div className="rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col text-center shadow-xs h-full">
+                        {/* Top Header Band */}
+                        <div
+                          className="w-full px-3 py-2.5 flex items-center justify-center gap-2 text-white relative"
+                          style={{
+                            backgroundColor: headerColor,
+                            borderBottom: standeeTheme === 'dark_matte' ? `3px solid ${primaryHex}` : undefined,
+                          }}
+                        >
+                          {showLogo && (
+                            <div className="w-7 h-7 rounded-md bg-white p-0.5 shrink-0 flex items-center justify-center">
+                              <img
+                                src={brandSettings.logoUrl || ''}
+                                alt={brandSettings.brandName}
+                                className="w-full h-full object-contain"
+                                onError={() => setBrandLogoFailed(true)}
+                              />
+                            </div>
+                          )}
+                          <div className={showLogo ? 'text-left min-w-0' : 'text-center min-w-0'}>
+                            <div className="text-xs font-extrabold leading-tight truncate">
+                              {brandSettings.brandName}
+                            </div>
+                            <div className="text-[9px] text-slate-100/90 leading-tight truncate">
+                              {brandSettings.brandTagline || 'Smart QR Menu & Ordering'}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="p-2.5 flex flex-col items-center gap-2 flex-1">
+                          {/* White Rounded Store Name Strip */}
+                          {standeeMode === 'custom' && printedStoreName ? (
+                            <div className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 flex items-center justify-center gap-2 min-h-[38px]">
+                              {effectiveCustomStoreLogo && (
+                                <img
+                                  src={effectiveCustomStoreLogo}
+                                  alt={printedStoreName}
+                                  className="w-6 h-6 rounded object-contain bg-white p-0.5 border border-slate-200 shrink-0"
+                                />
+                              )}
+                              <span className="text-xs font-extrabold text-slate-900 truncate">
+                                {printedStoreName}
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="w-full rounded-lg border border-dashed border-slate-400 bg-white px-2 pt-1 pb-2 min-h-[38px] text-left">
+                              <span className="block text-[8px] font-bold tracking-wider text-slate-500 uppercase">
+                                STORE NAME
+                              </span>
+                            </div>
+                          )}
+
+                          {/* Action Banner */}
+                          <div className="flex flex-col items-center gap-1 pt-0.5">
+                            <span className="text-[11px] font-extrabold tracking-wide text-slate-900">
+                              {STANDEE_ACTION_TITLE}
+                            </span>
+                            <span
+                              className="rounded-full px-2.5 py-0.5 text-[7.5px] font-extrabold tracking-wider text-white whitespace-nowrap"
+                              style={{ backgroundColor: secondaryHex }}
+                            >
+                              {STANDEE_ACTION_BADGE}
+                            </span>
+                          </div>
+
+                          {/* Corner-bracketed High-Contrast QR */}
+                          <div className="relative p-2 rounded-lg bg-white border border-slate-100 my-0.5">
+                            <span
+                              className="absolute top-0 left-0 w-3.5 h-3.5 border-t-2 border-l-2 rounded-tl"
+                              style={{ borderColor: bracketColor }}
+                            />
+                            <span
+                              className="absolute top-0 right-0 w-3.5 h-3.5 border-t-2 border-r-2 rounded-tr"
+                              style={{ borderColor: bracketColor }}
+                            />
+                            <span
+                              className="absolute bottom-0 left-0 w-3.5 h-3.5 border-b-2 border-l-2 rounded-bl"
+                              style={{ borderColor: bracketColor }}
+                            />
+                            <span
+                              className="absolute bottom-0 right-0 w-3.5 h-3.5 border-b-2 border-r-2 rounded-br"
+                              style={{ borderColor: bracketColor }}
+                            />
+                            <QRCodeImage
+                              value={buildQrRedirectUrl(item.code, siteBaseUrl)}
+                              size={layout === 'standee_4' ? 150 : layout === 'sticker_16' ? 88 : 114}
+                              alt={item.code}
+                            />
+                          </div>
+
+                          {/* Prominent Pill Badge with ONLY the 8-char alphanumeric ID */}
+                          <span
+                            className="rounded-full bg-slate-50 border px-3.5 py-0.5 font-mono text-xs font-extrabold tracking-wider text-slate-900"
+                            style={{ borderColor: headerColor }}
+                          >
+                            {item.code}
+                          </span>
+
+                          {/* Accepted Payments Row */}
+                          <div className="text-[8px] font-bold text-slate-600 tracking-tight pt-0.5">
+                            {STANDEE_ACCEPTED_PAYMENTS}
+                          </div>
+                        </div>
+
+                        {/* Clean Mini-Footer: ONLY support_phone (if set) + "Powered by " + app_name */}
+                        <div className="border-t border-slate-200 px-2 py-1.5 bg-slate-50/60">
+                          {standeeFooter.phoneLine && (
+                            <div className="text-[8px] font-bold text-slate-700 leading-tight">
+                              {standeeFooter.phoneLine}
+                            </div>
+                          )}
+                          <div className="text-[7.5px] font-semibold text-slate-500 leading-tight">
+                            {standeeFooter.poweredByLine}
+                          </div>
+                        </div>
                       </div>
-                      <span className="rounded-md border border-[#0C831F] bg-[#ECFDF5] px-2.5 py-0.5 font-mono text-xs font-extrabold text-[#065F46]">
-                        {item.code}
-                      </span>
-                      <span className="text-[10px] text-slate-500 truncate max-w-[140px]">
-                        {item.tableNumber || item.batchName || 'Pre-Printed Standee'}
-                      </span>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
               {filtered.length > 36 && (
                 <p className="text-center text-xs text-slate-500 mt-4">
-                  Showing first 36 previews. Download the A4 PDF to include all {filtered.length} QR codes.
+                  Showing first 36 previews. Download the A4 PDF to include all {filtered.length} QR standees.
                 </p>
               )}
             </div>

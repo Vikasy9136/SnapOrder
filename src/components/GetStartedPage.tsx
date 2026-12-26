@@ -50,6 +50,7 @@ import {
 import { buildWaMeUrl } from '../utils/whatsapp';
 import { SnapOrderLogo } from './SnapOrderLogo';
 import { ImageUploadCameraField } from './ImageUploadCameraField';
+import { isSafeHttpOrRelativeUrl } from '../utils/theme';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 
 export interface CompleteOnboardingPayload {
@@ -984,7 +985,7 @@ export const GetStartedPage: React.FC<GetStartedPageProps> = ({
                   background: `linear-gradient(135deg, ${assignedTheme.primaryColor} 0%, ${assignedTheme.accentColor} 100%)`,
                 }}
               >
-                {bannerUrl && (
+                {bannerUrl && isSafeHttpOrRelativeUrl(bannerUrl) && (
                   <img
                     src={bannerUrl}
                     alt={`${shopName.trim() || 'Store'} banner preview`}
@@ -1000,7 +1001,7 @@ export const GetStartedPage: React.FC<GetStartedPageProps> = ({
                   <span>{assignedTheme.cardStyle} layout</span>
                 </div>
                 <div className="relative z-10 flex items-center gap-3">
-                  {logoUrl && (
+                  {logoUrl && isSafeHttpOrRelativeUrl(logoUrl) && (
                     <img
                       src={logoUrl}
                       alt={`${shopName.trim() || 'Store'} logo preview`}

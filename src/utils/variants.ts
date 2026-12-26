@@ -1,7 +1,13 @@
-import type { CartItem, Product, ProductVariant } from '../types';
+import type { BusinessType, CartItem, Product, ProductVariant } from '../types';
 
 export interface VariantTemplateGroup {
   id: 'plate' | 'weight' | 'volume' | 'piece';
+  title: string;
+  labels: string[];
+}
+
+export interface VariantQuickPreset {
+  id: string;
   title: string;
   labels: string[];
 }
@@ -28,6 +34,46 @@ export const VARIANT_TEMPLATE_GROUPS: VariantTemplateGroup[] = [
     labels: ['1 pc', '2 pcs', '4 pcs', '6 pcs', '12 pcs', '1 Pack', '1 Box'],
   },
 ];
+
+export const RESTAURANT_VARIANT_PRESETS: VariantQuickPreset[] = [
+  { id: 'half-full', title: 'Half / Full Plate', labels: ['Half Plate', 'Full Plate'] },
+  { id: 'q-h-f', title: 'Quarter / Half / Full', labels: ['Quarter Plate', 'Half Plate', 'Full Plate'] },
+  { id: 's-m-l', title: 'Small / Medium / Large', labels: ['Small', 'Medium', 'Large'] },
+  { id: 'reg-l-xl', title: 'Regular / Large / XL', labels: ['Regular', 'Large', 'Extra Large'] },
+  { id: 'single-family', title: 'Single / Double / Family', labels: ['Single', 'Double', 'Family Pack'] },
+  { id: 'pcs', title: '1 pc / 2 pcs / 4 pcs', labels: ['1 pc', '2 pcs', '4 pcs'] },
+  { id: 'drinks', title: '250 ml / 500 ml / 1 L', labels: ['250 ml', '500 ml', '1 L'] },
+  { id: 'weight', title: '250 g / 500 g / 1 kg', labels: ['250 g', '500 g', '1 kg'] },
+];
+
+export const RETAIL_VARIANT_PRESETS: VariantQuickPreset[] = [
+  { id: 'wt-250', title: '250 g / 500 g / 1 kg', labels: ['250 g', '500 g', '1 kg'] },
+  { id: 'wt-100', title: '100 g / 250 g / 500 g', labels: ['100 g', '250 g', '500 g'] },
+  { id: 'vol', title: '250 ml / 500 ml / 1 L', labels: ['250 ml', '500 ml', '1 L'] },
+  { id: 'pcs', title: '1 pc / 6 pcs / 12 pcs', labels: ['1 pc', '6 pcs', '12 pcs'] },
+  { id: 'sml', title: 'Small / Medium / Large', labels: ['Small', 'Medium', 'Large'] },
+  { id: 'half-full', title: 'Half / Full Plate', labels: ['Half Plate', 'Full Plate'] },
+];
+
+export function getVariantPresetsForBusinessType(
+  businessType?: BusinessType
+): VariantQuickPreset[] {
+  return businessType === 'restaurant' ? RESTAURANT_VARIANT_PRESETS : RETAIL_VARIANT_PRESETS;
+}
+
+/**
+ * Pure immutable reorder helper for arranging product variants (e.g., Half Plate before Full Plate).
+ */
+export function moveVariantInList<T>(list: T[], index: number, direction: 'up' | 'down'): T[] {
+  const targetIndex = direction === 'up' ? index - 1 : index + 1;
+  if (index < 0 || index >= list.length || targetIndex < 0 || targetIndex >= list.length) {
+    return list;
+  }
+  const next = [...list];
+  const [moved] = next.splice(index, 1);
+  next.splice(targetIndex, 0, moved);
+  return next;
+}
 
 export function createVariantId(label: string, fallbackIndex = 0): string {
   const slug = label

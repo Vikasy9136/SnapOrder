@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SearchableSelect } from './SearchableSelect';
+import { StoreAvatar } from './StoreAvatar';
 import {
   ArrowLeft,
   BarChart3,
@@ -485,9 +486,17 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
             </button>
             <span className="hidden sm:inline text-slate-300" aria-hidden="true">/</span>
             {!isAdmin ? (
-              <span className="text-xs sm:text-sm font-bold text-[#111827] font-display truncate max-w-[180px] sm:max-w-[260px]">
-                {activeShop.name}
-              </span>
+              <div className="flex items-center gap-2 min-w-0">
+                <StoreAvatar
+                  shop={activeShop}
+                  sizeClass="w-7 h-7"
+                  roundedClass="rounded-lg"
+                  textClass="text-xs"
+                />
+                <span className="text-xs sm:text-sm font-bold text-[#111827] font-display truncate max-w-[160px] sm:max-w-[260px]">
+                  {activeShop.name}
+                </span>
+              </div>
             ) : (
               <>
               <SearchableSelect

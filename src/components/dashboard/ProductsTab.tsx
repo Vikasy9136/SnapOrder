@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { SearchableSelect } from '../SearchableSelect';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Camera,
   CheckCircle2,
   History,
@@ -29,19 +31,21 @@ import { formatINR } from '../../utils/commerce';
 import {
   createVariantId,
   getProductPriceRange,
+  getVariantPresetsForBusinessType,
   hasProductVariants,
+  moveVariantInList,
   normalizeProductVariants,
   syncProductBaseFromVariants,
-  VARIANT_TEMPLATE_GROUPS,
 } from '../../utils/variants';
 import {
+  detectDietaryType,
   detectProductCategory,
   extractUnitFromProductName,
   filterAndSortInventoryProducts,
   generateProductDescription,
   getCategoryPresets,
   getStockStatus,
-  UNIT_PRESETS,
+  getUnitPresetsForBusinessType,
   type StockFilterOption,
   type StockSortOption,
 } from '../../utils/productHelpers';
@@ -144,6 +148,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
   const manualCategoryRef = useRef(false);
   const manualUnitRef = useRef(false);
   const manualDescRef = useRef(false);
+  const manualDietaryRef = useRef(false);
   const manualShareRef = useRef(false);
 
   const revokeLocalPreview = () => {
@@ -180,13 +185,25 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
     imageUrl: '',
     dietary: shop.businessType === 'restaurant' ? 'veg' : 'na',
     inStock: true,
-    trackStock: true,
+    trackStock: shop.businessType !== 'restaurant',
     stockQty: '10',
     lowStockThreshold: '5',
     isBestseller: false,
     useVariants: false,
     variants: [],
   });
+
+  const isRestaurant = shop.businessType === 'restaurant';
+
+  const unitPresets = useMemo(
+    () => getUnitPresetsForBusinessType(shop.businessType),
+    [shop.businessType]
+  );
+
+  const variantPresets = useMemo(
+    () => getVariantPresetsForBusinessType(shop.businessType),
+    [shop.businessType]
+  );
 
   const existingCategories = useMemo(() => {
     const set = new Set(products.map((p) => p.category));
@@ -240,9 +257,15 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
         ? extractUnitFromProductName(name)
         : null;
 
+      const detectedDietary =
+        shop.businessType === 'restaurant' && !manualDietaryRef.current
+          ? detectDietaryType(name)
+          : null;
+
       setForm((prev) => {
         const nextCat = detectedCat || prev.category;
         const nextUnit = extractedUnit || prev.unit;
+        const nextDietary = detectedDietary || prev.dietary;
         const nextDesc =
           !manualDescRef.current && nextCat
             ? generateProductDescription({
@@ -257,7 +280,8 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
         if (
           nextCat === prev.category &&
           nextUnit === prev.unit &&
-          nextDesc === prev.description
+          nextDesc === prev.description &&
+          nextDietary === prev.dietary
         ) {
           return prev;
         }
@@ -265,6 +289,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
           ...prev,
           category: nextCat,
           unit: nextUnit,
+          dietary: nextDietary,
           description: nextDesc,
         };
       });
@@ -327,6 +352,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
     manualCategoryRef.current = false;
     manualUnitRef.current = false;
     manualDescRef.current = false;
+    manualDietaryRef.current = false;
     manualShareRef.current = false;
     lastUploadWasManualRef.current = false;
     contributedUrlRef.current = null;
@@ -345,7 +371,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
       imageUrl: '',
       dietary: shop.businessType === 'restaurant' ? 'veg' : 'na',
       inStock: true,
-      trackStock: true,
+      trackStock: shop.businessType !== 'restaurant',
       stockQty: '10',
       lowStockThreshold: '5',
       isBestseller: false,
@@ -360,6 +386,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
     manualCategoryRef.current = true;
     manualUnitRef.current = true;
     manualDescRef.current = Boolean(product.description?.trim());
+    manualDietaryRef.current = true;
     manualShareRef.current = false;
     lastUploadWasManualRef.current = false;
     contributedUrlRef.current = null;
@@ -468,6 +495,14 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
         next[0] = { ...next[0], isDefault: true };
       }
       return { ...prev, variants: next };
+    });
+  };
+
+  const moveVariantRow = (id: string, direction: 'up' | 'down') => {
+    setForm((prev) => {
+      const idx = prev.variants.findIndex((v) => v.id === id);
+      if (idx < 0) return prev;
+      return { ...prev, variants: moveVariantInList(prev.variants, idx, direction) };
     });
   };
 
@@ -812,9 +847,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
     closeProductModal();
   };
 
-  const unitSelectValue = UNIT_PRESETS.includes(form.unit as (typeof UNIT_PRESETS)[number])
-    ? form.unit
-    : 'Custom...';
+  const unitSelectValue = unitPresets.includes(form.unit) ? form.unit : 'Custom...';
 
   return (
     <div className="space-y-5">
@@ -1106,7 +1139,13 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
           <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-lg max-h-[92vh] overflow-y-auto p-6">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="text-lg font-bold text-slate-900">
-                {form.id ? 'Edit Item' : 'Add New Item'}
+                {form.id
+                  ? isRestaurant
+                    ? 'Edit Dish'
+                    : 'Edit Item'
+                  : isRestaurant
+                    ? 'Add New Dish'
+                    : 'Add New Item'}
               </h3>
               <button
                 type="button"
@@ -1118,11 +1157,21 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
               </button>
             </div>
             <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+              {isRestaurant && !form.id && (
+                <div className="rounded-lg border border-orange-200 bg-[#FFF7ED] px-3 py-2 text-[11px] text-[#9A3412] leading-relaxed">
+                  <strong>Restaurant quick tip:</strong> Add a dish once (e.g.,{' '}
+                  <em>Paneer Butter Masala</em>), then turn on{' '}
+                  <strong>Multiple Sizes / Portions</strong> below for Half Plate &amp; Full Plate
+                  and arrange their order with ↑ / ↓ arrows. Stock tracking is turned{' '}
+                  <strong>off by default</strong> so fresh dishes never auto-hide.
+                </div>
+              )}
+
               {/* Name + Brand */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
                   <label htmlFor="prod-name" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Item Name *
+                    {isRestaurant ? 'Dish Name *' : 'Item Name *'}
                   </label>
                   <input
                     id="prod-name"
@@ -1130,8 +1179,8 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                     required
                     value={form.name}
                     placeholder={
-                      shop.businessType === 'restaurant'
-                        ? 'e.g. Paneer Butter Masala'
+                      isRestaurant
+                        ? 'e.g. Paneer Butter Masala, Chicken Biryani'
                         : 'e.g. Taaza Milk 500ml'
                     }
                     onChange={(e) => {
@@ -1144,13 +1193,13 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                 </div>
                 <div>
                   <label htmlFor="prod-brand" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Brand (optional)
+                    {isRestaurant ? 'Style / Brand (opt.)' : 'Brand (optional)'}
                   </label>
                   <input
                     id="prod-brand"
                     type="text"
                     value={form.brand}
-                    placeholder="e.g. Amul"
+                    placeholder={isRestaurant ? 'e.g. Tandoori, Jain' : 'e.g. Amul'}
                     onChange={(e) => {
                       setForm((p) => ({ ...p, brand: e.target.value }));
                       if (autoImageStatus) setAutoImageStatus(null);
@@ -1436,7 +1485,9 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
               {/* Hybrid Unit Selector (Dropdown + Editable Custom Input) */}
               <div>
                 <label htmlFor="prod-unit" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Unit / Portion (preset or custom)
+                  {isRestaurant
+                    ? 'Default Serving / Portion (preset or custom)'
+                    : 'Unit / Portion (preset or custom)'}
                 </label>
                 <div className="grid grid-cols-2 gap-2">
                   <select
@@ -1451,7 +1502,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                     }}
                     className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                   >
-                    {UNIT_PRESETS.map((preset) => (
+                    {unitPresets.map((preset) => (
                       <option key={preset} value={preset}>
                         {preset}
                       </option>
@@ -1461,7 +1512,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                     id="prod-unit"
                     type="text"
                     value={form.unit}
-                    placeholder="e.g. 500 ml, 6 pcs"
+                    placeholder={isRestaurant ? 'e.g. Half Plate, Full Plate' : 'e.g. 500 ml, 6 pcs'}
                     onChange={(e) => {
                       manualUnitRef.current = true;
                       setForm((p) => ({ ...p, unit: e.target.value }));
@@ -1476,10 +1527,14 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <div className="text-xs font-bold text-slate-900">
-                      Sizes / Weights / Variants
+                      {isRestaurant
+                        ? 'Portion Sizes & Variants (Half / Full / Plate / Pack)'
+                        : 'Sizes / Weights / Variants'}
                     </div>
                     <p className="text-[11px] text-slate-500">
-                      Add Half/Full Plate, 250g/500g/1kg, ml, or piece options under this same item.
+                      {isRestaurant
+                        ? 'No need to add Half Plate & Full Plate as separate dishes. Use ↑ / ↓ arrows to arrange display order.'
+                        : 'Add 250g/500g/1kg, ml, Half/Full Plate, or piece options and arrange order with ↑ / ↓.'}
                     </p>
                   </div>
                   <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer shrink-0">
@@ -1496,7 +1551,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                               ? [
                                   {
                                     id: createVariantId(p.unit || 'default', 0),
-                                    label: p.unit.trim() || (shop.businessType === 'restaurant' ? 'Half Plate' : '250 g'),
+                                    label: p.unit.trim() || (isRestaurant ? 'Half Plate' : '250 g'),
                                     price: p.price,
                                     mrp: '',
                                     stockQty: p.stockQty || '10',
@@ -1517,18 +1572,25 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                   <div className="space-y-3 pt-1 border-t border-slate-200/80">
                     {/* Quick Template Presets */}
                     <div className="space-y-1.5">
-                      <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                        Quick Add Presets
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                          {isRestaurant ? 'Quick Dish Portion Presets' : 'Quick Add Presets'}
+                        </span>
+                        {form.variants.length > 1 && (
+                          <span className="text-[10px] font-medium text-slate-500">
+                            Customers see options top-to-bottom
+                          </span>
+                        )}
                       </div>
                       <div className="flex flex-wrap gap-1.5">
-                        {VARIANT_TEMPLATE_GROUPS.map((grp) => (
+                        {variantPresets.map((preset) => (
                           <button
-                            key={grp.id}
+                            key={preset.id}
                             type="button"
-                            onClick={() => applyVariantTemplateGroup(grp.labels.slice(0, grp.id === 'plate' ? 2 : 3))}
+                            onClick={() => applyVariantTemplateGroup(preset.labels)}
                             className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-[#FF6B00] hover:text-[#CC5500] cursor-pointer"
                           >
-                            + {grp.title}
+                            + {preset.title}
                           </button>
                         ))}
                       </div>
@@ -1536,26 +1598,60 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
 
                     {/* Variant Rows */}
                     <div className="space-y-2">
-                      {form.variants.map((v) => (
+                      {form.variants.map((v, idx) => (
                         <div
                           key={v.id}
                           className="rounded-lg border border-slate-200 bg-white p-2.5 space-y-2"
                         >
-                          <div className="grid grid-cols-2 sm:grid-cols-[1.4fr_0.9fr_0.8fr_auto] gap-2 items-center">
+                          <div className="grid grid-cols-[auto_1fr_auto] sm:grid-cols-[auto_1.4fr_0.9fr_0.8fr_auto] gap-2 items-center">
+                            <span
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-slate-100 text-[10px] font-mono font-bold text-slate-600"
+                              title={`Display position ${idx + 1}`}
+                            >
+                              #{idx + 1}
+                            </span>
                             <input
                               type="text"
                               value={v.label}
-                              placeholder="e.g. Half Plate, 500 g"
+                              placeholder="e.g. Half Plate, Full Plate, 500 g"
                               onChange={(e) => updateVariantRow(v.id, { label: e.target.value })}
                               className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs focus:outline-none focus:border-[#FF6B00]"
                             />
+                            <div className="flex items-center gap-1 sm:hidden justify-self-end">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => moveVariantRow(v.id, 'up')}
+                                aria-label={`Move ${v.label || `variant ${idx + 1}`} up`}
+                                className="p-1 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-35 cursor-pointer"
+                              >
+                                <ArrowUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === form.variants.length - 1}
+                                onClick={() => moveVariantRow(v.id, 'down')}
+                                aria-label={`Move ${v.label || `variant ${idx + 1}`} down`}
+                                className="p-1 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-35 cursor-pointer"
+                              >
+                                <ArrowDown className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeVariantRow(v.id)}
+                                aria-label={`Remove variant ${v.label}`}
+                                className="p-1 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                             <input
                               type="number"
                               min={1}
                               value={v.price}
                               placeholder="Price ₹"
                               onChange={(e) => updateVariantRow(v.id, { price: e.target.value })}
-                              className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
+                              className="col-span-2 sm:col-span-1 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
                             />
                             <input
                               type="number"
@@ -1565,14 +1661,36 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                               onChange={(e) => updateVariantRow(v.id, { mrp: e.target.value })}
                               className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
                             />
-                            <button
-                              type="button"
-                              onClick={() => removeVariantRow(v.id)}
-                              aria-label={`Remove variant ${v.label}`}
-                              className="p-1.5 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer justify-self-end"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            <div className="hidden sm:flex items-center gap-1 justify-self-end">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => moveVariantRow(v.id, 'up')}
+                                title="Move up"
+                                aria-label={`Move ${v.label || `variant ${idx + 1}`} up`}
+                                className="p-1 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-35 cursor-pointer"
+                              >
+                                <ArrowUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === form.variants.length - 1}
+                                onClick={() => moveVariantRow(v.id, 'down')}
+                                title="Move down"
+                                aria-label={`Move ${v.label || `variant ${idx + 1}`} down`}
+                                className="p-1 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-35 cursor-pointer"
+                              >
+                                <ArrowDown className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeVariantRow(v.id)}
+                                aria-label={`Remove variant ${v.label}`}
+                                className="p-1 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </div>
                           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
                             <div className="flex items-center gap-3">
@@ -1624,17 +1742,18 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                 )}
               </div>
 
-              {shop.businessType === 'restaurant' && (
+              {isRestaurant && (
                 <div>
                   <label htmlFor="prod-diet" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Dietary Type
+                    Dietary Type (auto-detected from dish name)
                   </label>
                   <select
                     id="prod-diet"
                     value={form.dietary}
-                    onChange={(e) =>
-                      setForm((p) => ({ ...p, dietary: e.target.value as DietaryType }))
-                    }
+                    onChange={(e) => {
+                      manualDietaryRef.current = true;
+                      setForm((p) => ({ ...p, dietary: e.target.value as DietaryType }));
+                    }}
                     className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#FF6B00]"
                   >
                     <option value="veg">Vegetarian</option>

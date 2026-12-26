@@ -17,6 +17,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { SearchableSelect } from '../SearchableSelect';
+import { StoreAvatar } from '../StoreAvatar';
 import { ImageUploadCameraField } from '../ImageUploadCameraField';
 import type {
   BannerPlacement,
@@ -157,6 +158,16 @@ export const AdminManageStorePanel: React.FC<AdminManageStorePanelProps> = ({
     return () => {
       active = false;
     };
+  }, [shop.id]);
+
+  useEffect(() => {
+    const nextResolved = resolveShopTheme(shop);
+    setPrimaryColor(nextResolved.primaryColor);
+    setAccentColor(nextResolved.accentColor);
+    setBannerStyle(nextResolved.bannerStyle);
+    setBannerUrl(shop.themeConfig?.bannerUrl || shop.heroImageUrl || '');
+    setBannerHeadlineText(shop.themeConfig?.bannerHeadline || '');
+    setLogoUrl(shop.themeConfig?.logoUrl || '');
   }, [shop.id]);
 
   const perf = useMemo(() => computeStorePerformance(analyticsOrders), [analyticsOrders]);
@@ -403,6 +414,13 @@ export const AdminManageStorePanel: React.FC<AdminManageStorePanelProps> = ({
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
+          <StoreAvatar
+            shop={shop}
+            overrideLogoUrl={logoUrl}
+            sizeClass="w-11 h-11"
+            roundedClass="rounded-xl"
+            textClass="text-sm"
+          />
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-lg sm:text-xl font-bold text-slate-900">{shop.name}</h2>
@@ -1231,20 +1249,14 @@ export const AdminManageStorePanel: React.FC<AdminManageStorePanelProps> = ({
                 />
               )}
               <div className="relative z-10 flex items-center gap-3">
-                {logoUrl && isSafeHttpOrRelativeUrl(logoUrl) ? (
-                  <img
-                    src={logoUrl}
-                    alt={`${shop.name} logo`}
-                    className="w-12 h-12 rounded-xl object-cover bg-white border border-white/40 shrink-0"
-                  />
-                ) : (
-                  <div
-                    className="w-12 h-12 rounded-xl flex items-center justify-center font-extrabold text-white text-lg shrink-0"
-                    style={{ backgroundColor: accentColor }}
-                  >
-                    {shop.name.slice(0, 1).toUpperCase()}
-                  </div>
-                )}
+                <StoreAvatar
+                  shop={shop}
+                  overrideLogoUrl={logoUrl}
+                  sizeClass="w-12 h-12"
+                  roundedClass="rounded-xl"
+                  textClass="text-lg"
+                  className="border-white/40"
+                />
                 <div>
                   <div
                     className={`text-base font-extrabold leading-tight ${

@@ -1433,6 +1433,10 @@ export const StoreSettingsTab: React.FC<{
   const [bannerUrl, setBannerUrl] = useState(
     shop.themeConfig?.bannerUrl || shop.heroImageUrl || ''
   );
+  React.useEffect(() => {
+    setLogoUrl(shop.themeConfig?.logoUrl || '');
+    setBannerUrl(shop.themeConfig?.bannerUrl || shop.heroImageUrl || '');
+  }, [shop.id]);
   const [phoneWhatsApp, setPhoneWhatsApp] = useState(shop.phoneWhatsApp);
   const [upiId, setUpiId] = useState(shop.upiId);
   const [address, setAddress] = useState(shop.address);

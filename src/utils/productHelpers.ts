@@ -40,6 +40,51 @@ export const UNIT_PRESETS = [
   'Custom...',
 ] as const;
 
+export const RESTAURANT_UNIT_PRESETS = [
+  'Half Plate',
+  'Full Plate',
+  'Quarter Plate',
+  'Single',
+  'Double',
+  'Regular',
+  'Medium',
+  'Large',
+  'Family Pack',
+  '1 pc',
+  '2 pcs',
+  '4 pcs',
+  'Bowl',
+  'Glass',
+  '250 ml',
+  '500 ml',
+  '1 L',
+  '1 Plate',
+  '1 Combo',
+  '1 Thali',
+  'Custom...',
+] as const;
+
+export function getUnitPresetsForBusinessType(businessType?: BusinessType): readonly string[] {
+  return businessType === 'restaurant' ? RESTAURANT_UNIT_PRESETS : UNIT_PRESETS;
+}
+
+const NON_VEG_KEYWORDS =
+  /\b(chicken|mutton|egg|eggs|anda|omelette|omelet|fish|prawn|prawns|shrimp|keema|lamb|meat|beef|pork|crab|lobster|tandoori chicken|butter chicken|chicken tikka|chicken biryani|mutton biryani|egg roll|egg curry|chicken lollipop|wings|murgh|gosht|macchi|machli)\b/i;
+
+const EXPLICIT_VEG_KEYWORDS = /\b(veg|vegetarian|paneer|soya|mock|plant)\b/i;
+
+/**
+ * Infers dietary type for restaurant dishes from dish name while respecting explicit veg terms.
+ * Strictly returns 'veg' | 'non_veg' to match the DietaryType database constraint.
+ */
+export function detectDietaryType(name: string): 'veg' | 'non_veg' {
+  const clean = String(name || '').trim();
+  if (!clean) return 'veg';
+  if (NON_VEG_KEYWORDS.test(clean)) return 'non_veg';
+  if (EXPLICIT_VEG_KEYWORDS.test(clean)) return 'veg';
+  return 'veg';
+}
+
 export function getCategoryPresets(
   businessType: BusinessType,
   existingCategories: string[] = []

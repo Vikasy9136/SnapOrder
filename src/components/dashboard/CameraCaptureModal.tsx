@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Camera,
   Check,
@@ -221,9 +222,9 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
     onClose();
   };
 
-  return (
+  const modalContent = (
     <div
-      className="fixed inset-0 z-[60] bg-black/75 flex items-center justify-center p-4"
+      className="fixed inset-0 z-[9999] bg-black/75 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Live Camera Capture"
@@ -377,4 +378,6 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };

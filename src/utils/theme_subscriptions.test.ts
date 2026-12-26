@@ -120,7 +120,7 @@ describe('UPI UTR validation & subscription helpers', () => {
     assert.equal(getPaymentStatusMeta('pending_verification').label, 'Pending Verification');
     assert.equal(getPaymentStatusMeta('verified').label, 'Payment Verified');
     assert.equal(getPaymentStatusMeta('paid').label, 'Payment Verified');
-    assert.equal(getPaymentStatusMeta('rejected').label, 'Payment Rejected');
+    assert.equal(getPaymentStatusMeta('rejected').label, 'Payment Failed / Rejected');
     assert.equal(getPaymentStatusMeta('cod_pending').label, 'COD Pending');
   });
 

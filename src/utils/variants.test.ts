@@ -6,9 +6,12 @@ import {
   getCartItemUnitPrice,
   getDefaultVariant,
   getProductPriceRange,
+  getVariantPresetsForBusinessType,
+  moveVariantInList,
   normalizeProductVariants,
   syncProductBaseFromVariants,
 } from './variants';
+import { detectDietaryType, getUnitPresetsForBusinessType } from './productHelpers';
 import type { Product } from '../types';
 
 const sampleProduct: Product = {
@@ -88,3 +91,41 @@ test('syncProductBaseFromVariants derives base price, unit, availability, and to
   assert.equal(allOut.inStock, false);
   assert.equal(allOut.stockQty, 0);
 });
+
+test('moveVariantInList reorders items immutably and guards out-of-bounds moves', () => {
+  const original = ['Quarter Plate', 'Half Plate', 'Full Plate'];
+  assert.deepEqual(moveVariantInList(original, 0, 'up'), original);
+  assert.deepEqual(moveVariantInList(original, 2, 'down'), original);
+  assert.deepEqual(moveVariantInList(original, 2, 'up'), ['Quarter Plate', 'Full Plate', 'Half Plate']);
+  assert.deepEqual(moveVariantInList(original, 0, 'down'), ['Half Plate', 'Quarter Plate', 'Full Plate']);
+  // original stays untouched
+  assert.deepEqual(original, ['Quarter Plate', 'Half Plate', 'Full Plate']);
+});
+
+test('business-type presets prioritize restaurant portions first for restaurants', () => {
+  const restPresets = getVariantPresetsForBusinessType('restaurant');
+  assert.equal(restPresets[0].id, 'half-full');
+  assert.deepEqual(restPresets[0].labels, ['Half Plate', 'Full Plate']);
+
+  const retailPresets = getVariantPresetsForBusinessType('retail');
+  assert.equal(retailPresets[0].id, 'wt-250');
+
+  const restUnits = getUnitPresetsForBusinessType('restaurant');
+  assert.equal(restUnits[0], 'Half Plate');
+  assert.ok(restUnits.includes('Full Plate'));
+  assert.ok(restUnits.includes('Bowl'));
+
+  const retailUnits = getUnitPresetsForBusinessType('retail');
+  assert.equal(retailUnits[0], '1 pc');
+});
+
+test('detectDietaryType identifies non-veg dishes and keeps veg/paneer dishes veg', () => {
+  assert.equal(detectDietaryType('Chicken Biryani'), 'non_veg');
+  assert.equal(detectDietaryType('Butter Chicken'), 'non_veg');
+  assert.equal(detectDietaryType('Egg Roll'), 'non_veg');
+  assert.equal(detectDietaryType('Mutton Keema'), 'non_veg');
+  assert.equal(detectDietaryType('Paneer Butter Masala'), 'veg');
+  assert.equal(detectDietaryType('Veg Biryani'), 'veg');
+  assert.equal(detectDietaryType('Dal Makhani'), 'veg');
+});
+

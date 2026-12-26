@@ -43,6 +43,7 @@ import {
   X,
 } from 'lucide-react';
 import { SearchableSelect } from './SearchableSelect';
+import { StoreAvatar } from './StoreAvatar';
 import { ImageUploadCameraField } from './ImageUploadCameraField';
 import {
   getDefaultThemeForBusinessType,
@@ -1287,6 +1288,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               plans={subscriptionPlans}
               payments={subscriptionPayments}
               onSavePlan={onSaveSubscriptionPlan}
+              onUpdateShop={onUpdateShop}
             />
           )}
 
@@ -1446,13 +1448,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <tr key={shop.id} className="hover:bg-slate-50/70 transition-colors">
                               <td className="py-3.5 px-4">
                                 <div className="flex items-center gap-3">
-                                  <span
-                                    className="w-8 h-8 rounded-lg flex items-center justify-center text-white text-xs font-bold shrink-0"
-                                    style={{ backgroundColor: shop.themeColor }}
-                                    aria-hidden="true"
-                                  >
-                                    {shop.name.slice(0, 1).toUpperCase()}
-                                  </span>
+                                  <StoreAvatar
+                                    shop={shop}
+                                    sizeClass="w-9 h-9"
+                                    roundedClass="rounded-lg"
+                                    textClass="text-xs"
+                                  />
                                   <div className="min-w-0">
                                     <div className="font-semibold text-slate-900 truncate">{shop.name}</div>
                                     <div className="text-xs font-mono text-slate-500 truncate">

@@ -44,8 +44,10 @@ declare
   v_byte integer;
 begin
   while length(v_result) < v_len loop
-    v_bytes := gen_random_bytes(16);
+    -- Built-in random UUID bytes require no external pgcrypto schema lookup
+    v_bytes := uuid_send(gen_random_uuid());
     for i in 0..15 loop
+      continue when i = 6 or i = 8; -- skip fixed UUIDv4 version/variant bytes
       v_byte := get_byte(v_bytes, i);
       if v_byte < 224 then
         v_result := v_result || substr(v_alphabet, (v_byte % 56) + 1, 1);

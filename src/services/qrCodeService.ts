@@ -49,7 +49,7 @@ function isMissingRelationOrRpc(error: { code?: string; message?: string } | nul
   );
 }
 
-function mapQrRow(row: Row, shopsById?: Map<string, Shop>): QrCodeRecord {
+export function mapQrRow(row: Row, shopsById?: Map<string, Shop>): QrCodeRecord {
   const rawStatus = String(row.status || 'unassigned');
   const status: QrCodeStatus =
     rawStatus === 'active' || rawStatus === 'blocked' ? rawStatus : 'unassigned';

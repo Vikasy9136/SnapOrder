@@ -1,6 +1,7 @@
 import type { CartItem, Order, OrderStatus, Shop } from '../types';
 import { calculateDelivery, type DeliveryCalculation } from './commerce';
 import { getShopDistanceKm, type CustomerLocation } from './geo';
+import { getCartItemUnitPrice } from './variants';
 
 export const SHARED_CART_STORAGE_KEY = 'snaporder_multi_cart_v1';
 export const LAST_CUSTOMER_PHONE_STORAGE_KEY = 'snaporder_last_customer_phone_v1';
@@ -26,11 +27,17 @@ export interface StoreCartGroup {
 export function tagCartItemWithStore(
   product: CartItem['product'],
   shop: Pick<Shop, 'id' | 'name' | 'slug' | 'upiId' | 'phoneWhatsApp'>,
-  quantity = 1
+  quantity = 1,
+  variant?: { variantId?: string; variantLabel?: string; unitPrice?: number }
 ): CartItem {
   return {
     product,
     quantity,
+    ...(variant?.variantId ? { variantId: variant.variantId } : {}),
+    ...(variant?.variantLabel ? { variantLabel: variant.variantLabel } : {}),
+    ...(typeof variant?.unitPrice === 'number' && variant.unitPrice > 0
+      ? { unitPrice: variant.unitPrice }
+      : {}),
     storeId: shop.id,
     storeName: shop.name,
     storeSlug: shop.slug,
@@ -63,7 +70,7 @@ export function groupCartByStore(
   for (const [storeId, items] of buckets.entries()) {
     const shop = shopById.get(storeId);
     const first = items[0];
-    const subtotal = items.reduce((sum, i) => sum + i.product.price * i.quantity, 0);
+    const subtotal = items.reduce((sum, i) => sum + getCartItemUnitPrice(i) * i.quantity, 0);
     const deliverySettings = shop?.deliverySettings || {
       minOrderAmount: 0,
       freeDeliveryAbove: 499,
@@ -73,7 +80,8 @@ export function groupCartByStore(
       dineInEnabled: false,
       estimatedTimeMinutes: 25,
     };
-    const deliveryCalc = calculateDelivery(subtotal, deliverySettings, fulfillmentMode);
+    const distanceKm = shop ? getShopDistanceKm(shop, customerLocation) : null;
+    const deliveryCalc = calculateDelivery(subtotal, deliverySettings, fulfillmentMode, distanceKm);
     groups.push({
       storeId,
       storeName: shop?.name || first.storeName || 'Store',
@@ -81,7 +89,7 @@ export function groupCartByStore(
       storeUpiId: shop?.upiId || first.storeUpiId || '',
       storeWhatsapp: shop?.phoneWhatsApp || first.storeWhatsapp || '',
       shop,
-      distanceKm: shop ? getShopDistanceKm(shop, customerLocation) : null,
+      distanceKm,
       items,
       subtotal,
       deliveryCalc,

@@ -62,8 +62,9 @@ export function getPaymentStatusMeta(status?: OrderPaymentStatus): {
         className: 'bg-amber-50 text-amber-800 border-amber-200',
       };
     case 'rejected':
+    case 'failed' as OrderPaymentStatus:
       return {
-        label: 'Payment Rejected',
+        label: 'Payment Failed / Rejected',
         className: 'bg-red-50 text-red-700 border-red-200',
       };
     case 'cod_pending':

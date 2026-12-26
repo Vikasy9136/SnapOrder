@@ -1,4 +1,5 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import type { RealtimeStatus } from '../utils/realtime';
 import type {
   Campaign,
   DeliverySettings,
@@ -23,8 +24,14 @@ import {
   calculateDelivery,
   calculateLoyalty,
   generateOrderCode,
+  normalizeDeliverySlabs,
   normalizePhone,
 } from '../utils/commerce';
+import {
+  findProductVariant,
+  isVariantAvailable,
+  normalizeProductVariants,
+} from '../utils/variants';
 import { computeAdminOverview, type AdminOverviewMetrics } from '../utils/adminMetrics';
 import {
   getOrFetchCached,
@@ -38,8 +45,7 @@ import { isUuidString, normalizeOrderLookupQuery } from '../utils/orderLookup';
 import { getStoreOpenStatus, normalizeOperatingHours } from '../utils/storeHours';
 import { sanitizeTableNumber } from '../utils/tableOrdering';
 
-const PUBLIC_PRODUCT_SELECT =
-  'id, shop_id, category, name, description, price, unit, image_url, dietary, in_stock, is_available, track_stock, stock_qty, low_stock_threshold, is_bestseller, sort_order, created_at';
+const PUBLIC_PRODUCT_SELECT = '*';
 const PUBLIC_PRODUCT_SELECT_LEGACY =
   'id, shop_id, category, name, description, price, unit, image_url, dietary, in_stock, is_bestseller, sort_order, created_at';
 
@@ -51,7 +57,8 @@ function isMissingOptionalProductColumnError(error: { code?: string; message?: s
     (msg.includes('track_stock') ||
       msg.includes('stock_qty') ||
       msg.includes('low_stock_threshold') ||
-      msg.includes('is_available'))
+      msg.includes('is_available') ||
+      msg.includes('variants'))
   );
 }
 const PUBLIC_CAMPAIGN_SELECT =
@@ -59,7 +66,7 @@ const PUBLIC_CAMPAIGN_SELECT =
 const PUBLIC_OFFER_SELECT =
   'id, shop_id, template_type, title, discount_percent, promo_code, message_body, is_active';
 const PUBLIC_SHOP_SELECT =
-  'id, owner_id, slug, name, tagline, business_type, theme_color, theme_id, theme_config, hero_image_url, owner_email, owner_phone, phone_whatsapp, upi_id, address, area, city, pincode, latitude, longitude, delivery_radius_km, must_change_password, is_open, operating_hours, is_temporarily_closed, closure_start_date, closure_end_date, closure_reason, reopen_time_note, busy_mode_extra_mins, status, plan, plan_id, plan_expires_at, enable_table_ordering, table_count, table_labels, soundbox_enabled, soundbox_language, qr_design, approval_status, onboarded_by_agent_id, is_banned, ban_reason, rejection_reason, approved_at, avg_rating, review_count, created_at, delivery_settings(min_order_amount, free_delivery_above, delivery_fee_below_threshold, home_delivery_enabled, self_pickup_enabled, dine_in_enabled, estimated_time_minutes), loyalty_settings(enabled, points_per_100, point_value_inr, min_points_to_redeem, max_redeem_percent)';
+  'id, owner_id, slug, name, tagline, business_type, theme_color, theme_id, theme_config, hero_image_url, owner_email, owner_phone, phone_whatsapp, upi_id, address, area, city, pincode, latitude, longitude, delivery_radius_km, must_change_password, is_open, operating_hours, is_temporarily_closed, closure_start_date, closure_end_date, closure_reason, reopen_time_note, busy_mode_extra_mins, status, plan, plan_id, plan_expires_at, enable_table_ordering, table_count, table_labels, soundbox_enabled, soundbox_language, qr_design, approval_status, onboarded_by_agent_id, is_banned, ban_reason, rejection_reason, approved_at, avg_rating, review_count, created_at, delivery_settings(*), loyalty_settings(enabled, points_per_100, point_value_inr, min_points_to_redeem, max_redeem_percent)';
 
 function isMissingOptionalShopColumnError(error: { code?: string; message?: string } | null): boolean {
   if (!error) return false;
@@ -93,7 +100,13 @@ function isMissingOptionalShopColumnError(error: { code?: string; message?: stri
       msg.includes('rejection_reason') ||
       msg.includes('approved_at') ||
       msg.includes('avg_rating') ||
-      msg.includes('review_count'))
+      msg.includes('review_count') ||
+      msg.includes('pricing_mode') ||
+      msg.includes('delivery_slabs') ||
+      msg.includes('base_delivery_fee') ||
+      msg.includes('per_km_charge') ||
+      msg.includes('base_included_km') ||
+      msg.includes('max_delivery_km'))
   );
 }
 
@@ -144,6 +157,11 @@ function toNum(value: unknown, fallback = 0): number {
 
 export function mapDeliverySettingsRow(row?: Row | null): DeliverySettings {
   if (!row) return { ...DEFAULT_DELIVERY_SETTINGS };
+  const rawMode = String(row.pricing_mode || 'flat');
+  const pricingMode: DeliverySettings['pricingMode'] =
+    rawMode === 'slabs' || rawMode === 'per_km' ? rawMode : 'flat';
+  const slabs = normalizeDeliverySlabs(row.delivery_slabs);
+  const maxKmRaw = row.max_delivery_km !== null && row.max_delivery_km !== undefined ? Number(row.max_delivery_km) : NaN;
   return {
     minOrderAmount: toNum(row.min_order_amount, DEFAULT_DELIVERY_SETTINGS.minOrderAmount),
     freeDeliveryAbove: toNum(row.free_delivery_above, DEFAULT_DELIVERY_SETTINGS.freeDeliveryAbove),
@@ -167,6 +185,12 @@ export function mapDeliverySettingsRow(row?: Row | null): DeliverySettings {
       1,
       toNum(row.estimated_time_minutes, DEFAULT_DELIVERY_SETTINGS.estimatedTimeMinutes)
     ),
+    pricingMode,
+    ...(slabs.length > 0 ? { deliverySlabs: slabs } : { deliverySlabs: [] }),
+    baseDeliveryFee: Math.max(0, toNum(row.base_delivery_fee, 0)),
+    perKmCharge: Math.max(0, toNum(row.per_km_charge, 0)),
+    baseIncludedKm: Math.max(0, toNum(row.base_included_km, 0)),
+    ...(Number.isFinite(maxKmRaw) && maxKmRaw > 0 ? { maxDeliveryKm: maxKmRaw } : {}),
   };
 }
 
@@ -337,6 +361,7 @@ export function mapProductRow(row: Row): Product {
       : typeof row.local_names === 'string' && row.local_names.trim()
         ? row.local_names.split(',').map((t) => t.trim()).filter(Boolean)
         : undefined,
+    variants: row.variants ? normalizeProductVariants(row.variants) : undefined,
   };
 }
 
@@ -389,9 +414,11 @@ export function mapOrderRow(row: Row): Order {
     rawPayStatus === 'rejected' ||
     rawPayStatus === 'cod_pending'
       ? rawPayStatus
-      : paymentMethod === 'upi'
-        ? 'pending_verification'
-        : 'cod_pending';
+      : rawPayStatus === 'failed'
+        ? 'rejected'
+        : paymentMethod === 'upi'
+          ? 'pending_verification'
+          : 'cod_pending';
 
   return {
     id: String(row.id || ''),
@@ -543,10 +570,11 @@ export function mapSubscriptionPaymentRow(row: Row): SubscriptionPayment {
 
 export interface SafeOrderInput {
   authoritativeProducts: Product[];
-  requestedItems: Array<{ productId: string; quantity: number }>;
+  requestedItems: Array<{ productId: string; quantity: number; variantId?: string }>;
   deliverySettings: DeliverySettings;
   loyaltySettings: LoyaltySettings;
   fulfillmentType: FulfillmentType;
+  distanceKm?: number | null;
   availableLoyaltyPoints: number;
   requestedRedeemPoints: number;
 }
@@ -578,6 +606,32 @@ export function computeSafeOrderTotals(input: SafeOrderInput): SafeOrderTotals {
     if (!product) {
       throw new Error('One or more items in your cart are no longer available.');
     }
+
+    const selectedVariant = findProductVariant(product, req.variantId);
+    if (selectedVariant) {
+      if (!isVariantAvailable(product, selectedVariant)) {
+        throw new Error(`"${product.name} (${selectedVariant.label})" is currently out of stock.`);
+      }
+      if (product.trackStock && typeof selectedVariant.stockQty === 'number' && qty > selectedVariant.stockQty) {
+        throw new Error(
+          `Only ${selectedVariant.stockQty} left in stock for "${product.name} (${selectedVariant.label})".`
+        );
+      }
+      const unitPrice = Math.max(0, selectedVariant.price);
+      subtotal += unitPrice * qty;
+      items.push({
+        productId: product.id,
+        name: product.name,
+        price: unitPrice,
+        quantity: qty,
+        unit: selectedVariant.label,
+        dietary: product.dietary,
+        variantId: selectedVariant.id,
+        variantLabel: selectedVariant.label,
+      });
+      continue;
+    }
+
     if (!product.inStock) {
       throw new Error(`"${product.name}" is currently out of stock.`);
     }
@@ -606,7 +660,15 @@ export function computeSafeOrderTotals(input: SafeOrderInput): SafeOrderTotals {
     throw new Error('Your cart is empty.');
   }
 
-  const deliveryCalc = calculateDelivery(subtotal, input.deliverySettings, input.fulfillmentType);
+  const deliveryCalc = calculateDelivery(
+    subtotal,
+    input.deliverySettings,
+    input.fulfillmentType,
+    input.distanceKm
+  );
+  if (deliveryCalc.isOutsideDeliveryRange) {
+    throw new Error(deliveryCalc.appliedRuleLabel || 'Your location is outside this store’s delivery range.');
+  }
   if (!deliveryCalc.meetsMinOrder) {
     throw new Error(
       `Minimum order amount for delivery is ₹${Math.round(input.deliverySettings.minOrderAmount)}.`
@@ -782,7 +844,8 @@ export interface PlaceOrderApiInput {
   fulfillmentType: FulfillmentType;
   paymentMethod: PaymentMethod;
   utrNumber?: string;
-  requestedItems: Array<{ productId: string; quantity: number }>;
+  requestedItems: Array<{ productId: string; quantity: number; variantId?: string }>;
+  distanceKm?: number | null;
   requestedRedeemPoints: number;
   notes?: string;
 }
@@ -871,6 +934,7 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
     deliverySettings: shop.deliverySettings,
     loyaltySettings: shop.loyaltySettings,
     fulfillmentType: input.fulfillmentType,
+    distanceKm: input.distanceKm,
     availableLoyaltyPoints: availablePoints,
     requestedRedeemPoints: input.requestedRedeemPoints,
   });
@@ -1051,12 +1115,14 @@ export async function createProductInSupabase(product: Product): Promise<Product
   };
   if (isUuid(product.id)) basePayload.id = product.id;
 
+  const normalizedVariants = product.variants ? normalizeProductVariants(product.variants) : [];
   const extendedPayload: Record<string, unknown> = {
     ...basePayload,
     track_stock: trackStock,
     stock_qty: stockQty,
     low_stock_threshold: lowStockThreshold,
     is_available: effectiveAvailable,
+    variants: normalizedVariants,
   };
 
   let { data, error } = await supabase
@@ -1064,6 +1130,15 @@ export async function createProductInSupabase(product: Product): Promise<Product
     .insert(extendedPayload)
     .select('*')
     .single();
+  if (error && isMissingOptionalProductColumnError(error)) {
+    const noVariantsPayload = { ...extendedPayload };
+    delete noVariantsPayload.variants;
+    ({ data, error } = await supabase
+      .from('products')
+      .insert(noVariantsPayload)
+      .select('*')
+      .single());
+  }
   if (error && isMissingOptionalProductColumnError(error)) {
     ({ data, error } = await supabase
       .from('products')
@@ -1097,12 +1172,14 @@ export async function updateProductInSupabase(product: Product): Promise<Product
     updated_at: new Date().toISOString(),
   };
 
+  const normalizedVariants = product.variants ? normalizeProductVariants(product.variants) : [];
   const extendedUpdate: Record<string, unknown> = {
     ...baseUpdate,
     track_stock: trackStock,
     stock_qty: stockQty,
     low_stock_threshold: lowStockThreshold,
     is_available: effectiveAvailable,
+    variants: normalizedVariants,
   };
 
   let { data, error } = await supabase
@@ -1111,6 +1188,16 @@ export async function updateProductInSupabase(product: Product): Promise<Product
     .eq('id', product.id)
     .select('*')
     .single();
+  if (error && isMissingOptionalProductColumnError(error)) {
+    const noVariantsUpdate = { ...extendedUpdate };
+    delete noVariantsUpdate.variants;
+    ({ data, error } = await supabase
+      .from('products')
+      .update(noVariantsUpdate)
+      .eq('id', product.id)
+      .select('*')
+      .single());
+  }
   if (error && isMissingOptionalProductColumnError(error)) {
     ({ data, error } = await supabase
       .from('products')
@@ -1237,16 +1324,27 @@ export async function submitOrderUtrInSupabase(
   if (!/^\d{12}$/.test(clean)) {
     throw new Error('Please enter the valid 12-digit UTR number from your UPI app');
   }
-  const { data, error } = await supabase
+  const payload: Record<string, unknown> = {
+    utr_number: clean,
+    payment_status: 'pending_verification',
+    payment_rejection_note: null,
+    updated_at: new Date().toISOString(),
+  };
+  let { data, error } = await supabase
     .from('orders')
-    .update({
-      utr_number: clean,
-      payment_status: 'pending_verification',
-      updated_at: new Date().toISOString(),
-    })
+    .update(payload)
     .eq('id', orderId)
     .select('*')
     .single();
+  if (error && isMissingOptionalOrderColumnError(error) && 'payment_rejection_note' in payload) {
+    delete payload.payment_rejection_note;
+    ({ data, error } = await supabase
+      .from('orders')
+      .update(payload)
+      .eq('id', orderId)
+      .select('*')
+      .single());
+  }
   if (error || !data) {
     if (error?.code === '23505' && /utr/i.test(`${error.message || ''} ${error.details || ''}`)) {
       throw new Error(
@@ -1345,7 +1443,7 @@ export async function updateDeliverySettingsInSupabase(
   settings: DeliverySettings
 ): Promise<void> {
   if (!isSupabaseConfigured || !supabase) return;
-  const { error } = await supabase.from('delivery_settings').upsert({
+  const baseRow = {
     shop_id: shopId,
     min_order_amount: settings.minOrderAmount,
     free_delivery_above: settings.freeDeliveryAbove,
@@ -1355,7 +1453,23 @@ export async function updateDeliverySettingsInSupabase(
     dine_in_enabled: settings.dineInEnabled,
     estimated_time_minutes: settings.estimatedTimeMinutes,
     updated_at: new Date().toISOString(),
-  });
+  };
+  const extendedRow = {
+    ...baseRow,
+    pricing_mode: settings.pricingMode || 'flat',
+    delivery_slabs: normalizeDeliverySlabs(settings.deliverySlabs),
+    base_delivery_fee: Math.max(0, Number(settings.baseDeliveryFee) || 0),
+    per_km_charge: Math.max(0, Number(settings.perKmCharge) || 0),
+    base_included_km: Math.max(0, Number(settings.baseIncludedKm) || 0),
+    max_delivery_km:
+      typeof settings.maxDeliveryKm === 'number' && settings.maxDeliveryKm > 0
+        ? settings.maxDeliveryKm
+        : null,
+  };
+  let { error } = await supabase.from('delivery_settings').upsert(extendedRow);
+  if (error && isMissingOptionalShopColumnError(error)) {
+    ({ error } = await supabase.from('delivery_settings').upsert(baseRow));
+  }
   if (error) throw new Error(error.message);
 }
 
@@ -1931,15 +2045,26 @@ export async function saveSiteSettingsInSupabase(
 export function subscribeToShopOrders(
   shopId: string,
   onNewOrder: (order: Order) => void,
-  onOrderUpdated?: (order: Order) => void
+  onOrderUpdated?: (order: Order) => void,
+  onOrderDeleted?: (orderId: string) => void,
+  onStatusChange?: (status: RealtimeStatus) => void,
+  onReconnect?: () => void
 ): () => void {
   if (!isSupabaseConfigured || !supabase || !shopId) {
+    onStatusChange?.('offline');
     return () => {};
   }
 
   const client = supabase;
+  let active = true;
+  let hadConnected = false;
+  const suffix = Math.random().toString(36).slice(2, 8);
+  onStatusChange?.(
+    typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'connecting'
+  );
+
   const channel = client
-    .channel(`snaporder-orders-${shopId}`)
+    .channel(`duklo-orders-${shopId}-${suffix}`)
     .on(
       'postgres_changes',
       {
@@ -1949,7 +2074,7 @@ export function subscribeToShopOrders(
         filter: `shop_id=eq.${shopId}`,
       },
       (payload) => {
-        if (payload.new && typeof payload.new === 'object') {
+        if (active && payload.new && typeof payload.new === 'object') {
           onNewOrder(mapOrderRow(payload.new as Row));
         }
       }
@@ -1963,14 +2088,71 @@ export function subscribeToShopOrders(
         filter: `shop_id=eq.${shopId}`,
       },
       (payload) => {
-        if (onOrderUpdated && payload.new && typeof payload.new === 'object') {
+        if (active && onOrderUpdated && payload.new && typeof payload.new === 'object') {
           onOrderUpdated(mapOrderRow(payload.new as Row));
         }
       }
     )
-    .subscribe();
+    .on(
+      'postgres_changes',
+      {
+        event: 'DELETE',
+        schema: 'public',
+        table: 'orders',
+        filter: `shop_id=eq.${shopId}`,
+      },
+      (payload) => {
+        if (!active || !onOrderDeleted) return;
+        const oldRow = payload.old as Record<string, unknown> | undefined;
+        const deletedId = typeof oldRow?.id === 'string' ? oldRow.id : '';
+        if (deletedId) onOrderDeleted(deletedId);
+      }
+    )
+    .subscribe((subStatus) => {
+      if (!active) return;
+      if (subStatus === 'SUBSCRIBED') {
+        onStatusChange?.('live');
+        if (hadConnected) {
+          onReconnect?.();
+        }
+        hadConnected = true;
+      } else if (subStatus === 'CHANNEL_ERROR' || subStatus === 'TIMED_OUT' || subStatus === 'CLOSED') {
+        onStatusChange?.(
+          typeof navigator !== 'undefined' && navigator.onLine === false
+            ? 'offline'
+            : 'reconnecting'
+        );
+      }
+    });
+
+  const handleOffline = () => {
+    if (active) onStatusChange?.('offline');
+  };
+  const handleOnline = () => {
+    if (!active) return;
+    onStatusChange?.('reconnecting');
+    onReconnect?.();
+  };
+  const handleVisibility = () => {
+    if (!active) return;
+    if (document.visibilityState === 'visible' && navigator.onLine !== false) {
+      onReconnect?.();
+    }
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisibility);
+  }
 
   return () => {
+    active = false;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    }
     void client.removeChannel(channel);
   };
 }

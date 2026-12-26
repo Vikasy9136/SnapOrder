@@ -69,6 +69,70 @@ test('delivery fee engine calculates threshold, progress, and free delivery', ()
   assert.equal(dineIn.meetsMinOrder, true);
 });
 
+test('dynamic km-wise delivery slabs apply slab fee, free threshold, and max range', () => {
+  const slabSettings: DeliverySettings = {
+    ...sampleDelivery,
+    freeDeliveryAbove: 600,
+    pricingMode: 'slabs',
+    deliverySlabs: [
+      { id: 's1', minKm: 0, maxKm: 2, fee: 20, freeAboveOrder: 300 },
+      { id: 's2', minKm: 2.1, maxKm: 5, fee: 40 },
+      { id: 's3', minKm: 5.1, maxKm: 10, fee: 70 },
+    ],
+  };
+
+  // Near slab (1.5 km) under ₹300 -> ₹20
+  const nearPaid = calculateDelivery(250, slabSettings, 'home_delivery', 1.5);
+  assert.equal(nearPaid.deliveryFee, 20);
+  assert.equal(nearPaid.effectiveFreeDeliveryAbove, 300);
+  assert.equal(nearPaid.amountNeededForFreeDelivery, 50);
+
+  // Near slab (1.5 km) >= slab free threshold ₹300 -> FREE
+  const nearFree = calculateDelivery(300, slabSettings, 'home_delivery', 1.5);
+  assert.equal(nearFree.deliveryFee, 0);
+  assert.equal(nearFree.isFreeDelivery, true);
+
+  // Mid slab (4 km) uses global free threshold ₹600
+  const midPaid = calculateDelivery(400, slabSettings, 'home_delivery', 4);
+  assert.equal(midPaid.deliveryFee, 40);
+  assert.equal(midPaid.effectiveFreeDeliveryAbove, 600);
+
+  // Far slab (8 km) >= global ₹600 -> FREE
+  const farFree = calculateDelivery(650, slabSettings, 'home_delivery', 8);
+  assert.equal(farFree.deliveryFee, 0);
+  assert.equal(farFree.isFreeDelivery, true);
+
+  // Beyond max slab (12 km) -> outside range
+  const outside = calculateDelivery(500, slabSettings, 'home_delivery', 12);
+  assert.equal(outside.isOutsideDeliveryRange, true);
+
+  // Unknown distance falls back to first slab & flags requiresLocationForExactFee
+  const unknown = calculateDelivery(250, slabSettings, 'home_delivery', null);
+  assert.equal(unknown.deliveryFee, 20);
+  assert.equal(unknown.requiresLocationForExactFee, true);
+});
+
+test('dynamic per-km delivery pricing computes base + extra km fee and respects free threshold', () => {
+  const perKmSettings: DeliverySettings = {
+    ...sampleDelivery,
+    freeDeliveryAbove: 800,
+    pricingMode: 'per_km',
+    baseDeliveryFee: 25,
+    baseIncludedKm: 2,
+    perKmCharge: 10,
+    maxDeliveryKm: 12,
+  };
+
+  // Within included 2 km -> ₹25
+  assert.equal(calculateDelivery(300, perKmSettings, 'home_delivery', 1.8).deliveryFee, 25);
+  // 5 km -> 25 + (3 * 10) = ₹55
+  assert.equal(calculateDelivery(300, perKmSettings, 'home_delivery', 5).deliveryFee, 55);
+  // Order >= ₹800 -> FREE
+  assert.equal(calculateDelivery(800, perKmSettings, 'home_delivery', 5).deliveryFee, 0);
+  // Beyond 12 km -> outside range
+  assert.equal(calculateDelivery(500, perKmSettings, 'home_delivery', 14).isOutsideDeliveryRange, true);
+});
+
 test('loyalty program calculates max cap, redemption discount, and points earned', () => {
   // Subtotal ₹400, 25% cap = ₹100 max discount = 100 pts. User has 150 pts, requests 80 pts.
   const calc = calculateLoyalty(400, 30, 150, 80, sampleLoyalty);

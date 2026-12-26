@@ -119,6 +119,8 @@ import { validateBanReason } from '../utils/governance';
 import { DEFAULT_REFERRAL_SETTINGS } from '../utils/referrals';
 import { type SetupGuideCategory } from '../utils/setupGuide';
 import { SnapOrderLogo } from './SnapOrderLogo';
+import { RealtimeLiveBadge } from './RealtimeLiveBadge';
+import type { RealtimeStatus } from '../utils/realtime';
 
 interface AdminDashboardProps {
   shops: Shop[];
@@ -240,6 +242,7 @@ interface AdminDashboardProps {
     smtpUserConfigured?: boolean;
     smtpPassConfigured?: boolean;
   }>;
+  realtimeStatus?: RealtimeStatus;
 }
 
 interface ShopFormState {
@@ -367,6 +370,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onDeleteReview,
   onSendNotice,
   onResendWelcomeEmail,
+  realtimeStatus = 'live',
 }) => {
   const { showToast } = useToast();
   const [adminTab, setAdminTab] = useState<AdminTab>(initialTab);
@@ -920,6 +924,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <RealtimeLiveBadge status={realtimeStatus} />
             {!isSupabaseConfigured && (
               confirmReset ? (
                 <div className="hidden md:inline-flex items-center gap-1.5">

@@ -406,6 +406,9 @@ export const OrdersBoardTab: React.FC<OrdersBoardTabProps> = ({
             <li key={`${order.id}-${item.productId}-${idx}`} className="flex justify-between gap-2">
               <span className="truncate">
                 {item.quantity}x {item.name}
+                {item.variantLabel && !item.name.toLowerCase().includes(item.variantLabel.toLowerCase())
+                  ? ` (${item.variantLabel})`
+                  : ''}
               </span>
               <span className="font-mono tabular-nums text-[#6B7280] shrink-0">
                 {formatINR(item.price * item.quantity)}

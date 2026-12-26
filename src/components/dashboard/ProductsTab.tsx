@@ -24,8 +24,16 @@ import {
   uploadStoreProductImage,
 } from '../../services/productImageService';
 import { adjustProductStockInSupabase } from '../../services/stockService';
-import type { DietaryType, Product, Shop } from '../../types';
+import type { DietaryType, Product, ProductVariant, Shop } from '../../types';
 import { formatINR } from '../../utils/commerce';
+import {
+  createVariantId,
+  getProductPriceRange,
+  hasProductVariants,
+  normalizeProductVariants,
+  syncProductBaseFromVariants,
+  VARIANT_TEMPLATE_GROUPS,
+} from '../../utils/variants';
 import {
   detectProductCategory,
   extractUnitFromProductName,
@@ -75,6 +83,16 @@ interface ProductFormState {
   stockQty: string;
   lowStockThreshold: string;
   isBestseller: boolean;
+  useVariants: boolean;
+  variants: Array<{
+    id: string;
+    label: string;
+    price: string;
+    mrp: string;
+    stockQty: string;
+    inStock: boolean;
+    isDefault: boolean;
+  }>;
 }
 
 interface AutoImageStatus {
@@ -166,6 +184,8 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
     stockQty: '10',
     lowStockThreshold: '5',
     isBestseller: false,
+    useVariants: false,
+    variants: [],
   });
 
   const existingCategories = useMemo(() => {
@@ -329,6 +349,8 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
       stockQty: '10',
       lowStockThreshold: '5',
       isBestseller: false,
+      useVariants: false,
+      variants: [],
     });
     setAutoImageStatus(null);
     setModalOpen(true);
@@ -346,6 +368,17 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
     setCompressionMeta(null);
     setUploadingImage(false);
     setShareToMaster(shouldDefaultShareToMaster(shop.businessType, product.category));
+    const existingVariants = hasProductVariants(product)
+      ? product.variants!.map((v) => ({
+          id: v.id,
+          label: v.label,
+          price: String(v.price),
+          mrp: v.mrp ? String(v.mrp) : '',
+          stockQty: v.stockQty !== undefined ? String(v.stockQty) : '10',
+          inStock: v.inStock,
+          isDefault: Boolean(v.isDefault),
+        }))
+      : [];
     setForm({
       id: product.id,
       name: product.name,
@@ -361,9 +394,81 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
       stockQty: String(Math.max(0, Math.floor(Number(product.stockQty ?? 0)))),
       lowStockThreshold: String(Math.max(0, Math.floor(Number(product.lowStockThreshold ?? 5)))),
       isBestseller: !!product.isBestseller,
+      useVariants: existingVariants.length > 0,
+      variants: existingVariants,
     });
     setAutoImageStatus(null);
     setModalOpen(true);
+  };
+
+  const addVariantRow = (label = '', suggestedPrice = '') => {
+    setForm((prev) => {
+      const nextId = createVariantId(label || 'size', prev.variants.length);
+      const isFirst = prev.variants.length === 0;
+      return {
+        ...prev,
+        useVariants: true,
+        variants: [
+          ...prev.variants,
+          {
+            id: nextId,
+            label,
+            price: suggestedPrice || (isFirst ? prev.price : ''),
+            mrp: '',
+            stockQty: prev.stockQty || '10',
+            inStock: true,
+            isDefault: isFirst,
+          },
+        ],
+      };
+    });
+  };
+
+  const applyVariantTemplateGroup = (labels: string[]) => {
+    setForm((prev) => {
+      const existingLabels = new Set(prev.variants.map((v) => v.label.trim().toLowerCase()));
+      const additions = labels
+        .filter((lbl) => !existingLabels.has(lbl.toLowerCase()))
+        .map((lbl, idx) => ({
+          id: createVariantId(lbl, prev.variants.length + idx),
+          label: lbl,
+          price: idx === 0 && prev.variants.length === 0 ? prev.price : '',
+          mrp: '',
+          stockQty: prev.stockQty || '10',
+          inStock: true,
+          isDefault: prev.variants.length === 0 && idx === 0,
+        }));
+      return {
+        ...prev,
+        useVariants: true,
+        variants: [...prev.variants, ...additions],
+      };
+    });
+  };
+
+  const updateVariantRow = (
+    id: string,
+    patch: Partial<ProductFormState['variants'][number]>
+  ) => {
+    setForm((prev) => ({
+      ...prev,
+      variants: prev.variants.map((v) => {
+        if (patch.isDefault) {
+          return { ...v, isDefault: v.id === id };
+        }
+        return v.id === id ? { ...v, ...patch } : v;
+      }),
+    }));
+  };
+
+  const removeVariantRow = (id: string) => {
+    setForm((prev) => {
+      const next = prev.variants.filter((v) => v.id !== id);
+      if (next.length > 0 && !next.some((v) => v.isDefault)) {
+        next[0] = { ...next[0], isDefault: true };
+      }
+      return { ...prev, variants: next };
+    });
   };
 
   const closeProductModal = () => {
@@ -598,12 +703,53 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const numericPrice = Math.max(0, Number(form.price) || 0);
-    if (!form.name.trim() || numericPrice <= 0) return;
+    if (!form.name.trim()) return;
 
-    const stockQty = Math.max(0, Math.floor(Number(form.stockQty) || 0));
+    const normalizedVariants: ProductVariant[] = form.useVariants
+      ? normalizeProductVariants(
+          form.variants.map((v) => ({
+            id: v.id,
+            label: v.label,
+            price: Number(v.price) || 0,
+            mrp: v.mrp ? Number(v.mrp) : undefined,
+            stockQty: form.trackStock ? Math.max(0, Math.floor(Number(v.stockQty) || 0)) : undefined,
+            inStock: v.inStock,
+            isDefault: v.isDefault,
+          }))
+        )
+      : [];
+
+    if (form.useVariants && normalizedVariants.length === 0) {
+      showToast({
+        title: 'Add at least one variant',
+        description: 'Enter a size/unit label and valid price (greater than ₹0) or turn off variants.',
+        variant: 'error',
+      });
+      return;
+    }
+
+    const syncedFromVariants =
+      normalizedVariants.length > 0
+        ? syncProductBaseFromVariants(normalizedVariants, form.trackStock)
+        : null;
+
+    const numericPrice = syncedFromVariants
+      ? syncedFromVariants.price
+      : Math.max(0, Number(form.price) || 0);
+    if (numericPrice <= 0) return;
+
+    const stockQty = syncedFromVariants
+      ? syncedFromVariants.stockQty
+      : Math.max(0, Math.floor(Number(form.stockQty) || 0));
     const lowStockThreshold = Math.max(0, Math.floor(Number(form.lowStockThreshold) || 5));
-    const effectiveAvailable = form.trackStock ? stockQty > 0 && form.inStock : form.inStock;
+    const effectiveAvailable = syncedFromVariants
+      ? syncedFromVariants.inStock && form.inStock
+      : form.trackStock
+        ? stockQty > 0 && form.inStock
+        : form.inStock;
+    const effectiveUnit = syncedFromVariants
+      ? syncedFromVariants.unit
+      : form.unit.trim() || '1 pc';
 
     if (form.id) {
       const existing = products.find((p) => p.id === form.id);
@@ -615,7 +761,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
         category: form.category.trim() || 'General',
         description: form.description.trim(),
         price: numericPrice,
-        unit: form.unit.trim() || '1 pc',
+        unit: effectiveUnit,
         imageUrl: form.imageUrl.trim() || undefined,
         dietary: form.dietary,
         trackStock: form.trackStock,
@@ -624,6 +770,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
         inStock: effectiveAvailable,
         isAvailable: effectiveAvailable,
         isBestseller: form.isBestseller,
+        variants: normalizedVariants,
       });
     } else {
       onAddProduct({
@@ -634,7 +781,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
         category: form.category.trim() || 'General',
         description: form.description.trim(),
         price: numericPrice,
-        unit: form.unit.trim() || '1 pc',
+        unit: effectiveUnit,
         imageUrl: form.imageUrl.trim() || undefined,
         dietary: form.dietary,
         trackStock: form.trackStock,
@@ -643,6 +790,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
         inStock: effectiveAvailable,
         isAvailable: effectiveAvailable,
         isBestseller: form.isBestseller,
+        variants: normalizedVariants,
       });
     }
     const trimmedImageUrl = form.imageUrl.trim();
@@ -823,7 +971,9 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                               </span>
                             </div>
                             <div className="text-xs text-slate-500 truncate max-w-xs">
-                              {product.unit}
+                              {hasProductVariants(product)
+                                ? `${product.variants!.length} variants: ${product.variants!.map((v) => v.label).join(', ')}`
+                                : product.unit}
                             </div>
                           </div>
                         </div>
@@ -832,7 +982,10 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                         {product.category}
                       </td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
-                        {formatINR(product.price)}
+                        {(() => {
+                          const r = getProductPriceRange(product);
+                          return r.hasRange ? `${formatINR(r.min)}–${formatINR(r.max)}` : formatINR(r.min);
+                        })()}
                       </td>
                       <td className="py-3 px-4">
                         <div className="flex flex-col gap-1.5">
@@ -1260,16 +1413,22 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                 </div>
                 <div>
                   <label htmlFor="prod-price" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Price (₹) *
+                    {form.useVariants ? 'Base Price (from default variant)' : 'Price (₹) *'}
                   </label>
                   <input
                     id="prod-price"
                     type="number"
                     min={1}
-                    required
-                    value={form.price}
+                    required={!form.useVariants}
+                    disabled={form.useVariants}
+                    value={
+                      form.useVariants
+                        ? (form.variants.find((v) => v.isDefault)?.price || form.variants[0]?.price || form.price)
+                        : form.price
+                    }
+                    placeholder={form.useVariants ? 'Set in variants below' : 'e.g. 120'}
                     onChange={(e) => setForm((p) => ({ ...p, price: e.target.value }))}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00] disabled:bg-slate-100 disabled:text-slate-500"
                   />
                 </div>
               </div>
@@ -1310,6 +1469,159 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                     className="rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                   />
                 </div>
+              </div>
+
+              {/* Dynamic Product Variants (Half/Full Plate, 250g/500g/1kg, ml, pcs) */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">
+                      Sizes / Weights / Variants
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      Add Half/Full Plate, 250g/500g/1kg, ml, or piece options under this same item.
+                    </p>
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={form.useVariants}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setForm((p) => ({
+                          ...p,
+                          useVariants: checked,
+                          variants:
+                            checked && p.variants.length === 0
+                              ? [
+                                  {
+                                    id: createVariantId(p.unit || 'default', 0),
+                                    label: p.unit.trim() || (shop.businessType === 'restaurant' ? 'Half Plate' : '250 g'),
+                                    price: p.price,
+                                    mrp: '',
+                                    stockQty: p.stockQty || '10',
+                                    inStock: true,
+                                    isDefault: true,
+                                  },
+                                ]
+                              : p.variants,
+                        }));
+                      }}
+                      className="w-4 h-4 accent-[#FF6B00]"
+                    />
+                    Multiple
+                  </label>
+                </div>
+
+                {form.useVariants && (
+                  <div className="space-y-3 pt-1 border-t border-slate-200/80">
+                    {/* Quick Template Presets */}
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                        Quick Add Presets
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {VARIANT_TEMPLATE_GROUPS.map((grp) => (
+                          <button
+                            key={grp.id}
+                            type="button"
+                            onClick={() => applyVariantTemplateGroup(grp.labels.slice(0, grp.id === 'plate' ? 2 : 3))}
+                            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-[#FF6B00] hover:text-[#CC5500] cursor-pointer"
+                          >
+                            + {grp.title}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Variant Rows */}
+                    <div className="space-y-2">
+                      {form.variants.map((v) => (
+                        <div
+                          key={v.id}
+                          className="rounded-lg border border-slate-200 bg-white p-2.5 space-y-2"
+                        >
+                          <div className="grid grid-cols-2 sm:grid-cols-[1.4fr_0.9fr_0.8fr_auto] gap-2 items-center">
+                            <input
+                              type="text"
+                              value={v.label}
+                              placeholder="e.g. Half Plate, 500 g"
+                              onChange={(e) => updateVariantRow(v.id, { label: e.target.value })}
+                              className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs focus:outline-none focus:border-[#FF6B00]"
+                            />
+                            <input
+                              type="number"
+                              min={1}
+                              value={v.price}
+                              placeholder="Price ₹"
+                              onChange={(e) => updateVariantRow(v.id, { price: e.target.value })}
+                              className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
+                            />
+                            <input
+                              type="number"
+                              min={0}
+                              value={v.mrp}
+                              placeholder="MRP (opt.)"
+                              onChange={(e) => updateVariantRow(v.id, { mrp: e.target.value })}
+                              className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => removeVariantRow(v.id)}
+                              aria-label={`Remove variant ${v.label}`}
+                              className="p-1.5 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer justify-self-end"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                            <div className="flex items-center gap-3">
+                              <label className="inline-flex items-center gap-1 cursor-pointer">
+                                <input
+                                  type="radio"
+                                  name="default-variant"
+                                  checked={v.isDefault}
+                                  onChange={() => updateVariantRow(v.id, { isDefault: true })}
+                                  className="accent-[#FF6B00]"
+                                />
+                                Default
+                              </label>
+                              <label className="inline-flex items-center gap-1 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={v.inStock}
+                                  onChange={(e) => updateVariantRow(v.id, { inStock: e.target.checked })}
+                                  className="accent-[#0C831F]"
+                                />
+                                In Stock
+                              </label>
+                            </div>
+                            {form.trackStock && (
+                              <label className="inline-flex items-center gap-1.5">
+                                Qty:
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={v.stockQty}
+                                  onChange={(e) => updateVariantRow(v.id, { stockQty: e.target.value })}
+                                  className="w-16 rounded border border-slate-200 px-2 py-0.5 text-[11px] font-mono tabular-nums"
+                                />
+                              </label>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => addVariantRow('', '')}
+                      className="inline-flex items-center gap-1 rounded-lg border border-dashed border-[#FF6B00]/60 bg-white px-3 py-1.5 text-xs font-semibold text-[#CC5500] hover:bg-[#FFF7ED] cursor-pointer w-full justify-center"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Add Another Size / Variant
+                    </button>
+                  </div>
+                )}
               </div>
 
               {shop.businessType === 'restaurant' && (

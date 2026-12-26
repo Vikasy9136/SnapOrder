@@ -36,7 +36,7 @@ function writeJson<T>(key: string, value: T): void {
   }
 }
 
-function mapAgentRow(row: Row): SalesAgent {
+export function mapAgentRow(row: Row): SalesAgent {
   return {
     id: String(row.id || ''),
     authUserId: row.auth_user_id ? String(row.auth_user_id) : undefined,

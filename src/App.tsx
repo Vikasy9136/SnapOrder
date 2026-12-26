@@ -80,6 +80,7 @@ import {
   fetchStorefrontBySlug,
   fetchSubscriptionPaymentsFromSupabase,
   fetchSubscriptionPlansFromSupabase,
+  mapShopRow,
   placeOrderInSupabase,
   recordSubscriptionPaymentInSupabase,
   saveOfferInSupabase,
@@ -152,6 +153,7 @@ import {
   invokeAdminCreateStore,
   invokeCreateReseller,
   invokeResendResellerEmail,
+  mapAgentRow,
   removeSalesAgentLocal,
   submitStoreReview,
   updateImprovementNoticeStatus,
@@ -162,12 +164,16 @@ import {
   adminUpdateReferralStatus,
   fetchReferrals,
   fetchReferralSettings,
+  mapReferralRow,
+  mapSettingsRow,
   markReferralEligibleOnPaid,
   recordReferralSignup,
   saveReferralSettings,
 } from './services/referralService';
 import { DEFAULT_REFERRAL_SETTINGS, generateStoreReferralCode, normalizeReferralCode } from './utils/referrals';
-import { fetchQrCodes } from './services/qrCodeService';
+import { fetchQrCodes, mapQrRow } from './services/qrCodeService';
+import { useRealtimeTable } from './hooks/useRealtimeTable';
+import { aggregateRealtimeStatus, mergeRealtimeRecord } from './utils/realtime';
 import { triggerNewOrderPushAlert } from './services/pushService';
 import { generateTempPassword } from './utils/adminOnboarding';
 import { isStoreBanned, isStorePendingApproval, isStoreRejected } from './utils/governance';
@@ -196,6 +202,7 @@ import { parseAuthCallbackState } from './utils/authRedirect';
 import { ADMIN_PATH, generateOrderCode, normalizePhone } from './utils/commerce';
 import {
   clearCustomerLocation,
+  getShopDistanceKm,
   loadCustomerLocation,
   saveCustomerLocation,
   type CustomerLocation,
@@ -468,7 +475,7 @@ function routeToPath(route: PortalRoute): string {
 }
 
 function AppContent() {
-  const { settings: brandSettings } = usePlatformSettings();
+  const { settings: brandSettings, realtimeStatus: brandRealtimeStatus } = usePlatformSettings();
   const [db, setDb] = useState<SnapOrderDatabase>(() => loadDatabase());
   const [users, setUsers] = useState<AuthUser[]>(() =>
     isSupabaseConfigured ? [] : loadUsers()
@@ -589,6 +596,153 @@ function AppContent() {
     if (route.view !== 'admin' && route.view !== 'sales_portal') return;
     void refreshQrCodes();
   }, [refreshQrCodes, route.view, currentUser?.id]);
+
+  // Real-time: stores (`shops`) across all views (preserves joined delivery/loyalty settings on UPDATE)
+  const shopsLiveStatus = useRealtimeTable<Record<string, unknown>>({
+    table: 'shops',
+    channelKey: 'app-shops',
+    onInsert: (row) => {
+      const mapped = mapShopRow(row);
+      if (!mapped.id) return;
+      setDb((prev) => ({
+        ...prev,
+        shops: mergeRealtimeRecord(prev.shops, 'INSERT', mapped),
+      }));
+    },
+    onUpdate: (row) => {
+      const mapped = mapShopRow(row);
+      if (!mapped.id) return;
+      setDb((prev) => {
+        const existing = prev.shops.find((s) => s.id === mapped.id);
+        const mergedShop: Shop = existing
+          ? {
+              ...mapped,
+              deliverySettings:
+                row.delivery_settings === undefined
+                  ? existing.deliverySettings
+                  : mapped.deliverySettings,
+              loyaltySettings:
+                row.loyalty_settings === undefined
+                  ? existing.loyaltySettings
+                  : mapped.loyaltySettings,
+            }
+          : mapped;
+        return {
+          ...prev,
+          shops: mergeRealtimeRecord(prev.shops, 'UPDATE', mergedShop),
+        };
+      });
+    },
+    onDelete: (oldRow) => {
+      const oldId = typeof oldRow.id === 'string' ? oldRow.id : '';
+      if (!oldId) return;
+      setDb((prev) => ({
+        ...prev,
+        shops: mergeRealtimeRecord(prev.shops, 'DELETE', null, oldId),
+      }));
+    },
+  });
+
+  // Real-time: global referral program settings (`id=eq.1`)
+  const refSettingsLiveStatus = useRealtimeTable<Record<string, unknown>>({
+    table: 'referral_settings',
+    filter: 'id=eq.1',
+    channelKey: 'app-referral-settings',
+    onInsert: (row) => setReferralSettings(mapSettingsRow(row)),
+    onUpdate: (row) => setReferralSettings(mapSettingsRow(row)),
+    onReconnect: () => {
+      void fetchReferralSettings().then((s) => setReferralSettings(s));
+    },
+  });
+
+  // Real-time: QR inventory for Admin & Sales Partner dashboards
+  const qrRealtimeEnabled = route.view === 'admin' || route.view === 'sales_portal';
+  const qrCodesLiveStatus = useRealtimeTable<Record<string, unknown>>({
+    table: 'qr_codes',
+    enabled: qrRealtimeEnabled,
+    channelKey: 'app-qr-codes',
+    onInsert: (row) => {
+      const shopsById = new Map(shopsRef.current.map((s) => [s.id, s]));
+      const mapped = mapQrRow(row, shopsById);
+      if (!mapped.id) return;
+      setQrCodes((prev) => mergeRealtimeRecord(prev, 'INSERT', mapped));
+    },
+    onUpdate: (row) => {
+      const shopsById = new Map(shopsRef.current.map((s) => [s.id, s]));
+      const mapped = mapQrRow(row, shopsById);
+      if (!mapped.id) return;
+      setQrCodes((prev) => mergeRealtimeRecord(prev, 'UPDATE', mapped));
+    },
+    onDelete: (oldRow) => {
+      const oldId = typeof oldRow.id === 'string' ? oldRow.id : '';
+      if (!oldId) return;
+      setQrCodes((prev) => mergeRealtimeRecord(prev, 'DELETE', null, oldId));
+    },
+    onReconnect: () => {
+      void refreshQrCodes();
+    },
+  });
+
+  // Real-time: referrals tracking for Admin & Store Owner dashboards
+  const referralsRealtimeEnabled = route.view === 'admin' || route.view === 'dashboard';
+  const referralsLiveStatus = useRealtimeTable<Record<string, unknown>>({
+    table: 'referrals',
+    enabled: referralsRealtimeEnabled,
+    channelKey: 'app-referrals',
+    onInsert: (row) => {
+      const mapped = mapReferralRow(row);
+      if (!mapped.id) return;
+      setReferrals((prev) => mergeRealtimeRecord(prev, 'INSERT', mapped));
+    },
+    onUpdate: (row) => {
+      const mapped = mapReferralRow(row);
+      if (!mapped.id) return;
+      setReferrals((prev) => mergeRealtimeRecord(prev, 'UPDATE', mapped));
+    },
+    onDelete: (oldRow) => {
+      const oldId = typeof oldRow.id === 'string' ? oldRow.id : '';
+      if (!oldId) return;
+      setReferrals((prev) => mergeRealtimeRecord(prev, 'DELETE', null, oldId));
+    },
+    onReconnect: () => {
+      void fetchReferrals().then((rows) => setReferrals(rows));
+    },
+  });
+
+  // Real-time: sales agents / resellers for Admin & Sales Partner dashboards
+  const agentsRealtimeEnabled = route.view === 'admin' || route.view === 'sales_portal';
+  const agentsLiveStatus = useRealtimeTable<Record<string, unknown>>({
+    table: 'sales_agents',
+    enabled: agentsRealtimeEnabled,
+    channelKey: 'app-sales-agents',
+    onInsert: (row) => {
+      const mapped = mapAgentRow(row);
+      if (!mapped.id) return;
+      setSalesAgents((prev) => mergeRealtimeRecord(prev, 'INSERT', mapped));
+    },
+    onUpdate: (row) => {
+      const mapped = mapAgentRow(row);
+      if (!mapped.id) return;
+      setSalesAgents((prev) => mergeRealtimeRecord(prev, 'UPDATE', mapped));
+    },
+    onDelete: (oldRow) => {
+      const oldId = typeof oldRow.id === 'string' ? oldRow.id : '';
+      if (!oldId) return;
+      setSalesAgents((prev) => mergeRealtimeRecord(prev, 'DELETE', null, oldId));
+    },
+    onReconnect: () => {
+      void fetchSalesAgents().then((a) => setSalesAgents(a));
+    },
+  });
+
+  const globalRealtimeStatus = aggregateRealtimeStatus([
+    brandRealtimeStatus,
+    shopsLiveStatus,
+    refSettingsLiveStatus,
+    ...(qrRealtimeEnabled ? [qrCodesLiveStatus] : []),
+    ...(referralsRealtimeEnabled ? [referralsLiveStatus] : []),
+    ...(agentsRealtimeEnabled ? [agentsLiveStatus] : []),
+  ]);
 
   useEffect(() => {
     saveSharedCart(sharedCart);
@@ -2492,6 +2646,13 @@ function AppContent() {
     }));
   }, []);
 
+  const handleOrderDeleted = useCallback((orderId: string) => {
+    setDb((prev) => ({
+      ...prev,
+      orders: prev.orders.filter((o) => o.id !== orderId),
+    }));
+  }, []);
+
   const handleSaveOffer = (offer: OfferTemplate) => {
     const prevOffers = db.offers;
     setDb((prev) => {
@@ -2642,6 +2803,8 @@ function AppContent() {
       }
     }
 
+    const orderDistanceKm = getShopDistanceKm(shop, customerLocation);
+
     // Live Supabase path with server-side authoritative price, fee & loyalty recalculation
     if (isSupabaseConfigured) {
       const savedOrder = await placeOrderInSupabase({
@@ -2656,10 +2819,12 @@ function AppContent() {
         fulfillmentType: payload.fulfillmentType,
         paymentMethod: payload.paymentMethod,
         utrNumber: payload.utrNumber,
-        requestedItems: payload.items.map(({ product, quantity }) => ({
+        requestedItems: payload.items.map(({ product, quantity, variantId }) => ({
           productId: product.id,
           quantity,
+          ...(variantId ? { variantId } : {}),
         })),
+        distanceKm: orderDistanceKm,
         requestedRedeemPoints: payload.loyaltyPointsRedeemed,
         notes: payload.notes,
       });
@@ -2694,13 +2859,15 @@ function AppContent() {
     );
     const safeTotals = computeSafeOrderTotals({
       authoritativeProducts: db.products.filter((p) => p.shopId === shop.id),
-      requestedItems: payload.items.map(({ product, quantity }) => ({
+      requestedItems: payload.items.map(({ product, quantity, variantId }) => ({
         productId: product.id,
         quantity,
+        ...(variantId ? { variantId } : {}),
       })),
       deliverySettings: shop.deliverySettings,
       loyaltySettings: shop.loyaltySettings,
       fulfillmentType: payload.fulfillmentType,
+      distanceKm: orderDistanceKm,
       availableLoyaltyPoints: existingAcct?.pointsBalance || 0,
       requestedRedeemPoints: payload.loyaltyPointsRedeemed,
     });
@@ -2833,6 +3000,7 @@ function AppContent() {
       const initialPaymentStatus: OrderPaymentStatus =
         pm === 'upi' ? 'pending_verification' : 'cod_pending';
 
+      const groupDistanceKm = getShopDistanceKm(shop, customerLocation);
       if (isSupabaseConfigured) {
         const savedOrder = await placeOrderInSupabase({
           shopId: shop.id,
@@ -2846,10 +3014,12 @@ function AppContent() {
           customerAddress: input.customerAddress,
           fulfillmentType: input.fulfillmentType,
           paymentMethod: pm,
-          requestedItems: group.items.map(({ product, quantity }) => ({
+          requestedItems: group.items.map(({ product, quantity, variantId }) => ({
             productId: product.id,
             quantity,
+            ...(variantId ? { variantId } : {}),
           })),
+          distanceKm: groupDistanceKm,
           requestedRedeemPoints: 0,
           notes: input.notes,
         });
@@ -2862,13 +3032,15 @@ function AppContent() {
       } else {
         const safeTotals = computeSafeOrderTotals({
           authoritativeProducts: db.products.filter((p) => p.shopId === shop.id),
-          requestedItems: group.items.map(({ product, quantity }) => ({
+          requestedItems: group.items.map(({ product, quantity, variantId }) => ({
             productId: product.id,
             quantity,
+            ...(variantId ? { variantId } : {}),
           })),
           deliverySettings: shop.deliverySettings,
           loyaltySettings: shop.loyaltySettings,
           fulfillmentType: input.fulfillmentType,
+          distanceKm: groupDistanceKm,
           availableLoyaltyPoints: 0,
           requestedRedeemPoints: 0,
         });
@@ -3042,6 +3214,7 @@ function AppContent() {
           onSubmitStoreForApproval={handleSubmitStoreForApproval}
           onResubmitStore={handleResubmitStore}
           onNavigate={navigate}
+          realtimeStatus={globalRealtimeStatus}
         />
       )}
 
@@ -3151,6 +3324,7 @@ function AppContent() {
             onDeleteReview={handleDeleteReview}
             onSendNotice={handleSendNotice}
             onResendWelcomeEmail={handleResendWelcomeEmail}
+            realtimeStatus={globalRealtimeStatus}
           />
         ) : (
           <AdminLoginGate
@@ -3291,6 +3465,7 @@ function AppContent() {
             onCompleteSubscription={handleCompleteSubscription}
             onIncomingOrder={handleIncomingOrder}
             onOrderUpdated={handleOrderUpdated}
+            onOrderDeleted={handleOrderDeleted}
             onSaveOffer={handleSaveOffer}
             onCompleteForcedPasswordChange={handleCompleteForcedPasswordChange}
             supportTickets={supportTickets.filter(

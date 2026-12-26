@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Check,
@@ -41,10 +42,21 @@ import { getDefaultQRDesign } from '../utils/campaigns';
 import {
   calculateDelivery,
   calculateLoyalty,
+  describeDeliveryPricingSummary,
   formatINR,
   getStorefrontUrl,
   normalizePhone,
 } from '../utils/commerce';
+import {
+  findProductVariant,
+  formatOrderItemDisplayName,
+  getCartItemDisplayLabel,
+  getCartItemKey,
+  getCartItemUnitPrice,
+  getDefaultVariant,
+  hasProductVariants,
+  isVariantAvailable,
+} from '../utils/variants';
 import {
   findNearbyMatchingProducts,
   formatDistanceLabel,
@@ -67,6 +79,13 @@ import {
 import { getLoyaltyAccount } from '../utils/storage';
 import { getStoreOpenStatus } from '../utils/storeHours';
 import { getPaymentStatusMeta, validateUtrNumber } from '../utils/subscriptions';
+import { useRealtimeOrder, useRealtimeOrdersByIds } from '../hooks/useRealtimeTable';
+import {
+  getOrderLiveBannerMeta,
+  isOrderPaymentRejected,
+  mergeRealtimeRecord,
+} from '../utils/realtime';
+import { RealtimeLiveBadge } from './RealtimeLiveBadge';
 import {
   buildTableList,
   clearStoredTableNumber,
@@ -289,6 +308,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
   const [idempotencyKey, setIdempotencyKey] = useState(() => generateIdempotencyKey());
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [vegOnly, setVegOnly] = useState(false);
+  const [selectedVariantByProduct, setSelectedVariantByProduct] = useState<Record<string, string>>({});
   const [reviewsDrawerOpen, setReviewsDrawerOpen] = useState(false);
   const [liveBanners, setLiveBanners] = useState<StoreBanner[]>(
     () => shop.themeConfig?.promoBanners || []
@@ -380,6 +400,35 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
   const [splitUtrSaved, setSplitUtrSaved] = useState<Record<string, boolean>>({});
   const [copiedUpiOrderId, setCopiedUpiOrderId] = useState<string | null>(null);
   const [nearbyAddedNotice, setNearbyAddedNotice] = useState<string>('');
+  const [retryUtrOpenId, setRetryUtrOpenId] = useState<string | null>(null);
+
+  const confirmedOrderLiveStatus = useRealtimeOrder(
+    step === 'confirmed' && confirmedSplitOrders.length < 2 ? confirmedOrder?.id : null,
+    {
+      onOrderUpdate: (updated) => {
+        setConfirmedOrder(updated);
+        if (isOrderPaymentRejected(updated.paymentStatus)) {
+          setSplitUtrSaved((p) => ({ ...p, [updated.id]: false }));
+          setRetryUtrOpenId(updated.id);
+        }
+      },
+    }
+  );
+
+  const splitOrderIds = useMemo(
+    () => (step === 'confirmed' && confirmedSplitOrders.length >= 2 ? confirmedSplitOrders.map((o) => o.id) : []),
+    [step, confirmedSplitOrders]
+  );
+
+  useRealtimeOrdersByIds(splitOrderIds, {
+    onOrderUpdate: (updated) => {
+      setConfirmedSplitOrders((prev) => mergeRealtimeRecord(prev, 'UPDATE', updated));
+      if (isOrderPaymentRejected(updated.paymentStatus)) {
+        setSplitUtrSaved((p) => ({ ...p, [updated.id]: false }));
+        setRetryUtrOpenId(updated.id);
+      }
+    },
+  });
 
   const tableOrderingEnabled = resolveEnableTableOrdering(shop);
   const dineInAllowed = tableOrderingEnabled && shop.deliverySettings.dineInEnabled;
@@ -518,13 +567,18 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
     [cart]
   );
   const subtotal = useMemo(
-    () => cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0),
+    () => cart.reduce((sum, item) => sum + getCartItemUnitPrice(item) * item.quantity, 0),
     [cart]
   );
 
+  const shopDistanceKm = useMemo(
+    () => getShopDistanceKm(shop, customerLocation),
+    [shop, customerLocation]
+  );
+
   const deliveryCalc = useMemo(
-    () => calculateDelivery(subtotal, shop.deliverySettings, fulfillmentType),
-    [subtotal, shop.deliverySettings, fulfillmentType]
+    () => calculateDelivery(subtotal, shop.deliverySettings, fulfillmentType, shopDistanceKm),
+    [subtotal, shop.deliverySettings, fulfillmentType, shopDistanceKm]
   );
 
   const loyaltyAccount = useMemo(
@@ -559,10 +613,6 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
   const catalogShops = useMemo(
     () => (allShops.length > 0 ? allShops : [shop]),
     [allShops, shop]
-  );
-  const shopDistanceKm = useMemo(
-    () => getShopDistanceKm(shop, customerLocation),
-    [shop, customerLocation]
   );
   const isMultiStore = useMemo(() => isCombinedMultiStoreCart(cart), [cart]);
   const storeGroups = useMemo(
@@ -604,34 +654,73 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
   const getStorePaymentMethod = (storeId: string): PaymentMethod =>
     paymentByStore[storeId] || 'upi';
 
-  const getQty = (productId: string) =>
-    cart.find((item) => item.product.id === productId)?.quantity || 0;
+  const getActiveVariant = (product: Product) => {
+    if (!hasProductVariants(product)) return null;
+    const pickedId = selectedVariantByProduct[product.id];
+    return findProductVariant(product, pickedId) || getDefaultVariant(product);
+  };
 
-  const addItemFromShop = (targetShop: Shop, product: Product, showNotice = false) => {
+  const getQty = (productId: string, variantId?: string) => {
+    const key = getCartItemKey(productId, variantId);
+    return cart.find((item) => getCartItemKey(item) === key)?.quantity || 0;
+  };
+
+  const addItemFromShop = (
+    targetShop: Shop,
+    product: Product,
+    showNotice = false,
+    variantId?: string
+  ) => {
     const targetOpen = targetShop.id === shop.id ? openStatus.isOpenNow : getStoreOpenStatus(targetShop).isOpenNow;
-    if (!product.inStock || !targetOpen) return;
+    const chosenVariant = hasProductVariants(product)
+      ? findProductVariant(product, variantId ?? selectedVariantByProduct[product.id])
+      : null;
+    const available = chosenVariant
+      ? isVariantAvailable(product, chosenVariant)
+      : product.inStock;
+    if (!available || !targetOpen) return;
+
+    const lineKey = getCartItemKey(product.id, chosenVariant?.id);
     setIdempotencyKey(generateIdempotencyKey());
     setCart((prev) => {
-      const existing = prev.find((i) => i.product.id === product.id);
+      const existing = prev.find((i) => getCartItemKey(i) === lineKey);
       if (existing) {
         return prev.map((i) =>
-          i.product.id === product.id ? { ...i, quantity: i.quantity + 1 } : i
+          getCartItemKey(i) === lineKey ? { ...i, quantity: i.quantity + 1 } : i
         );
       }
-      return [...prev, tagCartItemWithStore(product, targetShop, 1)];
+      return [
+        ...prev,
+        tagCartItemWithStore(
+          product,
+          targetShop,
+          1,
+          chosenVariant
+            ? {
+                variantId: chosenVariant.id,
+                variantLabel: chosenVariant.label,
+                unitPrice: chosenVariant.price,
+              }
+            : undefined
+        ),
+      ];
     });
     if (showNotice) {
-      setNearbyAddedNotice(`Added ${product.name} from ${targetShop.name}`);
+      setNearbyAddedNotice(
+        `Added ${chosenVariant ? `${product.name} (${chosenVariant.label})` : product.name} from ${targetShop.name}`
+      );
       window.setTimeout(() => setNearbyAddedNotice(''), 2600);
     }
   };
 
-  const addToCart = (product: Product) => addItemFromShop(shop, product, false);
+  const addToCart = (product: Product, variantId?: string) =>
+    addItemFromShop(shop, product, false, variantId);
 
-  const updateQty = (productId: string, delta: number) => {
+  const updateQty = (productId: string, delta: number, variantId?: string) => {
+    const key = getCartItemKey(productId, variantId);
     setCart((prev) =>
       prev
-        .map((i) => (i.product.id === productId ? { ...i, quantity: i.quantity + delta } : i))
+        .map((i) => (getCartItemKey(i) === key ? { ...i, quantity: i.quantity + delta } : i))
         .filter((i) => i.quantity > 0)
     );
   };
@@ -750,6 +839,12 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
       setCheckoutError('Please select or enter your table number.');
       return;
     }
+    if (effectiveFulfillment === 'home_delivery' && deliveryCalc.isOutsideDeliveryRange) {
+      setCheckoutError(
+        deliveryCalc.appliedRuleLabel || 'Your location is outside this store’s delivery range. Switch to Self-Pickup.'
+      );
+      return;
+    }
     if (!deliveryCalc.meetsMinOrder) {
       setCheckoutError(
         `Add ${formatINR(deliveryCalc.amountNeededForMinOrder)} more to meet the minimum order for Home Delivery.`
@@ -865,10 +960,26 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
       setConfirmedSplitOrders((prev) =>
         prev.map((o) =>
           o.id === order.id
-            ? { ...o, utrNumber: check.normalized, paymentStatus: 'pending_verification' }
+            ? {
+                ...o,
+                utrNumber: check.normalized,
+                paymentStatus: 'pending_verification',
+                paymentRejectionNote: undefined,
+              }
             : o
         )
       );
+      setConfirmedOrder((prev) =>
+        prev && prev.id === order.id
+          ? {
+              ...prev,
+              utrNumber: check.normalized,
+              paymentStatus: 'pending_verification',
+              paymentRejectionNote: undefined,
+            }
+          : prev
+      );
+      setRetryUtrOpenId((prev) => (prev === order.id ? null : prev));
       setSplitUtrSaved((p) => ({ ...p, [order.id]: true }));
     } catch (err) {
       setSplitUtrErrors((p) => ({
@@ -1075,9 +1186,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
               <div className="text-xs font-semibold" style={{ color: openStatus.isOpenNow ? '#0C831F' : '#B91C1C' }}>
                 {openStatus.badgeLabel}
                 {isTableLocked ? ` · Dine-In ${formatTableBadgeLabel(activeTableFromQr)}` : ''}
-                {shop.deliverySettings.freeDeliveryAbove > 0
-                  ? ` · Free delivery above ${formatINR(shop.deliverySettings.freeDeliveryAbove)}`
-                  : ''}
+                {` · ${describeDeliveryPricingSummary(shop.deliverySettings)}`}
               </div>
               <div className="mt-1.5 flex items-center gap-3">
                 {theme.logoUrl && (
@@ -1130,9 +1239,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
               <div className="text-xs font-medium text-white/90">
                 {openStatus.badgeLabel}
                 {isTableLocked ? ` · Dine-In ${formatTableBadgeLabel(activeTableFromQr)}` : ''}
-                {shop.deliverySettings.freeDeliveryAbove > 0
-                  ? ` · Free delivery above ${formatINR(shop.deliverySettings.freeDeliveryAbove)}`
-                  : ''}
+                {` · ${describeDeliveryPricingSummary(shop.deliverySettings)}`}
               </div>
               <div className="mt-1.5 flex items-center gap-3">
                 {theme.logoUrl && (
@@ -1218,9 +1325,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                 <div className="text-xs font-medium text-white/90">
                   {openStatus.badgeLabel}
                   {isTableLocked ? ` · Dine-In ${formatTableBadgeLabel(activeTableFromQr)}` : ''}
-                  {shop.deliverySettings.freeDeliveryAbove > 0
-                    ? ` · Free delivery above ${formatINR(shop.deliverySettings.freeDeliveryAbove)}`
-                    : ''}
+                  {` · ${describeDeliveryPricingSummary(shop.deliverySettings)}`}
                 </div>
                 <div className="mt-1.5 flex items-center gap-3">
                   {theme.logoUrl && (
@@ -1513,8 +1618,14 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
           ) : theme.cardStyle === 'list' ? (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
               {filteredProducts.map((product) => {
-                const qty = getQty(product.id);
-                const disabled = !product.inStock || !openStatus.isOpenNow;
+                const activeVariant = getActiveVariant(product);
+                const qty = getQty(product.id, activeVariant?.id);
+                const displayPrice = activeVariant ? activeVariant.price : product.price;
+                const displayUnit = activeVariant ? activeVariant.label : product.unit;
+                const variantInStock = activeVariant
+                  ? isVariantAvailable(product, activeVariant)
+                  : product.inStock;
+                const disabled = !variantInStock || !openStatus.isOpenNow;
                 return (
                   <article
                     key={product.id}
@@ -1535,7 +1646,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                         <div>
                           <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
                             <span className="truncate">
-                              {product.category} · {product.unit}
+                              {product.category} · {displayUnit}
                             </span>
                             {shop.businessType === 'restaurant' && (
                               <DietaryMark dietary={product.dietary} />
@@ -1550,17 +1661,55 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                           <p className="mt-0.5 text-xs text-slate-600 line-clamp-1">
                             {product.description}
                           </p>
+                          {hasProductVariants(product) && (
+                            <div className="mt-1.5 flex flex-wrap gap-1">
+                              {product.variants!.map((v) => {
+                                const isSel = activeVariant?.id === v.id;
+                                const vAvail = isVariantAvailable(product, v);
+                                const vQty = getQty(product.id, v.id);
+                                return (
+                                  <button
+                                    key={v.id}
+                                    type="button"
+                                    onClick={() =>
+                                      setSelectedVariantByProduct((prev) => ({
+                                        ...prev,
+                                        [product.id]: v.id,
+                                      }))
+                                    }
+                                    className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
+                                      isSel
+                                        ? 'border-[#FF6B00] bg-[#FFF7ED] text-[#CC5500]'
+                                        : vAvail
+                                          ? 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                                          : 'border-slate-200 bg-slate-100 text-slate-400 line-through'
+                                    }`}
+                                  >
+                                    {v.label} · {formatINR(v.price)}
+                                    {vQty > 0 ? ` (${vQty})` : ''}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
 
                         <div className="flex items-center justify-between gap-2">
-                          <span
-                            className="text-sm sm:text-base font-bold font-mono tabular-nums"
-                            style={{ color: theme.textColor }}
-                          >
-                            {formatINR(product.price)}
-                          </span>
+                          <div className="flex items-baseline gap-1.5">
+                            <span
+                              className="text-sm sm:text-base font-bold font-mono tabular-nums"
+                              style={{ color: theme.textColor }}
+                            >
+                              {formatINR(displayPrice)}
+                            </span>
+                            {activeVariant?.mrp && activeVariant.mrp > activeVariant.price && (
+                              <span className="text-[11px] font-mono tabular-nums text-slate-400 line-through">
+                                {formatINR(activeVariant.mrp)}
+                              </span>
+                            )}
+                          </div>
 
-                          {!product.inStock ? (
+                          {!variantInStock ? (
                             <span className="text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-md px-2 py-0.5">
                               Out of stock
                             </span>
@@ -1568,10 +1717,10 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                             <button
                               type="button"
                               disabled={disabled}
-                              onClick={() => addToCart(product)}
+                              onClick={() => addToCart(product, activeVariant?.id)}
                               className={`inline-flex items-center gap-1 ${buttonRadiusClass} px-3.5 py-1.5 text-xs font-bold text-white transition-colors disabled:bg-slate-300 cursor-pointer disabled:cursor-not-allowed min-h-[34px]`}
                               style={!disabled ? { backgroundColor: theme.primaryColor } : undefined}
-                              aria-label={`Add ${product.name} to cart`}
+                              aria-label={`Add ${product.name} ${displayUnit} to cart`}
                             >
                               <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                               Add
@@ -1583,8 +1732,8 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                             >
                               <button
                                 type="button"
-                                onClick={() => updateQty(product.id, -1)}
-                                aria-label={`Remove one ${product.name}`}
+                                onClick={() => updateQty(product.id, -1, activeVariant?.id)}
+                                aria-label={`Remove one ${product.name} ${displayUnit}`}
                                 className="px-2 py-1.5 hover:bg-black/15 cursor-pointer"
                               >
                                 <Minus className="w-3.5 h-3.5" />
@@ -1594,8 +1743,8 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                               </span>
                               <button
                                 type="button"
-                                onClick={() => updateQty(product.id, 1)}
-                                aria-label={`Add one more ${product.name}`}
+                                onClick={() => updateQty(product.id, 1, activeVariant?.id)}
+                                aria-label={`Add one more ${product.name} ${displayUnit}`}
                                 className="px-2 py-1.5 hover:bg-black/15 cursor-pointer"
                               >
                                 <Plus className="w-3.5 h-3.5" />
@@ -1624,17 +1773,23 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
               {filteredProducts.map((product) => {
-                const qty = getQty(product.id);
-                const disabled = !product.inStock || !openStatus.isOpenNow;
+                const activeVariant = getActiveVariant(product);
+                const qty = getQty(product.id, activeVariant?.id);
+                const displayPrice = activeVariant ? activeVariant.price : product.price;
+                const displayUnit = activeVariant ? activeVariant.label : product.unit;
+                const variantInStock = activeVariant
+                  ? isVariantAvailable(product, activeVariant)
+                  : product.inStock;
+                const disabled = !variantInStock || !openStatus.isOpenNow;
                 return (
                   <article
                     key={product.id}
                     className={`border border-slate-200 ${cardRadiusClass} overflow-hidden flex flex-col transition-transform duration-150 ${
-                      disabled && product.inStock ? 'opacity-70' : product.inStock ? 'hover:-translate-y-0.5' : ''
+                      disabled && variantInStock ? 'opacity-70' : variantInStock ? 'hover:-translate-y-0.5' : ''
                     }`}
                     style={{ backgroundColor: theme.surfaceColor }}
                   >
-                    <div className={`relative aspect-[4/3] w-full bg-slate-100 overflow-hidden ${!product.inStock ? 'opacity-70 grayscale-[20%]' : ''}`}>
+                    <div className={`relative aspect-[4/3] w-full bg-slate-100 overflow-hidden ${!variantInStock ? 'opacity-70 grayscale-[20%]' : ''}`}>
                       <ProductImage
                         src={product.imageUrl}
                         alt={product.name}
@@ -1645,7 +1800,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                           Bestseller
                         </span>
                       )}
-                      {!product.inStock && (
+                      {!variantInStock && (
                         <span className="absolute top-2.5 right-2.5 rounded-full bg-red-600 text-white px-2.5 py-0.5 text-[10px] font-bold shadow-xs">
                           Out of Stock
                         </span>
@@ -1653,7 +1808,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                     </div>
                     <div className="p-4 flex-1 flex flex-col">
                       <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                        <span className="truncate">{product.category} · {product.unit}</span>
+                        <span className="truncate">{product.category} · {displayUnit}</span>
                         {shop.businessType === 'restaurant' && (
                           <DietaryMark dietary={product.dietary} />
                         )}
@@ -1668,24 +1823,63 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                         {product.description}
                       </p>
 
-                      <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
-                        <span
-                          className="text-base font-bold font-mono tabular-nums"
-                          style={{ color: theme.textColor }}
-                        >
-                          {formatINR(product.price)}
-                        </span>
+                      {hasProductVariants(product) && (
+                        <div className="mt-2.5 flex flex-wrap gap-1.5">
+                          {product.variants!.map((v) => {
+                            const isSel = activeVariant?.id === v.id;
+                            const vAvail = isVariantAvailable(product, v);
+                            const vQty = getQty(product.id, v.id);
+                            return (
+                              <button
+                                key={v.id}
+                                type="button"
+                                onClick={() =>
+                                  setSelectedVariantByProduct((prev) => ({
+                                    ...prev,
+                                    [product.id]: v.id,
+                                  }))
+                                }
+                                className={`rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                                  isSel
+                                    ? 'border-[#FF6B00] bg-[#FFF7ED] text-[#CC5500]'
+                                    : vAvail
+                                      ? 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                                      : 'border-slate-200 bg-slate-100 text-slate-400 line-through'
+                                }`}
+                              >
+                                {v.label} · {formatINR(v.price)}
+                                {vQty > 0 ? ` (${vQty})` : ''}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
 
-                        {!product.inStock ? (
+                      <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
+                        <div className="flex items-baseline gap-1.5">
+                          <span
+                            className="text-base font-bold font-mono tabular-nums"
+                            style={{ color: theme.textColor }}
+                          >
+                            {formatINR(displayPrice)}
+                          </span>
+                          {activeVariant?.mrp && activeVariant.mrp > activeVariant.price && (
+                            <span className="text-xs font-mono tabular-nums text-slate-400 line-through">
+                              {formatINR(activeVariant.mrp)}
+                            </span>
+                          )}
+                        </div>
+
+                        {!variantInStock ? (
                           <span className="text-xs font-semibold text-red-600">Out of stock</span>
                         ) : qty === 0 ? (
                           <button
                             type="button"
                             disabled={disabled}
-                            onClick={() => addToCart(product)}
+                            onClick={() => addToCart(product, activeVariant?.id)}
                             className={`inline-flex items-center gap-1 ${buttonRadiusClass} px-4 py-2 text-xs font-bold text-white transition-colors disabled:bg-slate-300 cursor-pointer disabled:cursor-not-allowed min-h-[36px]`}
                             style={!disabled ? { backgroundColor: theme.primaryColor } : undefined}
-                            aria-label={`Add ${product.name} to cart`}
+                            aria-label={`Add ${product.name} ${displayUnit} to cart`}
                           >
                             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                             Add
@@ -1697,8 +1891,8 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                           >
                             <button
                               type="button"
-                              onClick={() => updateQty(product.id, -1)}
-                              aria-label={`Remove one ${product.name}`}
+                              onClick={() => updateQty(product.id, -1, activeVariant?.id)}
+                              aria-label={`Remove one ${product.name} ${displayUnit}`}
                               className="px-2.5 py-2 hover:bg-black/15 cursor-pointer"
                             >
                               <Minus className="w-3.5 h-3.5" />
@@ -1708,8 +1902,8 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                             </span>
                             <button
                               type="button"
-                              onClick={() => updateQty(product.id, 1)}
-                              aria-label={`Add one more ${product.name}`}
+                              onClick={() => updateQty(product.id, 1, activeVariant?.id)}
+                              aria-label={`Add one more ${product.name} ${displayUnit}`}
                               className="px-2.5 py-2 hover:bg-black/15 cursor-pointer"
                             >
                               <Plus className="w-3.5 h-3.5" />
@@ -1914,49 +2108,60 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                           </div>
 
                           <ul className="divide-y divide-slate-100 px-3.5">
-                            {group.items.map(({ product, quantity }) => (
-                              <li key={product.id} className="py-2.5 flex items-center justify-between gap-2">
-                                <div className="min-w-0">
-                                  <div className="text-xs font-semibold text-slate-900 truncate">
-                                    {product.name}
+                            {group.items.map((item) => {
+                              const lineKey = getCartItemKey(item);
+                              const itemPrice = getCartItemUnitPrice(item);
+                              const displayLabel = getCartItemDisplayLabel(item);
+                              const displayTitle = formatOrderItemDisplayName({
+                                name: item.product.name,
+                                variantLabel: item.variantLabel,
+                              });
+                              return (
+                                <li key={lineKey} className="py-2.5 flex items-center justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-semibold text-slate-900 truncate">
+                                      {displayTitle}
+                                    </div>
+                                    <div className="text-[11px] font-mono tabular-nums text-slate-500">
+                                      {formatINR(itemPrice)} × {item.quantity} · {displayLabel}
+                                    </div>
                                   </div>
-                                  <div className="text-[11px] font-mono tabular-nums text-slate-500">
-                                    {formatINR(product.price)} × {quantity}
-                                  </div>
-                                </div>
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white">
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white">
+                                      <button
+                                        type="button"
+                                        onClick={() => updateQty(item.product.id, -1, item.variantId)}
+                                        aria-label={`Decrease quantity of ${displayTitle}`}
+                                        className="px-2 py-1 text-slate-700 hover:bg-slate-50 cursor-pointer"
+                                      >
+                                        <Minus className="w-3 h-3" />
+                                      </button>
+                                      <span className="px-1.5 text-xs font-mono font-bold tabular-nums">
+                                        {item.quantity}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => updateQty(item.product.id, 1, item.variantId)}
+                                        aria-label={`Increase quantity of ${displayTitle}`}
+                                        className="px-2 py-1 text-slate-700 hover:bg-slate-50 cursor-pointer"
+                                      >
+                                        <Plus className="w-3 h-3" />
+                                      </button>
+                                    </div>
                                     <button
                                       type="button"
-                                      onClick={() => updateQty(product.id, -1)}
-                                      aria-label={`Decrease quantity of ${product.name}`}
-                                      className="px-2 py-1 text-slate-700 hover:bg-slate-50 cursor-pointer"
+                                      onClick={() =>
+                                        setCart((p) => p.filter((i) => getCartItemKey(i) !== lineKey))
+                                      }
+                                      aria-label={`Remove ${displayTitle}`}
+                                      className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
                                     >
-                                      <Minus className="w-3 h-3" />
-                                    </button>
-                                    <span className="px-1.5 text-xs font-mono font-bold tabular-nums">
-                                      {quantity}
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={() => updateQty(product.id, 1)}
-                                      aria-label={`Increase quantity of ${product.name}`}
-                                      className="px-2 py-1 text-slate-700 hover:bg-slate-50 cursor-pointer"
-                                    >
-                                      <Plus className="w-3 h-3" />
+                                      <Trash2 className="w-3.5 h-3.5" />
                                     </button>
                                   </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => setCart((p) => p.filter((i) => i.product.id !== product.id))}
-                                    aria-label={`Remove ${product.name}`}
-                                    className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-                              </li>
-                            ))}
+                                </li>
+                              );
+                            })}
                           </ul>
 
                           <div className="px-3.5 py-2 border-t border-slate-100 bg-slate-50/60 flex justify-between text-[11px] text-slate-600">
@@ -1994,7 +2199,8 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                     <>
                       {/* Dynamic Free Delivery Banner */}
                       {fulfillmentType === 'home_delivery' &&
-                        shop.deliverySettings.freeDeliveryAbove > 0 && (
+                        (deliveryCalc.effectiveFreeDeliveryAbove || 0) > 0 &&
+                        !deliveryCalc.isOutsideDeliveryRange && (
                           <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2">
                             <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
                               <Truck className="w-4 h-4 text-[#0C831F] shrink-0" aria-hidden="true" />
@@ -2071,49 +2277,60 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
 
                       {/* Cart Items */}
                       <ul className="divide-y divide-slate-100">
-                        {cart.map(({ product, quantity }) => (
-                          <li key={product.id} className="py-3 flex items-center justify-between gap-3">
-                            <div className="min-w-0">
-                              <div className="text-sm font-semibold text-slate-900 truncate">
-                                {product.name}
+                        {cart.map((item) => {
+                          const lineKey = getCartItemKey(item);
+                          const itemPrice = getCartItemUnitPrice(item);
+                          const displayLabel = getCartItemDisplayLabel(item);
+                          const displayTitle = formatOrderItemDisplayName({
+                            name: item.product.name,
+                            variantLabel: item.variantLabel,
+                          });
+                          return (
+                            <li key={lineKey} className="py-3 flex items-center justify-between gap-3">
+                              <div className="min-w-0">
+                                <div className="text-sm font-semibold text-slate-900 truncate">
+                                  {displayTitle}
+                                </div>
+                                <div className="text-xs font-mono tabular-nums text-slate-500">
+                                  {formatINR(itemPrice)} × {item.quantity} · {displayLabel}
+                                </div>
                               </div>
-                              <div className="text-xs font-mono tabular-nums text-slate-500">
-                                {formatINR(product.price)} × {quantity}
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white">
+                              <div className="flex items-center gap-2 shrink-0">
+                                <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white">
+                                  <button
+                                    type="button"
+                                    onClick={() => updateQty(item.product.id, -1, item.variantId)}
+                                    aria-label={`Decrease quantity of ${displayTitle}`}
+                                    className="px-2 py-1.5 text-slate-700 hover:bg-slate-50 cursor-pointer"
+                                  >
+                                    <Minus className="w-3 h-3" />
+                                  </button>
+                                  <span className="px-2 text-xs font-mono font-bold tabular-nums">
+                                    {item.quantity}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => updateQty(item.product.id, 1, item.variantId)}
+                                    aria-label={`Increase quantity of ${displayTitle}`}
+                                    className="px-2 py-1.5 text-slate-700 hover:bg-slate-50 cursor-pointer"
+                                  >
+                                    <Plus className="w-3 h-3" />
+                                  </button>
+                                </div>
                                 <button
                                   type="button"
-                                  onClick={() => updateQty(product.id, -1)}
-                                  aria-label={`Decrease quantity of ${product.name}`}
-                                  className="px-2 py-1.5 text-slate-700 hover:bg-slate-50 cursor-pointer"
+                                  onClick={() =>
+                                    setCart((p) => p.filter((i) => getCartItemKey(i) !== lineKey))
+                                  }
+                                  aria-label={`Remove ${displayTitle}`}
+                                  className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer"
                                 >
-                                  <Minus className="w-3 h-3" />
-                                </button>
-                                <span className="px-2 text-xs font-mono font-bold tabular-nums">
-                                  {quantity}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => updateQty(product.id, 1)}
-                                  aria-label={`Increase quantity of ${product.name}`}
-                                  className="px-2 py-1.5 text-slate-700 hover:bg-slate-50 cursor-pointer"
-                                >
-                                  <Plus className="w-3 h-3" />
+                                  <Trash2 className="w-3.5 h-3.5" />
                                 </button>
                               </div>
-                              <button
-                                type="button"
-                                onClick={() => setCart((p) => p.filter((i) => i.product.id !== product.id))}
-                                aria-label={`Remove ${product.name}`}
-                                className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </li>
-                        ))}
+                            </li>
+                          );
+                        })}
                       </ul>
 
                       {/* Bill Summary */}
@@ -2122,10 +2339,21 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                           <dt className="text-slate-600">Item subtotal</dt>
                           <dd className="font-mono tabular-nums text-slate-900">{formatINR(subtotal)}</dd>
                         </div>
-                        <div className="flex justify-between">
-                          <dt className="text-slate-600">Delivery fee</dt>
-                          <dd className={`font-mono tabular-nums ${deliveryCalc.deliveryFee === 0 ? 'text-[#0C831F] font-semibold' : 'text-slate-900'}`}>
-                            {deliveryCalc.deliveryFee === 0 ? 'FREE' : formatINR(deliveryCalc.deliveryFee)}
+                        <div className="flex justify-between items-start gap-2">
+                          <dt className="text-slate-600">
+                            <div>Delivery fee</div>
+                            {deliveryCalc.appliedRuleLabel && (
+                              <div className="text-[11px] text-slate-500">
+                                {deliveryCalc.appliedRuleLabel}
+                              </div>
+                            )}
+                          </dt>
+                          <dd className={`font-mono tabular-nums shrink-0 ${deliveryCalc.isOutsideDeliveryRange ? 'text-red-600 font-semibold' : deliveryCalc.deliveryFee === 0 ? 'text-[#0C831F] font-semibold' : 'text-slate-900'}`}>
+                            {deliveryCalc.isOutsideDeliveryRange
+                              ? 'Out of range'
+                              : deliveryCalc.deliveryFee === 0
+                                ? 'FREE'
+                                : formatINR(deliveryCalc.deliveryFee)}
                           </dd>
                         </div>
                         <div className="flex justify-between pt-2 border-t border-slate-100 font-bold text-slate-900 text-base">
@@ -2135,6 +2363,12 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                           </dd>
                         </div>
                       </dl>
+
+                      {fulfillmentType === 'home_delivery' && deliveryCalc.isOutsideDeliveryRange && (
+                        <p className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                          {deliveryCalc.appliedRuleLabel || 'Outside delivery range.'} Please choose Self-Pickup to order.
+                        </p>
+                      )}
 
                       {!deliveryCalc.meetsMinOrder && (
                         <p className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
@@ -2933,13 +3167,44 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                 </div>
               )}
 
-              {step === 'confirmed' && confirmedSplitOrders.length < 2 && confirmedOrder && (
+              {step === 'confirmed' && confirmedSplitOrders.length < 2 && confirmedOrder && (() => {
+                const liveBanner = getOrderLiveBannerMeta(confirmedOrder);
+                const isRejected = isOrderPaymentRejected(confirmedOrder.paymentStatus);
+                const bannerClass =
+                  liveBanner.tone === 'red'
+                    ? 'bg-red-50 border-red-300 text-red-900'
+                    : liveBanner.tone === 'emerald'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : liveBanner.tone === 'amber'
+                        ? 'bg-amber-50 border-amber-200 text-amber-900'
+                        : liveBanner.tone === 'orange'
+                          ? 'bg-[#FFF5EB] border-[#FED7AA] text-[#9A3412]'
+                          : 'bg-slate-50 border-slate-200 text-slate-800';
+                const draftUtr = splitUtrDrafts[confirmedOrder.id] ?? '';
+                const showRetryBox =
+                  confirmedOrder.paymentMethod === 'upi' &&
+                  (isRejected || retryUtrOpenId === confirmedOrder.id);
+
+                return (
                 <div className="py-6 text-center space-y-4">
-                  <div className="w-14 h-14 mx-auto rounded-full bg-emerald-50 text-[#0C831F] flex items-center justify-center">
-                    <CheckCircle2 className="w-8 h-8" aria-hidden="true" />
+                  <div className="flex justify-center">
+                    <RealtimeLiveBadge status={confirmedOrderLiveStatus} />
+                  </div>
+                  <div
+                    className={`w-14 h-14 mx-auto rounded-full flex items-center justify-center ${
+                      liveBanner.tone === 'red'
+                        ? 'bg-red-50 text-red-600'
+                        : 'bg-emerald-50 text-[#0C831F]'
+                    }`}
+                  >
+                    {liveBanner.tone === 'red' ? (
+                      <AlertTriangle className="w-8 h-8" aria-hidden="true" />
+                    ) : (
+                      <CheckCircle2 className="w-8 h-8" aria-hidden="true" />
+                    )}
                   </div>
                   <div>
-                    <h3 className="text-xl font-bold text-slate-900">Order Placed!</h3>
+                    <h3 className="text-xl font-bold text-slate-900">{liveBanner.title}</h3>
                     <p className="text-sm text-slate-500 mt-1">
                       Order ID:{' '}
                       <span className="font-mono font-bold text-slate-900">
@@ -2961,6 +3226,69 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                     )}
                   </div>
 
+                  {/* Live Order / Payment Status Banner */}
+                  <div
+                    role={liveBanner.tone === 'red' ? 'alert' : 'status'}
+                    aria-live="polite"
+                    className={`text-left rounded-xl border px-3.5 py-3 space-y-2 ${bannerClass}`}
+                  >
+                    <div className="text-xs font-bold">{liveBanner.title}</div>
+                    <p className="text-xs opacity-90 leading-relaxed">{liveBanner.description}</p>
+                    {liveBanner.showRetryUtr && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRetryUtrOpenId(confirmedOrder.id);
+                          setSplitUtrDrafts((p) => ({ ...p, [confirmedOrder.id]: '' }));
+                          window.setTimeout(() => {
+                            document.getElementById(`confirm-utr-retry-${confirmedOrder.id}`)?.focus();
+                          }, 40);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 text-xs font-bold cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                        Retry / Re-submit UTR
+                      </button>
+                    )}
+                  </div>
+
+                  {showRetryBox && (
+                    <div className="text-left rounded-xl border border-red-300 bg-red-50/70 p-3 space-y-2">
+                      <div className="text-xs font-bold text-red-800">
+                        Re-submit Corrected 12-digit UTR
+                      </div>
+                      <div className="flex gap-2">
+                        <input
+                          id={`confirm-utr-retry-${confirmedOrder.id}`}
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={12}
+                          value={draftUtr}
+                          onChange={(e) => {
+                            const cleaned = e.target.value.replace(/\D/g, '').slice(0, 12);
+                            setSplitUtrDrafts((p) => ({ ...p, [confirmedOrder.id]: cleaned }));
+                            setSplitUtrErrors((p) => ({ ...p, [confirmedOrder.id]: '' }));
+                          }}
+                          placeholder="Enter 12-digit UTR"
+                          className="flex-1 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-mono tabular-nums focus:outline-none focus:border-red-500"
+                        />
+                        <button
+                          type="button"
+                          disabled={splitUtrSaving[confirmedOrder.id]}
+                          onClick={() => void handleSaveSplitUtr(confirmedOrder)}
+                          className="rounded-lg bg-red-600 hover:bg-red-700 text-white px-3.5 py-2 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-60"
+                        >
+                          {splitUtrSaving[confirmedOrder.id] ? 'Saving...' : 'Submit'}
+                        </button>
+                      </div>
+                      {splitUtrErrors[confirmedOrder.id] && (
+                        <p className="text-[11px] font-semibold text-red-700">
+                          {splitUtrErrors[confirmedOrder.id]}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   <div className="text-left rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2 text-xs">
                     <div className="flex justify-between">
                       <span className="text-slate-500">Customer</span>
@@ -2980,6 +3308,12 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                       <span className="text-slate-500">Total Amount</span>
                       <span className="font-mono font-bold text-slate-900 tabular-nums">
                         {formatINR(confirmedOrder.totalAmount)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center gap-2">
+                      <span className="text-slate-500">Order Status</span>
+                      <span className="font-semibold text-slate-900 capitalize">
+                        {confirmedOrder.status.replace(/_/g, ' ')}
                       </span>
                     </div>
                     <div className="flex justify-between items-center gap-2">
@@ -3087,7 +3421,8 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                     Continue Browsing
                   </button>
                 </div>
-              )}
+                );
+              })()}
             </div>
 
             {/* Sticky Drawer Footer */}

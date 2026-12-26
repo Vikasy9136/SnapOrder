@@ -1,5 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { useRealtimeTable } from '../hooks/useRealtimeTable';
+import type { RealtimeStatus } from '../utils/realtime';
 import {
   DEFAULT_PLATFORM_SETTINGS,
   mapPlatformSettingsRow,
@@ -14,6 +16,7 @@ interface PlatformSettingsContextValue {
   settings: PlatformSettings;
   loading: boolean;
   tableMissing: boolean;
+  realtimeStatus: RealtimeStatus;
   refresh: () => Promise<void>;
   refreshSettings: () => Promise<void>;
   saveSettings: (
@@ -25,6 +28,7 @@ const PlatformSettingsContext = createContext<PlatformSettingsContextValue>({
   settings: DEFAULT_PLATFORM_SETTINGS,
   loading: false,
   tableMissing: false,
+  realtimeStatus: 'offline',
   refresh: async () => {},
   refreshSettings: async () => {},
   saveSettings: async (next) => ({ ok: true, settings: normalizePlatformSettings(next) }),
@@ -170,28 +174,18 @@ export const PlatformSettingsProvider: React.FC<{ children: React.ReactNode }> =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Subscribe to live Realtime updates on platform_settings (id = 1)
-  useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) return;
-    const client = supabase;
-    const channel = client
-      .channel('platform-settings-live')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'platform_settings', filter: 'id=eq.1' },
-        (payload) => {
-          const row = payload.new as Record<string, unknown> | undefined;
-          if (row && typeof row === 'object') {
-            applySettings(mapPlatformSettingsRow(row));
-          }
-        }
-      )
-      .subscribe();
-
-    return () => {
-      void client.removeChannel(channel);
-    };
-  }, [applySettings]);
+  // Subscribe to live Realtime updates on platform_settings (id = 1) with clean reconnect recovery
+  const realtimeStatus = useRealtimeTable<Record<string, unknown>>({
+    table: 'platform_settings',
+    event: '*',
+    filter: 'id=eq.1',
+    channelKey: 'platform-settings-live',
+    onInsert: (row) => applySettings(mapPlatformSettingsRow(row)),
+    onUpdate: (row) => applySettings(mapPlatformSettingsRow(row)),
+    onReconnect: () => {
+      void refresh();
+    },
+  });
 
   const saveSettings = useCallback(
     async (
@@ -237,11 +231,12 @@ export const PlatformSettingsProvider: React.FC<{ children: React.ReactNode }> =
       settings,
       loading,
       tableMissing,
+      realtimeStatus,
       refresh,
       refreshSettings: refresh,
       saveSettings,
     }),
-    [settings, loading, tableMissing, refresh, saveSettings]
+    [settings, loading, tableMissing, realtimeStatus, refresh, saveSettings]
   );
 
   return (

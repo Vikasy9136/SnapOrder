@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import { AlertCircle, CalendarClock, Check, Clock, Copy, Loader2, LocateFixed, MapPin, MessageCircle, Play, Printer, RotateCcw, Share2, Upload, Volume2, VolumeX } from 'lucide-react';
+import { AlertCircle, CalendarClock, Check, Clock, Copy, Loader2, LocateFixed, MapPin, MessageCircle, Play, Plus, Printer, RotateCcw, Share2, Trash2, Upload, Volume2, VolumeX } from 'lucide-react';
 import { uploadMediaFile } from '../../lib/mediaUpload';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import type {
   DayKey,
+  DeliveryDistanceSlab,
+  DeliveryPricingMode,
   DeliverySettings,
   OfferTemplate,
   OfferTemplateType,
@@ -20,9 +22,12 @@ import { getDefaultQRDesign } from '../../utils/campaigns';
 import {
   buildOfferWhatsAppMessage,
   buildWhatsAppLink,
+  calculateDelivery,
+  formatINR,
   getStorefrontUrl,
   getUpiValidationError,
   isValidPhone,
+  normalizeDeliverySlabs,
 } from '../../utils/commerce';
 import {
   DEFAULT_DELIVERY_RADIUS_KM,
@@ -56,18 +61,88 @@ import { QR_ICON_OPTIONS, QR_STYLE_PRESETS, QRCodeCard, QRIconGlyph } from '../Q
 import { WhatsAppPromoSender } from './WhatsAppPromoSender';
 
 /* ------------------ Delivery Rule Engine ------------------ */
+const DEFAULT_SAMPLE_SLABS: DeliveryDistanceSlab[] = [
+  { id: 'slab-1', minKm: 0, maxKm: 2, fee: 20 },
+  { id: 'slab-2', minKm: 2.1, maxKm: 5, fee: 40 },
+  { id: 'slab-3', minKm: 5.1, maxKm: 10, fee: 70 },
+];
+
 export const DeliveryRulesTab: React.FC<{
   shop: Shop;
   onSaveDelivery: (settings: DeliverySettings) => void;
 }> = ({ shop, onSaveDelivery }) => {
-  const [form, setForm] = useState<DeliverySettings>(shop.deliverySettings);
+  const [form, setForm] = useState<DeliverySettings>(() => ({
+    ...shop.deliverySettings,
+    pricingMode: shop.deliverySettings.pricingMode || 'flat',
+    deliverySlabs:
+      shop.deliverySettings.deliverySlabs && shop.deliverySettings.deliverySlabs.length > 0
+        ? shop.deliverySettings.deliverySlabs
+        : [],
+    baseDeliveryFee: shop.deliverySettings.baseDeliveryFee ?? 20,
+    perKmCharge: shop.deliverySettings.perKmCharge ?? 10,
+    baseIncludedKm: shop.deliverySettings.baseIncludedKm ?? 2,
+    maxDeliveryKm: shop.deliverySettings.maxDeliveryKm ?? shop.deliveryRadiusKm ?? 10,
+  }));
+  const [previewKm, setPreviewKm] = useState(3);
+  const [previewOrder, setPreviewOrder] = useState(350);
   const [saved, setSaved] = useState(false);
   const tableOrderingEnabled = resolveEnableTableOrdering(shop);
+  const pricingMode: DeliveryPricingMode = form.pricingMode || 'flat';
+  const slabs = form.deliverySlabs || [];
+
+  const handleSelectMode = (mode: DeliveryPricingMode) => {
+    setForm((prev) => ({
+      ...prev,
+      pricingMode: mode,
+      deliverySlabs:
+        mode === 'slabs' && (!prev.deliverySlabs || prev.deliverySlabs.length === 0)
+          ? DEFAULT_SAMPLE_SLABS.map((s) => ({ ...s }))
+          : prev.deliverySlabs,
+    }));
+  };
+
+  const handleAddSlab = () => {
+    const last = slabs[slabs.length - 1];
+    const nextMin = last ? Math.round((last.maxKm + 0.1) * 10) / 10 : 0;
+    const nextMax = last ? Math.round((last.maxKm + 3) * 10) / 10 : 2;
+    const nextFee = last ? last.fee + 20 : 20;
+    setForm((prev) => ({
+      ...prev,
+      deliverySlabs: [
+        ...(prev.deliverySlabs || []),
+        { id: `slab-${Date.now()}`, minKm: nextMin, maxKm: nextMax, fee: nextFee },
+      ],
+    }));
+  };
+
+  const handleUpdateSlab = (id: string, patch: Partial<DeliveryDistanceSlab>) => {
+    setForm((prev) => ({
+      ...prev,
+      deliverySlabs: (prev.deliverySlabs || []).map((s) => (s.id === id ? { ...s, ...patch } : s)),
+    }));
+  };
+
+  const handleRemoveSlab = (id: string) => {
+    setForm((prev) => ({
+      ...prev,
+      deliverySlabs: (prev.deliverySlabs || []).filter((s) => s.id !== id),
+    }));
+  };
+
+  const previewCalc = calculateDelivery(previewOrder, form, 'home_delivery', previewKm);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanedSlabs = pricingMode === 'slabs' ? normalizeDeliverySlabs(slabs) : normalizeDeliverySlabs(slabs);
     onSaveDelivery({
       ...form,
+      pricingMode,
+      deliverySlabs: cleanedSlabs,
+      baseDeliveryFee: Math.max(0, Number(form.baseDeliveryFee) || 0),
+      perKmCharge: Math.max(0, Number(form.perKmCharge) || 0),
+      baseIncludedKm: Math.max(0, Number(form.baseIncludedKm) || 0),
+      maxDeliveryKm:
+        Number(form.maxDeliveryKm) > 0 ? Math.max(0.5, Number(form.maxDeliveryKm)) : undefined,
       dineInEnabled: tableOrderingEnabled ? form.dineInEnabled : false,
       minOrderAmount: Math.max(0, Number(form.minOrderAmount) || 0),
       freeDeliveryAbove: Math.max(0, Number(form.freeDeliveryAbove) || 0),
@@ -83,11 +158,42 @@ export const DeliveryRulesTab: React.FC<{
       <div>
         <h2 className="text-xl font-bold text-slate-900">Custom Delivery Rule Engine</h2>
         <p className="text-sm text-slate-500 mt-0.5">
-          Configure minimum order amounts, dynamic free-delivery thresholds, and enabled fulfillment modes.
+          Set flat fees, dynamic KM-wise distance slabs, or per-KM rates — plus free delivery above any order value.
         </p>
       </div>
 
       <form onSubmit={handleSubmit} className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
+        {/* Pricing Mode Switcher */}
+        <div className="space-y-2">
+          <div className="text-xs font-bold text-slate-800">Delivery Charge Calculation Mode</div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {(
+              [
+                { id: 'flat', title: 'Flat Fee', desc: 'Single fee below threshold' },
+                { id: 'slabs', title: 'KM-wise Slabs', desc: '0–2 km, 2–5 km, etc.' },
+                { id: 'per_km', title: 'Base + Per-KM', desc: 'Base rate + ₹/extra km' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => handleSelectMode(opt.id)}
+                className={`text-left p-3 rounded-xl border transition-colors cursor-pointer ${
+                  pricingMode === opt.id
+                    ? 'border-[#FF6B00] bg-[#FFF7ED]'
+                    : 'border-slate-200 bg-white hover:bg-slate-50'
+                }`}
+              >
+                <div className={`text-xs font-bold ${pricingMode === opt.id ? 'text-[#CC5500]' : 'text-slate-900'}`}>
+                  {opt.title}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">{opt.desc}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Common Core Rules */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label htmlFor="del-min" className="block text-xs font-semibold text-slate-700 mb-1">
@@ -104,7 +210,7 @@ export const DeliveryRulesTab: React.FC<{
           </div>
           <div>
             <label htmlFor="del-free" className="block text-xs font-semibold text-slate-700 mb-1">
-              Free Delivery Above (₹)
+              Free Delivery Above Order (₹)
             </label>
             <input
               id="del-free"
@@ -114,17 +220,44 @@ export const DeliveryRulesTab: React.FC<{
               onChange={(e) => setForm((p) => ({ ...p, freeDeliveryAbove: Number(e.target.value) }))}
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
             />
+            <p className="text-[11px] text-slate-500 mt-1">
+              {pricingMode === 'flat'
+                ? 'Orders at or above this amount get ₹0 delivery. Set 0 for always free.'
+                : 'Any order at or above this amount gets FREE delivery regardless of distance (0 = no global waiver).'}
+            </p>
           </div>
+          {pricingMode === 'flat' && (
+            <div>
+              <label htmlFor="del-fee" className="block text-xs font-semibold text-slate-700 mb-1">
+                Delivery Fee Below Threshold (₹)
+              </label>
+              <input
+                id="del-fee"
+                type="number"
+                min={0}
+                value={form.deliveryFeeBelowThreshold}
+                onChange={(e) => setForm((p) => ({ ...p, deliveryFeeBelowThreshold: Number(e.target.value) }))}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
+              />
+            </div>
+          )}
           <div>
-            <label htmlFor="del-fee" className="block text-xs font-semibold text-slate-700 mb-1">
-              Delivery Fee Below Threshold (₹)
+            <label htmlFor="del-max-km" className="block text-xs font-semibold text-slate-700 mb-1">
+              Max Delivery Distance (km)
             </label>
             <input
-              id="del-fee"
+              id="del-max-km"
               type="number"
               min={0}
-              value={form.deliveryFeeBelowThreshold}
-              onChange={(e) => setForm((p) => ({ ...p, deliveryFeeBelowThreshold: Number(e.target.value) }))}
+              step="0.5"
+              value={form.maxDeliveryKm ?? ''}
+              placeholder="e.g. 10"
+              onChange={(e) =>
+                setForm((p) => ({
+                  ...p,
+                  maxDeliveryKm: e.target.value === '' ? undefined : Number(e.target.value),
+                }))
+              }
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
             />
           </div>
@@ -140,6 +273,206 @@ export const DeliveryRulesTab: React.FC<{
               onChange={(e) => setForm((p) => ({ ...p, estimatedTimeMinutes: Number(e.target.value) }))}
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
             />
+          </div>
+        </div>
+
+        {/* KM-wise Slabs Editor */}
+        {pricingMode === 'slabs' && (
+          <div className="pt-4 border-t border-slate-100 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold text-slate-800">KM-wise Distance Slabs</div>
+                <div className="text-[11px] text-slate-500">
+                  Set charge per distance range. Optional “Free Above ₹” overrides global free delivery for that slab.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleAddSlab}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#FF6B00]/40 bg-[#FFF7ED] px-3 py-1.5 text-xs font-semibold text-[#CC5500] hover:bg-[#FFEDD5] cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add Slab
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              {slabs.length === 0 ? (
+                <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg p-3">
+                  No slabs yet. Click “Add Slab” to define distance-based delivery fees.
+                </p>
+              ) : (
+                slabs.map((slab) => (
+                  <div
+                    key={slab.id}
+                    className="grid grid-cols-2 sm:grid-cols-[1fr_1fr_1fr_1.2fr_auto] gap-2 items-end bg-slate-50 border border-slate-200 rounded-xl p-3"
+                  >
+                    <div>
+                      <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                        From (km)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.1"
+                        value={slab.minKm}
+                        onChange={(e) => handleUpdateSlab(slab.id, { minKm: Number(e.target.value) })}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                        To (km)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.1"
+                        value={slab.maxKm}
+                        onChange={(e) => handleUpdateSlab(slab.id, { maxKm: Number(e.target.value) })}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                        Charge (₹)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={slab.fee}
+                        onChange={(e) => handleUpdateSlab(slab.id, { fee: Number(e.target.value) })}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-slate-600 mb-1">
+                        Free Above ₹ (opt.)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={slab.freeAboveOrder ?? ''}
+                        placeholder="Global"
+                        onChange={(e) =>
+                          handleUpdateSlab(slab.id, {
+                            freeAboveOrder: e.target.value === '' ? undefined : Number(e.target.value),
+                          })
+                        }
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveSlab(slab.id)}
+                      aria-label="Remove distance slab"
+                      className="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Base + Per-KM Editor */}
+        {pricingMode === 'per_km' && (
+          <div className="pt-4 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label htmlFor="del-base-fee" className="block text-xs font-semibold text-slate-700 mb-1">
+                Base Fee (₹)
+              </label>
+              <input
+                id="del-base-fee"
+                type="number"
+                min={0}
+                value={form.baseDeliveryFee ?? 0}
+                onChange={(e) => setForm((p) => ({ ...p, baseDeliveryFee: Number(e.target.value) }))}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
+              />
+            </div>
+            <div>
+              <label htmlFor="del-incl-km" className="block text-xs font-semibold text-slate-700 mb-1">
+                Included Distance (km)
+              </label>
+              <input
+                id="del-incl-km"
+                type="number"
+                min={0}
+                step="0.5"
+                value={form.baseIncludedKm ?? 0}
+                onChange={(e) => setForm((p) => ({ ...p, baseIncludedKm: Number(e.target.value) }))}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
+              />
+            </div>
+            <div>
+              <label htmlFor="del-per-km" className="block text-xs font-semibold text-slate-700 mb-1">
+                Extra Per-KM Charge (₹/km)
+              </label>
+              <input
+                id="del-per-km"
+                type="number"
+                min={0}
+                value={form.perKmCharge ?? 0}
+                onChange={(e) => setForm((p) => ({ ...p, perKmCharge: Number(e.target.value) }))}
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Live Fee Calculator Preview */}
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 space-y-2.5">
+          <div className="text-xs font-bold text-[#065F46]">Live Delivery Fee Preview</div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+            <label className="text-[11px] font-medium text-slate-700">
+              Test Distance (km)
+              <input
+                type="number"
+                min={0}
+                step="0.5"
+                value={previewKm}
+                onChange={(e) => setPreviewKm(Math.max(0, Number(e.target.value) || 0))}
+                className="mt-1 w-full rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums"
+              />
+            </label>
+            <label className="text-[11px] font-medium text-slate-700">
+              Test Order Subtotal (₹)
+              <input
+                type="number"
+                min={0}
+                step="50"
+                value={previewOrder}
+                onChange={(e) => setPreviewOrder(Math.max(0, Number(e.target.value) || 0))}
+                className="mt-1 w-full rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums"
+              />
+            </label>
+            <div className="bg-white border border-emerald-200 rounded-lg px-3 py-2">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                Customer Pays
+              </div>
+              <div
+                className={`text-sm font-bold font-mono tabular-nums ${
+                  previewCalc.isOutsideDeliveryRange
+                    ? 'text-red-600'
+                    : previewCalc.deliveryFee === 0
+                      ? 'text-[#0C831F]'
+                      : 'text-slate-900'
+                }`}
+              >
+                {previewCalc.isOutsideDeliveryRange
+                  ? 'Out of Range'
+                  : previewCalc.deliveryFee === 0
+                    ? 'FREE Delivery'
+                    : formatINR(previewCalc.deliveryFee)}
+              </div>
+              {previewCalc.appliedRuleLabel && (
+                <div className="text-[10px] text-slate-500 truncate">
+                  {previewCalc.appliedRuleLabel}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 

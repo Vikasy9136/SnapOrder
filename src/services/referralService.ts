@@ -40,7 +40,7 @@ function writeJson<T>(key: string, value: T): void {
   }
 }
 
-function mapSettingsRow(row: Row): ReferralSettings {
+export function mapSettingsRow(row: Row): ReferralSettings {
   const modeRaw = String(row.reward_type || 'both');
   const rewardType: ReferralMode =
     modeRaw === 'discount' || modeRaw === 'cashback' ? modeRaw : 'both';
@@ -59,7 +59,7 @@ function mapSettingsRow(row: Row): ReferralSettings {
   };
 }
 
-function mapReferralRow(row: Row): ReferralRecord {
+export function mapReferralRow(row: Row): ReferralRecord {
   const rtRaw = String(row.reward_type || 'discount');
   const rewardType: ReferralRewardType = rtRaw === 'cashback' ? 'cashback' : 'discount';
   const statusRaw = String(row.status || 'pending');

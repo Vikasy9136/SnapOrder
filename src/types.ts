@@ -77,6 +77,16 @@ export interface SubscriptionPayment {
   createdAt: string;
 }
 
+export interface DeliveryDistanceSlab {
+  id: string;
+  minKm: number;
+  maxKm: number;
+  fee: number;
+  freeAboveOrder?: number;
+}
+
+export type DeliveryPricingMode = 'flat' | 'slabs' | 'per_km';
+
 export interface DeliverySettings {
   minOrderAmount: number;
   freeDeliveryAbove: number;
@@ -85,6 +95,12 @@ export interface DeliverySettings {
   selfPickupEnabled: boolean;
   dineInEnabled: boolean;
   estimatedTimeMinutes: number;
+  pricingMode?: DeliveryPricingMode;
+  deliverySlabs?: DeliveryDistanceSlab[];
+  baseDeliveryFee?: number;
+  perKmCharge?: number;
+  baseIncludedKm?: number;
+  maxDeliveryKm?: number;
 }
 
 export interface LoyaltySettings {
@@ -271,6 +287,16 @@ export interface DayOperatingHours {
 
 export type OperatingHours = Record<DayKey, DayOperatingHours>;
 
+export interface ProductVariant {
+  id: string;
+  label: string;
+  price: number;
+  mrp?: number;
+  stockQty?: number;
+  inStock: boolean;
+  isDefault?: boolean;
+}
+
 export interface Product {
   id: string;
   shopId: string;
@@ -290,6 +316,7 @@ export interface Product {
   isBestseller?: boolean;
   searchTags?: string[];
   localNames?: string[];
+  variants?: ProductVariant[];
 }
 
 export type StockLogReason =
@@ -315,6 +342,9 @@ export interface StockLog {
 export interface CartItem {
   product: Product;
   quantity: number;
+  variantId?: string;
+  variantLabel?: string;
+  unitPrice?: number;
   storeId?: string;
   storeName?: string;
   storeSlug?: string;
@@ -329,6 +359,8 @@ export interface OrderItemSnapshot {
   quantity: number;
   unit: string;
   dietary: DietaryType;
+  variantId?: string;
+  variantLabel?: string;
 }
 
 export interface Order {

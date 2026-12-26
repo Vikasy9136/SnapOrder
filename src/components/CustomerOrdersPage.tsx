@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   CheckCircle2,
   Clock,
@@ -16,6 +17,12 @@ import {
 } from 'lucide-react';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { fetchCustomerOrdersInSupabase } from '../services/api';
+import { useRealtimeOrdersByIds } from '../hooks/useRealtimeTable';
+import {
+  getOrderLiveBannerMeta,
+  isOrderPaymentRejected,
+  mergeRealtimeRecord,
+} from '../utils/realtime';
 import type { Order, PortalRoute, Shop, StoreReview } from '../types';
 import { formatINR, normalizePhone } from '../utils/commerce';
 import {
@@ -39,6 +46,7 @@ import { CallWaiterWidget } from './CallWaiterWidget';
 import { OrderReviewCard } from './StoreReviews';
 import { SnapOrderLogo } from './SnapOrderLogo';
 import { BrandFooterCredit } from './BrandFooterCredit';
+import { RealtimeLiveBadge } from './RealtimeLiveBadge';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 
 interface CustomerOrdersPageProps {
@@ -202,7 +210,43 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
     return hasFilter ? all : all.slice(0, 20);
   }, [localOrders, remoteOrders, activeFilterGroup, activeFilterPhone]);
 
+  const trackedOrderIds = useMemo(() => mergedOrders.map((o) => o.id), [mergedOrders]);
+
+  const ordersLiveStatus = useRealtimeOrdersByIds(trackedOrderIds, {
+    onOrderUpdate: (updated) => {
+      setRemoteOrders((prev) => mergeRealtimeRecord(prev, 'UPDATE', updated));
+      if (isOrderPaymentRejected(updated.paymentStatus)) {
+        setUtrSaved((p) => ({ ...p, [updated.id]: false }));
+      }
+    },
+    onOrderDelete: (deletedId) => {
+      setRemoteOrders((prev) => mergeRealtimeRecord(prev, 'DELETE', null, deletedId));
+    },
+    onReconnect: () => {
+      const hasValidQuery = isUuidString(activeFilterGroup) || activeFilterGroup.length >= 3;
+      if (hasValidQuery || activeFilterPhone.length >= 10) {
+        void fetchOrders({ phone: activeFilterPhone, groupOrderId: activeFilterGroup });
+      }
+    },
+  });
+
   const groupedOrders = useMemo(() => groupOrdersByGroupId(mergedOrders), [mergedOrders]);
+
+  const focusUtrInputForRetry = (order: Order) => {
+    // Clear draft if retrying a rejected UTR so customer can immediately type the corrected one
+    if (isOrderPaymentRejected(order.paymentStatus)) {
+      setUtrDrafts((p) => ({ ...p, [order.id]: '' }));
+    }
+    setUtrSaved((p) => ({ ...p, [order.id]: false }));
+    setUtrErrors((p) => ({ ...p, [order.id]: '' }));
+    window.setTimeout(() => {
+      const el = document.getElementById(`utr-retry-input-${order.id}`);
+      if (el instanceof HTMLInputElement) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.focus();
+      }
+    }, 40);
+  };
 
   const handleSubmitUtr = async (order: Order) => {
     const raw = (utrDrafts[order.id] ?? order.utrNumber ?? '').trim();
@@ -222,7 +266,12 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
       setRemoteOrders((prev) =>
         prev.map((o) =>
           o.id === order.id
-            ? { ...o, utrNumber: check.normalized, paymentStatus: 'pending_verification' }
+            ? {
+                ...o,
+                utrNumber: check.normalized,
+                paymentStatus: 'pending_verification',
+                paymentRejectionNote: undefined,
+              }
             : o
         )
       );
@@ -274,13 +323,16 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => onNavigate({ view: 'landing' })}
-            className="hidden sm:inline-flex items-center cursor-pointer shrink-0"
-          >
-            <SnapOrderLogo size="sm" />
-          </button>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <RealtimeLiveBadge status={ordersLiveStatus} />
+            <button
+              type="button"
+              onClick={() => onNavigate({ view: 'landing' })}
+              className="hidden sm:inline-flex items-center cursor-pointer shrink-0"
+            >
+              <SnapOrderLogo size="sm" />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -451,11 +503,23 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
                     {group.orders.map((order) => {
                       const store = shopById.get(order.shopId);
                       const paymentMeta = getPaymentStatusMeta(order.paymentStatus);
+                      const bannerMeta = getOrderLiveBannerMeta(order);
+                      const isRejected = isOrderPaymentRejected(order.paymentStatus);
                       const stepIdx = getOrderStepperIndex(order.status);
                       const isCancelled = order.status === 'cancelled';
                       const canSubmitUtr =
                         order.paymentMethod === 'upi' && !isOrderPaymentPaid(order.paymentStatus);
                       const draftValue = utrDrafts[order.id] ?? order.utrNumber ?? '';
+                      const bannerToneClass =
+                        bannerMeta.tone === 'red'
+                          ? 'bg-red-50 border-red-300 text-red-900'
+                          : bannerMeta.tone === 'emerald'
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                            : bannerMeta.tone === 'amber'
+                              ? 'bg-amber-50 border-amber-200 text-amber-900'
+                              : bannerMeta.tone === 'orange'
+                                ? 'bg-[#FFF5EB] border-[#FED7AA] text-[#9A3412]'
+                                : 'bg-slate-50 border-slate-200 text-slate-800';
 
                       return (
                         <article key={order.id} className="p-4 sm:p-5 space-y-4">
@@ -505,6 +569,41 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
                             >
                               {paymentMeta.label}
                             </span>
+                          </div>
+
+                          {/* Live Order / Payment Status Alert Banner */}
+                          <div
+                            role={bannerMeta.tone === 'red' ? 'alert' : 'status'}
+                            aria-live="polite"
+                            className={`rounded-xl border px-3.5 py-3 flex flex-wrap items-start justify-between gap-3 ${bannerToneClass}`}
+                          >
+                            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                              {bannerMeta.tone === 'red' ? (
+                                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" aria-hidden="true" />
+                              ) : bannerMeta.tone === 'emerald' ? (
+                                <CheckCircle2 className="w-4 h-4 text-[#0C831F] shrink-0 mt-0.5" aria-hidden="true" />
+                              ) : (
+                                <Clock className="w-4 h-4 shrink-0 mt-0.5 opacity-80" aria-hidden="true" />
+                              )}
+                              <div className="min-w-0">
+                                <div className="text-xs sm:text-sm font-bold leading-snug">
+                                  {bannerMeta.title}
+                                </div>
+                                <p className="text-[11px] sm:text-xs opacity-90 mt-0.5 leading-relaxed">
+                                  {bannerMeta.description}
+                                </p>
+                              </div>
+                            </div>
+                            {bannerMeta.showRetryUtr && (
+                              <button
+                                type="button"
+                                onClick={() => focusUtrInputForRetry(order)}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white px-3 py-2 text-xs font-bold shadow-xs shrink-0 cursor-pointer"
+                              >
+                                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                                Retry / Re-submit UTR
+                              </button>
+                            )}
                           </div>
 
                           {/* 4-Step Live Status Stepper */}
@@ -561,6 +660,9 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
                               <li key={`${order.id}-${idx}`} className="flex justify-between gap-2">
                                 <span className="truncate">
                                   {item.quantity}× {item.name}
+                                  {item.variantLabel && !item.name.toLowerCase().includes(item.variantLabel.toLowerCase())
+                                    ? ` (${item.variantLabel})`
+                                    : ''}
                                 </span>
                                 <span className="font-mono tabular-nums text-slate-900 shrink-0">
                                   {formatINR(item.price * item.quantity)}
@@ -581,12 +683,18 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
                             )}
                           </ul>
 
-                          {/* UPI Proof Inline Update */}
+                          {/* UPI Proof Inline Update / Retry */}
                           {canSubmitUtr && (
-                            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                            <div
+                              className={`rounded-xl border p-3 space-y-2 ${
+                                isRejected
+                                  ? 'border-red-300 bg-red-50/70'
+                                  : 'border-slate-200 bg-slate-50'
+                              }`}
+                            >
                               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                                <span className="font-bold text-slate-800">
-                                  Direct UPI Payment Proof
+                                <span className={`font-bold ${isRejected ? 'text-red-800' : 'text-slate-800'}`}>
+                                  {isRejected ? 'Re-submit Corrected 12-digit UTR' : 'Direct UPI Payment Proof'}
                                 </span>
                                 {store?.upiId && (
                                   <button
@@ -605,6 +713,7 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
                               </div>
                               <div className="flex flex-col sm:flex-row gap-2">
                                 <input
+                                  id={`utr-retry-input-${order.id}`}
                                   type="text"
                                   inputMode="numeric"
                                   maxLength={12}
@@ -619,7 +728,11 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
                                       setUtrSaved((p) => ({ ...p, [order.id]: false }));
                                     }
                                   }}
-                                  placeholder="Enter 12-digit UTR number"
+                                  placeholder={
+                                    isRejected
+                                      ? 'Enter corrected 12-digit UTR'
+                                      : 'Enter 12-digit UTR number'
+                                  }
                                   aria-label={`12-digit UTR for order ${order.orderCode}`}
                                   className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
                                 />
@@ -627,9 +740,17 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
                                   type="button"
                                   disabled={utrSubmitting[order.id]}
                                   onClick={() => void handleSubmitUtr(order)}
-                                  className="rounded-lg bg-[#111827] hover:bg-slate-800 text-white px-4 py-2 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-60"
+                                  className={`rounded-lg px-4 py-2 text-xs font-bold text-white shrink-0 cursor-pointer disabled:opacity-60 ${
+                                    isRejected
+                                      ? 'bg-red-600 hover:bg-red-700'
+                                      : 'bg-[#111827] hover:bg-slate-800'
+                                  }`}
                                 >
-                                  {utrSubmitting[order.id] ? 'Saving...' : 'Submit Proof'}
+                                  {utrSubmitting[order.id]
+                                    ? 'Saving...'
+                                    : isRejected
+                                      ? 'Re-submit UTR'
+                                      : 'Submit Proof'}
                                 </button>
                               </div>
                               {utrErrors[order.id] && (
@@ -648,11 +769,6 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
                           {isOrderPaymentPaid(order.paymentStatus) && order.utrNumber && (
                             <div className="text-[11px] text-[#0C831F] font-semibold">
                               Verified UPI · UTR <span className="font-mono">{order.utrNumber}</span>
-                            </div>
-                          )}
-                          {order.paymentStatus === 'rejected' && order.paymentRejectionNote && (
-                            <div className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
-                              Payment note: {order.paymentRejectionNote}
                             </div>
                           )}
 

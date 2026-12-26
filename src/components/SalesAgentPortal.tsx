@@ -47,6 +47,8 @@ import { normalizeSlug } from '../utils/commerce';
 import { computeAgentPerformance } from '../utils/governance';
 import { SetupGuideTab } from './admin/SetupGuideTab';
 import { SnapOrderLogo } from './SnapOrderLogo';
+import { RealtimeLiveBadge } from './RealtimeLiveBadge';
+import type { RealtimeStatus } from '../utils/realtime';
 
 interface SalesAgentPortalProps {
   agents: SalesAgent[];
@@ -57,6 +59,7 @@ interface SalesAgentPortalProps {
   onSubmitStoreForApproval: (shop: Shop, agent: SalesAgent) => Promise<{ ok: boolean; error?: string }>;
   onResubmitStore: (shop: Shop) => Promise<void>;
   onNavigate: (route: PortalRoute) => void;
+  realtimeStatus?: RealtimeStatus;
 }
 
 type PortalTab = 'pitch' | 'submit' | 'leads' | 'guide';
@@ -70,6 +73,7 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
   onSubmitStoreForApproval,
   onResubmitStore,
   onNavigate,
+  realtimeStatus = 'live',
 }) => {
   // Active sales session kept strictly in React memory (never plaintext credentials in storage)
   const [activeAgent, setActiveAgent] = useState<SalesAgent | null>(null);
@@ -459,6 +463,7 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <RealtimeLiveBadge status={realtimeStatus} />
             <button
               type="button"
               onClick={() => onNavigate({ view: 'landing' })}

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SearchableSelect } from './SearchableSelect';
 import {
   ArrowLeft,
@@ -90,6 +90,8 @@ import { ForcePasswordChangeGate } from './ForcePasswordChangeGate';
 import { SnapOrderLogo } from './SnapOrderLogo';
 import { BrandFooterCredit } from './BrandFooterCredit';
 import { PWAInstallButton } from './PWAControls';
+import { RealtimeLiveBadge } from './RealtimeLiveBadge';
+import { aggregateRealtimeStatus, type RealtimeStatus } from '../utils/realtime';
 
 interface OwnerDashboardProps {
   shops: Shop[];
@@ -121,6 +123,7 @@ interface OwnerDashboardProps {
   ) => void;
   onIncomingOrder?: (order: Order) => void;
   onOrderUpdated?: (order: Order) => void;
+  onOrderDeleted?: (orderId: string) => void;
   onSaveOffer: (offer: OfferTemplate) => void;
   onCompleteForcedPasswordChange?: (params: {
     shopId: string;
@@ -184,6 +187,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
   onCompleteSubscription,
   onIncomingOrder,
   onOrderUpdated,
+  onOrderDeleted,
   onSaveOffer,
   onCompleteForcedPasswordChange,
   supportTickets = [],
@@ -195,7 +199,10 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
   referralSettings = DEFAULT_REFERRAL_SETTINGS,
   referrals = [],
 }) => {
-  const { settings: brandSettings } = usePlatformSettings();
+  const { settings: brandSettings, realtimeStatus: brandLiveStatus } = usePlatformSettings();
+  const [ordersLiveStatus, setOrdersLiveStatus] = useState<RealtimeStatus>(() =>
+    isSupabaseConfigured ? 'connecting' : 'offline'
+  );
   const [activeTab, setActiveTab] = useState<DashboardTab>(initialTab);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [soundboxUnlocked, setSoundboxUnlocked] = useState(() => isSoundboxAudioUnlocked());
@@ -205,6 +212,8 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
   const [soundboxModeBusy, setSoundboxModeBusy] = useState(false);
   const [wakeLockOn, setWakeLockOn] = useState(() => isWakeLockActive());
   const announcedOrdersRef = useRef<Set<string>>(new Set());
+  const ordersSnapshotRef = useRef<Order[]>(orders);
+  ordersSnapshotRef.current = orders;
   const { showToast } = useToast();
   const newOrderCount = orders.filter((o) => o.status === 'new').length;
   const isAdmin = currentUser?.role === 'admin';
@@ -350,7 +359,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
     });
   }, [activeShop.name, brandSettings.brandName, soundboxPrefs.language]);
 
-  // Supabase Realtime subscription for instant incoming orders & Soundbox alerts
+  // Supabase Realtime subscription for instant incoming orders, updates, deletes & Soundbox alerts
   useEffect(() => {
     if (!isSupabaseConfigured || !activeShop.id || mustChangePassword) return;
     const unsubscribe = subscribeToShopOrders(
@@ -373,10 +382,33 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
         });
       },
       (updated) => {
+        const previous = ordersSnapshotRef.current.find((o) => o.id === updated.id);
         onOrderUpdated?.(updated);
         if (updated.paymentMethod === 'upi' && updated.utrNumber) {
+          if (previous && previous.utrNumber !== updated.utrNumber) {
+            showToast({
+              title: 'Customer Re-submitted UTR!',
+              description: `${updated.orderCode} · ${updated.customerName} · UTR ${updated.utrNumber}`,
+              variant: 'order',
+              durationMs: 6500,
+            });
+          }
           announceOrderIfUpiPending(updated);
         }
+        if (previous && previous.status !== 'cancelled' && updated.status === 'cancelled') {
+          showToast({
+            title: 'Order Cancelled',
+            description: `${updated.orderCode} · ${updated.customerName} was cancelled.`,
+            variant: 'warning',
+            durationMs: 5500,
+          });
+        }
+      },
+      (deletedId) => {
+        onOrderDeleted?.(deletedId);
+      },
+      (status) => {
+        setOrdersLiveStatus(status);
       }
     );
     return unsubscribe;
@@ -386,8 +418,14 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
     announceOrderIfUpiPending,
     onIncomingOrder,
     onOrderUpdated,
+    onOrderDeleted,
     showToast,
   ]);
+
+  const combinedLiveStatus = useMemo(
+    () => aggregateRealtimeStatus([ordersLiveStatus, brandLiveStatus]),
+    [ordersLiveStatus, brandLiveStatus]
+  );
 
   const handleSaveDelivery = (deliverySettings: DeliverySettings) => {
     onUpdateShop({ ...activeShop, deliverySettings });
@@ -475,6 +513,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <RealtimeLiveBadge status={combinedLiveStatus} />
             <button
               type="button"
               onClick={() => void handleToggleSoundboxActiveMode()}

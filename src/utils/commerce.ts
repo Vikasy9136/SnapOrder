@@ -16,6 +16,12 @@ export interface DeliveryCalculation {
   freeDeliveryProgress: number; // 0..100
   meetsMinOrder: boolean;
   amountNeededForMinOrder: number;
+  distanceKm?: number | null;
+  pricingMode?: 'flat' | 'slabs' | 'per_km';
+  effectiveFreeDeliveryAbove?: number;
+  appliedRuleLabel?: string;
+  isOutsideDeliveryRange?: boolean;
+  requiresLocationForExactFee?: boolean;
 }
 
 export interface LoyaltyCalculation {
@@ -155,12 +161,72 @@ export function formatINR(amount: number): string {
   return `₹${Math.round(amount).toLocaleString('en-IN')}`;
 }
 
+export function normalizeDeliverySlabs(raw: unknown): NonNullable<DeliverySettings['deliverySlabs']> {
+  if (!Array.isArray(raw)) return [];
+  const cleaned: NonNullable<DeliverySettings['deliverySlabs']> = [];
+  for (let i = 0; i < raw.length; i++) {
+    const entry = raw[i];
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, unknown>;
+    const minKm = Math.max(0, Number(obj.minKm) || 0);
+    const maxKm = Math.max(minKm, Number(obj.maxKm) || 0);
+    const fee = Math.max(0, Number(obj.fee) || 0);
+    const freeRaw = obj.freeAboveOrder;
+    const freeAboveNum = freeRaw !== undefined && freeRaw !== null && freeRaw !== '' ? Number(freeRaw) : 0;
+    if (maxKm <= minKm && maxKm === 0) continue;
+    cleaned.push({
+      id: String(obj.id || `slab-${i}-${minKm}-${maxKm}`),
+      minKm: Math.round(minKm * 10) / 10,
+      maxKm: Math.round(maxKm * 10) / 10,
+      fee: Math.round(fee),
+      ...(Number.isFinite(freeAboveNum) && freeAboveNum > 0
+        ? { freeAboveOrder: Math.round(freeAboveNum) }
+        : {}),
+    });
+  }
+  return cleaned.sort((a, b) => a.minKm - b.minKm || a.maxKm - b.maxKm);
+}
+
+export function describeDeliveryPricingSummary(settings: DeliverySettings): string {
+  const mode = settings.pricingMode || 'flat';
+  if (mode === 'slabs') {
+    const slabs = normalizeDeliverySlabs(settings.deliverySlabs);
+    if (slabs.length > 0) {
+      const minFee = Math.min(...slabs.map((s) => s.fee));
+      const maxFee = Math.max(...slabs.map((s) => s.fee));
+      const range = minFee === maxFee ? formatINR(minFee) : `${formatINR(minFee)}–${formatINR(maxFee)}`;
+      return settings.freeDeliveryAbove > 0
+        ? `KM-wise ${range} · Free above ${formatINR(settings.freeDeliveryAbove)}`
+        : `KM-wise delivery ${range}`;
+    }
+  }
+  if (mode === 'per_km') {
+    const base = Math.max(0, Number(settings.baseDeliveryFee) || 0);
+    const perKm = Math.max(0, Number(settings.perKmCharge) || 0);
+    const included = Math.max(0, Number(settings.baseIncludedKm) || 0);
+    const baseLabel = included > 0 ? `${formatINR(base)} (${included} km) + ${formatINR(perKm)}/km` : `${formatINR(base)} + ${formatINR(perKm)}/km`;
+    return settings.freeDeliveryAbove > 0
+      ? `${baseLabel} · Free above ${formatINR(settings.freeDeliveryAbove)}`
+      : baseLabel;
+  }
+  if (settings.freeDeliveryAbove > 0) {
+    return `Free delivery above ${formatINR(settings.freeDeliveryAbove)}`;
+  }
+  return 'Free Delivery';
+}
+
 export function calculateDelivery(
   subtotal: number,
   settings: DeliverySettings,
-  fulfillmentType: FulfillmentType
+  fulfillmentType: FulfillmentType,
+  distanceKm?: number | null
 ): DeliveryCalculation {
   const safeSubtotal = Math.max(0, Number.isFinite(subtotal) ? subtotal : 0);
+  const pricingMode = settings.pricingMode || 'flat';
+  const validDistance =
+    typeof distanceKm === 'number' && Number.isFinite(distanceKm) && distanceKm >= 0
+      ? Math.round(distanceKm * 10) / 10
+      : null;
 
   if (fulfillmentType !== 'home_delivery') {
     return {
@@ -171,12 +237,164 @@ export function calculateDelivery(
       freeDeliveryProgress: 100,
       meetsMinOrder: true,
       amountNeededForMinOrder: 0,
+      distanceKm: validDistance,
+      pricingMode,
+      effectiveFreeDeliveryAbove: 0,
+      appliedRuleLabel: fulfillmentType === 'dine_in' ? 'Dine-in (Free)' : 'Self-Pickup (Free)',
+      isOutsideDeliveryRange: false,
+      requiresLocationForExactFee: false,
     };
   }
 
   const meetsMinOrder = safeSubtotal >= settings.minOrderAmount;
   const amountNeededForMinOrder = Math.max(0, settings.minOrderAmount - safeSubtotal);
 
+  const maxKm =
+    typeof settings.maxDeliveryKm === 'number' && settings.maxDeliveryKm > 0
+      ? settings.maxDeliveryKm
+      : null;
+
+  // Dynamic KM-wise Slabs mode
+  if (pricingMode === 'slabs') {
+    const slabs = normalizeDeliverySlabs(settings.deliverySlabs);
+    if (slabs.length > 0) {
+      const effectiveMaxKm = maxKm ?? Math.max(...slabs.map((s) => s.maxKm));
+      if (validDistance !== null && validDistance > effectiveMaxKm) {
+        return {
+          subtotal: safeSubtotal,
+          deliveryFee: 0,
+          isFreeDelivery: false,
+          amountNeededForFreeDelivery: 0,
+          freeDeliveryProgress: 0,
+          meetsMinOrder,
+          amountNeededForMinOrder,
+          distanceKm: validDistance,
+          pricingMode,
+          effectiveFreeDeliveryAbove: Math.max(0, settings.freeDeliveryAbove || 0),
+          appliedRuleLabel: `Outside delivery range (max ${effectiveMaxKm} km)`,
+          isOutsideDeliveryRange: true,
+          requiresLocationForExactFee: false,
+        };
+      }
+
+      const matchedSlab =
+        validDistance !== null
+          ? slabs.find((s) => validDistance >= s.minKm && validDistance <= s.maxKm) ||
+            slabs.find((s) => validDistance <= s.maxKm) ||
+            slabs[slabs.length - 1]
+          : slabs[0];
+
+      const effectiveFreeAbove =
+        matchedSlab.freeAboveOrder && matchedSlab.freeAboveOrder > 0
+          ? matchedSlab.freeAboveOrder
+          : Math.max(0, Number(settings.freeDeliveryAbove) || 0);
+
+      const hasFreeThreshold = effectiveFreeAbove > 0;
+      const isFreeByOrder = hasFreeThreshold && safeSubtotal >= effectiveFreeAbove;
+      const deliveryFee = isFreeByOrder || safeSubtotal === 0 || matchedSlab.fee === 0 ? 0 : Math.round(matchedSlab.fee);
+      const amountNeededForFreeDelivery = hasFreeThreshold
+        ? Math.max(0, effectiveFreeAbove - safeSubtotal)
+        : 0;
+      const freeDeliveryProgress = hasFreeThreshold
+        ? Math.min(100, Math.round((safeSubtotal / effectiveFreeAbove) * 100))
+        : matchedSlab.fee === 0
+          ? 100
+          : 0;
+
+      const slabLabel = `${matchedSlab.minKm}–${matchedSlab.maxKm} km`;
+      const appliedRuleLabel = isFreeByOrder
+        ? `Free above ${formatINR(effectiveFreeAbove)} (${slabLabel})`
+        : validDistance !== null
+          ? `${validDistance.toFixed(1)} km · ${slabLabel} slab`
+          : `Est. (${slabLabel} slab — share location for exact km fee)`;
+
+      return {
+        subtotal: safeSubtotal,
+        deliveryFee,
+        isFreeDelivery: isFreeByOrder || matchedSlab.fee === 0,
+        amountNeededForFreeDelivery,
+        freeDeliveryProgress,
+        meetsMinOrder,
+        amountNeededForMinOrder,
+        distanceKm: validDistance,
+        pricingMode,
+        effectiveFreeDeliveryAbove: effectiveFreeAbove,
+        appliedRuleLabel,
+        isOutsideDeliveryRange: false,
+        requiresLocationForExactFee: validDistance === null,
+      };
+    }
+  }
+
+  // Dynamic Per-KM mode (Base fee covering first N km + ₹/km after)
+  if (pricingMode === 'per_km') {
+    if (validDistance !== null && maxKm !== null && validDistance > maxKm) {
+      return {
+        subtotal: safeSubtotal,
+        deliveryFee: 0,
+        isFreeDelivery: false,
+        amountNeededForFreeDelivery: 0,
+        freeDeliveryProgress: 0,
+        meetsMinOrder,
+        amountNeededForMinOrder,
+        distanceKm: validDistance,
+        pricingMode,
+        effectiveFreeDeliveryAbove: Math.max(0, settings.freeDeliveryAbove || 0),
+        appliedRuleLabel: `Outside delivery range (max ${maxKm} km)`,
+        isOutsideDeliveryRange: true,
+        requiresLocationForExactFee: false,
+      };
+    }
+
+    const baseFee = Math.max(0, Number(settings.baseDeliveryFee) || 0);
+    const perKm = Math.max(0, Number(settings.perKmCharge) || 0);
+    const includedKm = Math.max(0, Number(settings.baseIncludedKm) || 0);
+    const effectiveFreeAbove = Math.max(0, Number(settings.freeDeliveryAbove) || 0);
+
+    const extraKm = validDistance !== null ? Math.max(0, validDistance - includedKm) : 0;
+    const rawDistanceFee =
+      validDistance !== null
+        ? Math.round(baseFee + extraKm * perKm)
+        : Math.round(baseFee > 0 ? baseFee : settings.deliveryFeeBelowThreshold || 0);
+
+    const hasFreeThreshold = effectiveFreeAbove > 0;
+    const isFreeByOrder = hasFreeThreshold && safeSubtotal >= effectiveFreeAbove;
+    const deliveryFee = isFreeByOrder || safeSubtotal === 0 || rawDistanceFee === 0 ? 0 : rawDistanceFee;
+    const amountNeededForFreeDelivery = hasFreeThreshold
+      ? Math.max(0, effectiveFreeAbove - safeSubtotal)
+      : 0;
+    const freeDeliveryProgress = hasFreeThreshold
+      ? Math.min(100, Math.round((safeSubtotal / effectiveFreeAbove) * 100))
+      : rawDistanceFee === 0
+        ? 100
+        : 0;
+
+    const appliedRuleLabel = isFreeByOrder
+      ? `Free above ${formatINR(effectiveFreeAbove)}`
+      : validDistance !== null
+        ? extraKm > 0
+          ? `${formatINR(baseFee)} base + ${extraKm.toFixed(1)} km × ${formatINR(perKm)}`
+          : `${validDistance.toFixed(1)} km (base rate)`
+        : `Base rate (share location for exact km fee)`;
+
+    return {
+      subtotal: safeSubtotal,
+      deliveryFee,
+      isFreeDelivery: isFreeByOrder || rawDistanceFee === 0,
+      amountNeededForFreeDelivery,
+      freeDeliveryProgress,
+      meetsMinOrder,
+      amountNeededForMinOrder,
+      distanceKm: validDistance,
+      pricingMode,
+      effectiveFreeDeliveryAbove: effectiveFreeAbove,
+      appliedRuleLabel,
+      isOutsideDeliveryRange: false,
+      requiresLocationForExactFee: validDistance === null,
+    };
+  }
+
+  // Legacy Flat Fee mode (unchanged behavior for existing stores & tests)
   if (settings.freeDeliveryAbove <= 0) {
     return {
       subtotal: safeSubtotal,
@@ -186,6 +404,12 @@ export function calculateDelivery(
       freeDeliveryProgress: 100,
       meetsMinOrder,
       amountNeededForMinOrder,
+      distanceKm: validDistance,
+      pricingMode: 'flat',
+      effectiveFreeDeliveryAbove: 0,
+      appliedRuleLabel: 'Free Delivery',
+      isOutsideDeliveryRange: false,
+      requiresLocationForExactFee: false,
     };
   }
 
@@ -205,6 +429,14 @@ export function calculateDelivery(
     freeDeliveryProgress,
     meetsMinOrder,
     amountNeededForMinOrder,
+    distanceKm: validDistance,
+    pricingMode: 'flat',
+    effectiveFreeDeliveryAbove: settings.freeDeliveryAbove,
+    appliedRuleLabel: isFreeDelivery
+      ? `Free above ${formatINR(settings.freeDeliveryAbove)}`
+      : `Flat fee below ${formatINR(settings.freeDeliveryAbove)}`,
+    isOutsideDeliveryRange: false,
+    requiresLocationForExactFee: false,
   };
 }
 

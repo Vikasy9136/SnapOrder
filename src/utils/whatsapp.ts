@@ -147,9 +147,13 @@ export function buildNewOrderAlertMessage(
   shop: Shop,
   manageUrl?: string
 ): string {
-  const itemLines = order.items.map(
-    (item) => `• ${item.quantity}x ${item.name} — ${formatInrPlain(item.price * item.quantity)}`
-  );
+  const itemLines = order.items.map((item) => {
+    const label =
+      item.variantLabel && !item.name.toLowerCase().includes(item.variantLabel.toLowerCase())
+        ? `${item.name} (${item.variantLabel})`
+        : item.name;
+    return `• ${item.quantity}x ${label} — ${formatInrPlain(item.price * item.quantity)}`;
+  });
 
   const tableClean = isTableOrder(order) ? sanitizeTableNumber(order.tableNumber) : '';
   const fulfillmentLine = tableClean

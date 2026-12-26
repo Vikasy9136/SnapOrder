@@ -1,20 +1,23 @@
 // Supabase Edge Function: create-reseller
 // Creates a Sales Agent / Reseller in Supabase Auth + public.sales_agents and sends
-// a branded Duklo Welcome / Invite email via Resend (with transparent error reporting).
+// a branded Duklo Welcome / Invite email via Gmail SMTP (zero RESEND_API_KEY needed).
 // Also supports mode: 'resend_invite' to resend the welcome email with a password reset link
 // or fresh temporary password.
 //
-// Required Supabase Edge Function Secrets:
-//   - RESEND_API_KEY              (Resend API key, e.g. re_xxxxxxxxx)
-//   - MAIL_FROM                   (Verified sender, e.g. "Duklo <noreply@yourdomain.com>"; falls back to FROM_EMAIL)
+// Required Supabase Edge Function Secrets (reuses the same SMTP secrets as admin-create-store):
+//   - SMTP_USER                   (Gmail address, e.g. yourname@gmail.com)
+//   - SMTP_PASS                   (16-character Gmail App Password)
 //   - SUPABASE_SERVICE_ROLE_KEY   (Server-side only — NEVER expose to client)
 // Optional Secrets:
+//   - SMTP_HOST                   (Defaults to smtp.gmail.com)
+//   - SMTP_PORT                   (Defaults to 465; supports 587 STARTTLS)
+//   - SUPPORT_EMAIL               (Defaults to SMTP_USER)
 //   - SITE_URL                    (Public app origin, e.g. https://duklo.in)
 //   - ALLOWED_ORIGINS             (Comma-separated extra CORS origins)
 //
 // SECURITY:
 //   - Caller MUST present a valid authenticated Super Admin JWT (app_metadata.role === 'admin').
-//   - Never logs or returns RESEND_API_KEY or SUPABASE_SERVICE_ROLE_KEY.
+//   - Never logs or returns SMTP_PASS or SUPABASE_SERVICE_ROLE_KEY.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -229,67 +232,210 @@ function buildResellerWelcomeEmail(params: {
   return { subject, html, text };
 }
 
-async function sendViaResend(params: {
-  apiKey: string;
-  fromEmail: string;
+function sanitizeHeaderValue(value: string): string {
+  return value.replace(/[\r\n]+/g, ' ').trim();
+}
+
+function base64EncodeUtf8(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function wrapBase64(b64: string): string {
+  return b64.match(/.{1,76}/g)?.join('\r\n') || b64;
+}
+
+/**
+ * Minimal, zero-dependency SMTP client over SSL/TLS (port 465) or STARTTLS (port 587)
+ * matching admin-create-store. Never logs or returns `params.pass`.
+ */
+async function sendMailViaSmtp(params: {
+  host: string;
+  port: number;
+  user: string;
+  pass: string;
+  fromName: string;
   to: string;
   subject: string;
   html: string;
   text: string;
-}): Promise<{ sent: boolean; error?: string; id?: string }> {
-  if (!params.apiKey) {
+}): Promise<{ sent: boolean; error?: string }> {
+  if (!params.user || !params.pass) {
+    const missing: string[] = [];
+    if (!params.user) missing.push('SMTP_USER');
+    if (!params.pass) missing.push('SMTP_PASS');
     return {
       sent: false,
-      error: 'Missing Supabase Edge Function secret: RESEND_API_KEY.',
+      error: `Missing Supabase Edge Function secret(s): ${missing.join(', ')}. Configure Gmail SMTP secrets (no RESEND_API_KEY needed).`,
     };
   }
-  if (!params.fromEmail) {
-    return {
-      sent: false,
-      error: 'Missing Supabase Edge Function secret: MAIL_FROM (or FROM_EMAIL).',
-    };
-  }
-  try {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${params.apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: params.fromEmail,
-        to: [params.to],
-        subject: params.subject,
-        html: params.html,
-        text: params.text,
-      }),
+
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+
+  let conn: Deno.Conn | null = null;
+  let buffer = '';
+  let step = 'connect';
+
+  const withTimeout = <T>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(new Error(`SMTP ${label} timed out after ${ms / 1000}s`));
+      }, ms);
+      promise.then(
+        (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        (err) => {
+          clearTimeout(timer);
+          reject(err);
+        }
+      );
     });
 
-    const rawBody = await res.text();
-    if (!res.ok) {
-      let detail = rawBody.slice(0, 260);
-      try {
-        const parsed = JSON.parse(rawBody) as { message?: string; error?: string };
-        detail = String(parsed.message || parsed.error || detail);
-      } catch {
-        // keep raw text snippet
+  const readResponse = async (): Promise<string> => {
+    while (true) {
+      const lines = buffer.split(/\r?\n/);
+      for (let i = 0; i < lines.length - 1; i += 1) {
+        const line = lines[i];
+        if (/^\d{3} /.test(line)) {
+          const full = lines.slice(0, i + 1).join('\r\n');
+          buffer = lines.slice(i + 1).join('\r\n');
+          return full;
+        }
       }
-      console.error('[RESELLER_EMAIL_ERROR]', { status: res.status, detail });
-      return { sent: false, error: `Resend rejected email (${res.status}): ${detail}` };
+      const chunk = new Uint8Array(4096);
+      const n = await withTimeout(conn!.read(chunk), 15000, `${step} read`);
+      if (n === null) {
+        const remaining = buffer;
+        buffer = '';
+        return remaining;
+      }
+      buffer += decoder.decode(chunk.subarray(0, n));
+    }
+  };
+
+  const sendLine = async (line: string): Promise<void> => {
+    await withTimeout(conn!.write(encoder.encode(`${line}\r\n`)), 15000, `${step} write`);
+  };
+
+  const expectCode = async (prefixes: string[], currentStep: string): Promise<void> => {
+    step = currentStep;
+    const resp = await readResponse();
+    if (!prefixes.some((p) => resp.startsWith(p))) {
+      throw new Error(`SMTP ${currentStep} failed: ${resp.trim().slice(0, 220) || 'empty reply'}`);
+    }
+  };
+
+  try {
+    step = `connect (${params.host}:${params.port})`;
+    if (params.port === 465) {
+      conn = await withTimeout(
+        Deno.connectTls({ hostname: params.host, port: params.port }),
+        15000,
+        'TLS connect'
+      );
+    } else {
+      conn = await withTimeout(
+        Deno.connect({ hostname: params.host, port: params.port }),
+        15000,
+        'TCP connect'
+      );
     }
 
-    let id: string | undefined;
-    try {
-      const parsed = JSON.parse(rawBody) as { id?: string };
-      id = parsed.id;
-    } catch {
-      // ignore parse issue on 2xx
+    await expectCode(['220'], 'greeting');
+    await sendLine('EHLO duklo.local');
+    await expectCode(['250'], 'EHLO');
+
+    if (params.port !== 465) {
+      await sendLine('STARTTLS');
+      await expectCode(['220'], 'STARTTLS');
+      conn = await withTimeout(
+        Deno.startTls(conn as Deno.TcpConn, { hostname: params.host }),
+        15000,
+        'STARTTLS upgrade'
+      );
+      buffer = '';
+      await sendLine('EHLO duklo.local');
+      await expectCode(['250'], 'EHLO after TLS');
     }
-    return { sent: true, id };
+
+    await sendLine('AUTH LOGIN');
+    await expectCode(['334'], 'AUTH LOGIN');
+    await sendLine(btoa(params.user));
+    await expectCode(['334'], 'AUTH USER');
+    await sendLine(btoa(params.pass));
+    await expectCode(['235'], 'AUTH PASS (check 16-char Gmail App Password)');
+
+    const safeFrom = sanitizeHeaderValue(params.user);
+    const safeTo = sanitizeHeaderValue(params.to);
+    const safeSubject = sanitizeHeaderValue(params.subject);
+    const boundary = `duklo_${crypto.randomUUID().replace(/-/g, '')}`;
+
+    await sendLine(`MAIL FROM:<${safeFrom}>`);
+    await expectCode(['250'], 'MAIL FROM');
+    await sendLine(`RCPT TO:<${safeTo}>`);
+    await expectCode(['250', '251'], 'RCPT TO');
+    await sendLine('DATA');
+    await expectCode(['354'], 'DATA');
+
+    const encodedSubject = `=?UTF-8?B?${base64EncodeUtf8(safeSubject)}?=`;
+    const messageBody = [
+      `From: ${sanitizeHeaderValue(params.fromName)} <${safeFrom}>`,
+      `To: <${safeTo}>`,
+      `Subject: ${encodedSubject}`,
+      `Date: ${new Date().toUTCString()}`,
+      `MIME-Version: 1.0`,
+      `Content-Type: multipart/alternative; boundary="${boundary}"`,
+      ``,
+      `--${boundary}`,
+      `Content-Type: text/plain; charset="UTF-8"`,
+      `Content-Transfer-Encoding: base64`,
+      ``,
+      wrapBase64(base64EncodeUtf8(params.text)),
+      ``,
+      `--${boundary}`,
+      `Content-Type: text/html; charset="UTF-8"`,
+      `Content-Transfer-Encoding: base64`,
+      ``,
+      wrapBase64(base64EncodeUtf8(params.html)),
+      ``,
+      `--${boundary}--`,
+      `.`,
+    ].join('\r\n');
+
+    step = 'DATA write';
+    await withTimeout(conn.write(encoder.encode(`${messageBody}\r\n`)), 20000, 'DATA write');
+    await expectCode(['250'], 'message delivery');
+    try {
+      await sendLine('QUIT');
+    } catch {
+      // ignore QUIT errors after 250 OK
+    }
+    return { sent: true };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Network error calling Resend API.';
-    console.error('[RESELLER_EMAIL_EXCEPTION]', msg);
-    return { sent: false, error: msg };
+    const rawMsg = err instanceof Error ? err.message : String(err || 'SMTP delivery failed.');
+    const safeMsg = params.pass ? rawMsg.split(params.pass).join('[REDACTED]') : rawMsg;
+    console.error('[RESELLER_SMTP_ERROR]', {
+      host: params.host,
+      port: params.port,
+      user: params.user,
+      to: params.to,
+      step,
+      error: safeMsg,
+    });
+    return { sent: false, error: safeMsg };
+  } finally {
+    try {
+      conn?.close();
+    } catch {
+      // ignore close errors
+    }
   }
 }
 
@@ -323,12 +469,11 @@ Deno.serve(async (req: Request) => {
     const supabaseUrl = (Deno.env.get('SUPABASE_URL') || '').trim();
     const anonKey = (Deno.env.get('SUPABASE_ANON_KEY') || '').trim();
     const serviceRoleKey = (Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '').trim();
-    const resendApiKey = (Deno.env.get('RESEND_API_KEY') || '').trim();
-    const mailFromEnv = (
-      Deno.env.get('MAIL_FROM') ||
-      Deno.env.get('FROM_EMAIL') ||
-      ''
-    ).trim();
+    const smtpHost = (Deno.env.get('SMTP_HOST') || '').trim() || 'smtp.gmail.com';
+    const parsedPort = Number((Deno.env.get('SMTP_PORT') || '').trim() || '465');
+    const smtpPort = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 465;
+    const smtpUser = (Deno.env.get('SMTP_USER') || '').trim();
+    const smtpPass = (Deno.env.get('SMTP_PASS') || '').replace(/\s+/g, '');
 
     if (!supabaseUrl || !serviceRoleKey) {
       return jsonResponse(
@@ -394,7 +539,9 @@ Deno.serve(async (req: Request) => {
       // fallback to Duklo defaults
     }
 
-    const fromEmail = mailFromEnv || `${brandName} <noreply@duklo.in>`;
+    if (!Deno.env.get('SUPPORT_EMAIL') && smtpUser) {
+      supportEmail = smtpUser;
+    }
 
     const body = (await req.json()) as {
       mode?: 'create' | 'resend_invite';
@@ -474,9 +621,12 @@ Deno.serve(async (req: Request) => {
         resetLink,
       });
 
-      const mailRes = await sendViaResend({
-        apiKey: resendApiKey,
-        fromEmail,
+      const mailRes = await sendMailViaSmtp({
+        host: smtpHost,
+        port: smtpPort,
+        user: smtpUser,
+        pass: smtpPass,
+        fromName: brandName,
         to: email,
         subject: rendered.subject,
         html: rendered.html,
@@ -582,7 +732,7 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // 3. Send branded welcome email via Resend (never silently swallow errors)
+    // 3. Send branded welcome email via Gmail SMTP (never silently swallow errors)
     const rendered = buildResellerWelcomeEmail({
       brandName,
       logoUrl,
@@ -595,9 +745,12 @@ Deno.serve(async (req: Request) => {
       tempPassword: password,
     });
 
-    const mailRes = await sendViaResend({
-      apiKey: resendApiKey,
-      fromEmail,
+    const mailRes = await sendMailViaSmtp({
+      host: smtpHost,
+      port: smtpPort,
+      user: smtpUser,
+      pass: smtpPass,
+      fromName: brandName,
       to: email,
       subject: rendered.subject,
       html: rendered.html,

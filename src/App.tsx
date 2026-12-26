@@ -1343,7 +1343,7 @@ function AppContent() {
         title: 'Reseller created — welcome email NOT sent',
         description:
           res.emailError ||
-          'Check RESEND_API_KEY and MAIL_FROM secrets in Supabase Edge Functions, then click Resend Welcome Email.',
+          'Check SMTP_USER and SMTP_PASS (Gmail SMTP) secrets in Supabase Edge Functions, then click Resend Welcome Email.',
         variant: 'warning',
       });
     }
@@ -1363,7 +1363,7 @@ function AppContent() {
         title: 'Welcome email could not be sent',
         description:
           res.emailError ||
-          'Verify RESEND_API_KEY and MAIL_FROM secrets in Supabase Edge Functions.',
+          'Verify SMTP_USER and SMTP_PASS (Gmail SMTP) secrets in Supabase Edge Functions.',
         variant: 'warning',
       });
     }

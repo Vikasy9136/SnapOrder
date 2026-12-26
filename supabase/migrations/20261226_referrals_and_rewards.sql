@@ -35,7 +35,8 @@ declare
 begin
   loop
     v_attempts := v_attempts + 1;
-    v_bytes := gen_random_bytes(4);
+    -- Bytes 0..5 of a UUIDv4 are purely random and require no external pgcrypto schema lookup
+    v_bytes := uuid_send(gen_random_uuid());
     v_code := 'DK';
     for v_i in 0..3 loop
       v_code := v_code || substr(v_alphabet, (get_byte(v_bytes, v_i) % length(v_alphabet)) + 1, 1);
@@ -47,7 +48,7 @@ begin
 
     if v_attempts > 40 then
       -- expand to 8 chars on extreme collision density
-      v_bytes := gen_random_bytes(6);
+      v_bytes := uuid_send(gen_random_uuid());
       v_code := 'DK';
       for v_i in 0..5 loop
         v_code := v_code || substr(v_alphabet, (get_byte(v_bytes, v_i) % length(v_alphabet)) + 1, 1);

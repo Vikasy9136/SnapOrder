@@ -343,7 +343,7 @@ export async function invokeResendResellerEmail(agent: SalesAgent): Promise<{
     return {
       success: false,
       emailSent: false,
-      emailError: 'Supabase is not connected — connect Resend secrets to send emails.',
+      emailError: 'Supabase is not connected — configure SMTP_USER and SMTP_PASS secrets to send emails.',
     };
   }
   const origin =

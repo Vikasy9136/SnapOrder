@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
-import { AlertCircle, BellRing, CheckCircle2, Info, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, BellRing, CheckCircle2, Info, X } from 'lucide-react';
 
-export type ToastVariant = 'success' | 'error' | 'info' | 'order';
+export type ToastVariant = 'success' | 'error' | 'warning' | 'info' | 'order';
 
 export interface ToastInput {
   title: string;
@@ -47,6 +47,13 @@ const VARIANT_STYLES: Record<
     Icon: AlertCircle,
     role: 'alert',
   },
+  warning: {
+    border: 'border-amber-300 bg-amber-50',
+    iconBg: 'bg-amber-100',
+    iconColor: 'text-amber-700',
+    Icon: AlertTriangle,
+    role: 'alert',
+  },
   info: {
     border: 'border-slate-200 bg-white',
     iconBg: 'bg-slate-100',
@@ -80,7 +87,13 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     (input: ToastInput) => {
       const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const variant: ToastVariant = input.variant || 'info';
-      const duration = input.durationMs ?? (variant === 'error' ? 5200 : variant === 'order' ? 6000 : 3400);
+      const duration =
+        input.durationMs ??
+        (variant === 'error' || variant === 'warning'
+          ? 6000
+          : variant === 'order'
+            ? 6000
+            : 3400);
 
       setToasts((prev) => [{ ...input, id, variant }, ...prev].slice(0, 4));
 

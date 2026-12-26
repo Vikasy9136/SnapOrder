@@ -236,6 +236,152 @@ export async function authenticateSalesAgent(
   return { agent: match };
 }
 
+export interface CreateResellerResult {
+  success: boolean;
+  agent?: SalesAgent;
+  emailSent: boolean;
+  emailError?: string;
+  error?: string;
+  mode: 'edge_function' | 'fallback';
+}
+
+const CREATE_RESELLER_FN = normalizeEdgeFunctionSlug(
+  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_CREATE_RESELLER_FN,
+  'create-reseller'
+);
+
+export function removeSalesAgentLocal(agentId: string): void {
+  const next = readJson<SalesAgent[]>(AGENTS_KEY, []).filter((a) => a.id !== agentId);
+  writeJson(AGENTS_KEY, next);
+}
+
+export async function invokeCreateReseller(params: {
+  name: string;
+  email: string;
+  phone: string;
+  referralCode: string;
+  password: string;
+}): Promise<CreateResellerResult> {
+  const passwordHash = await hashPassword(params.password);
+  const origin =
+    typeof window !== 'undefined' ? window.location.origin : 'https://duklo.in';
+
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data, error } = await supabase.functions.invoke(CREATE_RESELLER_FN, {
+        body: {
+          mode: 'create',
+          name: params.name.trim(),
+          email: params.email.trim().toLowerCase(),
+          phone: params.phone.trim(),
+          referral_code: params.referralCode.trim().toUpperCase(),
+          password: params.password.trim(),
+          password_hash: passwordHash,
+          origin,
+        },
+      });
+
+      if (error) {
+        const serverMsg = await extractEdgeErrorMessage(error);
+        return {
+          success: false,
+          emailSent: false,
+          emailError: serverMsg || error.message || 'Reseller Edge Function failed.',
+          error: serverMsg || error.message || 'Could not create reseller via server.',
+          mode: 'edge_function',
+        };
+      }
+
+      const payload = (data || {}) as Record<string, unknown>;
+      if (!payload.success || !payload.reseller) {
+        return {
+          success: false,
+          emailSent: false,
+          emailError: payload.email_error ? String(payload.email_error) : undefined,
+          error: String(payload.error || 'Could not create reseller.'),
+          mode: 'edge_function',
+        };
+      }
+
+      const saved = mapAgentRow(payload.reseller as Row);
+      const existing = readJson<SalesAgent[]>(AGENTS_KEY, []).filter((a) => a.id !== saved.id);
+      writeJson(AGENTS_KEY, [saved, ...existing]);
+
+      return {
+        success: true,
+        agent: saved,
+        emailSent: Boolean(payload.email_sent),
+        emailError: payload.email_error ? String(payload.email_error) : undefined,
+        mode: 'edge_function',
+      };
+    } catch (err) {
+      return {
+        success: false,
+        emailSent: false,
+        error: err instanceof Error ? err.message : 'Reseller creation service unreachable.',
+        mode: 'edge_function',
+      };
+    }
+  }
+
+  const saved = await createSalesAgent(params);
+  return {
+    success: true,
+    agent: saved,
+    emailSent: false,
+    emailError: 'Supabase is not connected — welcome email was not sent.',
+    mode: 'fallback',
+  };
+}
+
+export async function invokeResendResellerEmail(agent: SalesAgent): Promise<{
+  success: boolean;
+  emailSent: boolean;
+  emailError?: string;
+}> {
+  if (!isSupabaseConfigured || !supabase) {
+    return {
+      success: false,
+      emailSent: false,
+      emailError: 'Supabase is not connected — connect Resend secrets to send emails.',
+    };
+  }
+  const origin =
+    typeof window !== 'undefined' ? window.location.origin : 'https://duklo.in';
+  try {
+    const { data, error } = await supabase.functions.invoke(CREATE_RESELLER_FN, {
+      body: {
+        mode: 'resend_invite',
+        reseller_id: agent.id,
+        name: agent.name,
+        email: agent.email,
+        referral_code: agent.referralCode,
+        origin,
+      },
+    });
+    if (error) {
+      const serverMsg = await extractEdgeErrorMessage(error);
+      return {
+        success: false,
+        emailSent: false,
+        emailError: serverMsg || error.message || 'Could not invoke create-reseller function.',
+      };
+    }
+    const payload = (data || {}) as Record<string, unknown>;
+    return {
+      success: Boolean(payload.success),
+      emailSent: Boolean(payload.email_sent),
+      emailError: payload.email_error ? String(payload.email_error) : undefined,
+    };
+  } catch (err) {
+    return {
+      success: false,
+      emailSent: false,
+      emailError: err instanceof Error ? err.message : 'Resend request failed.',
+    };
+  }
+}
+
 /* ---------------- Verified Store Reviews ---------------- */
 
 export async function fetchStoreReviews(storeId?: string): Promise<StoreReview[]> {

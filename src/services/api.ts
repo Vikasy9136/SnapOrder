@@ -290,6 +290,8 @@ export function mapShopRow(
       row.review_count !== null && row.review_count !== undefined
         ? Math.max(0, Math.floor(toNum(row.review_count, 0)))
         : 0,
+    referralCode: row.referral_code ? String(row.referral_code).toUpperCase() : undefined,
+    referredByStoreId: row.referred_by_store_id ? String(row.referred_by_store_id) : undefined,
     createdAt: String(row.created_at || new Date().toISOString()),
   };
 }

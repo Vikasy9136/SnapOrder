@@ -32,6 +32,8 @@ import type {
   OrderStatus,
   PortalRoute,
   Product,
+  ReferralRecord,
+  ReferralSettings,
   Shop,
   StoreImprovementNotice,
   StoreReview,
@@ -69,6 +71,8 @@ import { useToast } from './Toast';
 import { filterActiveBanners, isSafeBannerLink } from '../utils/adminStoreAnalytics';
 import { AnalyticsTab } from './dashboard/AnalyticsTab';
 import { LoyaltyTab } from './dashboard/LoyaltyTab';
+import { ReferAndEarnTab } from './dashboard/ReferAndEarnTab';
+import { DEFAULT_REFERRAL_SETTINGS } from '../utils/referrals';
 import {
   DeliveryRulesTab,
   OffersTab,
@@ -134,6 +138,8 @@ interface OwnerDashboardProps {
   reviews?: StoreReview[];
   improvementNotices?: StoreImprovementNotice[];
   onAcknowledgeNotice?: (noticeId: string) => void;
+  referralSettings?: ReferralSettings;
+  referrals?: ReferralRecord[];
 }
 
 const NAV_ITEMS: { id: DashboardTab; label: string; Icon: React.ElementType }[] = [
@@ -144,6 +150,7 @@ const NAV_ITEMS: { id: DashboardTab; label: string; Icon: React.ElementType }[] 
   { id: 'reviews', label: 'Ratings & Reviews', Icon: Star },
   { id: 'delivery', label: 'Delivery', Icon: Truck },
   { id: 'loyalty', label: 'Loyalty', Icon: Gift },
+  { id: 'referrals', label: 'Refer & Earn', Icon: Gift },
   { id: 'qr', label: 'QR Codes', Icon: QrCode },
   { id: 'offers', label: 'Offers', Icon: Megaphone },
   { id: 'subscription', label: 'Subscription', Icon: CreditCard },
@@ -185,6 +192,8 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
   reviews = [],
   improvementNotices = [],
   onAcknowledgeNotice,
+  referralSettings = DEFAULT_REFERRAL_SETTINGS,
+  referrals = [],
 }) => {
   const { settings: brandSettings } = usePlatformSettings();
   const [activeTab, setActiveTab] = useState<DashboardTab>(initialTab);
@@ -814,6 +823,14 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
               shop={activeShop}
               loyaltyAccounts={loyaltyAccounts}
               onSaveLoyalty={handleSaveLoyalty}
+            />
+          )}
+          {activeTab === 'referrals' && (
+            <ReferAndEarnTab
+              shop={activeShop}
+              shops={shops}
+              settings={referralSettings}
+              referrals={referrals}
             />
           )}
           {activeTab === 'qr' && (

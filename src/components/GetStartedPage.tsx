@@ -9,6 +9,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Gift,
   Loader2,
   Mail,
   MessageCircle,
@@ -25,7 +26,9 @@ import {
 } from 'lucide-react';
 import { THEME_CATEGORY_LABELS } from '../data/themes';
 import type { OnboardingEmailResult } from '../services/emailService';
-import type { PortalRoute, Shop, SiteSettings, SubscriptionPlanRecord } from '../types';
+import { lookupReferralCode, type ReferralLookupResult } from '../services/referralService';
+import type { PortalRoute, ReferralSettings, Shop, SiteSettings, SubscriptionPlanRecord } from '../types';
+import { DEFAULT_REFERRAL_SETTINGS, formatReferralRewardValue, normalizeReferralCode } from '../utils/referrals';
 import { formatINR, normalizeSlug } from '../utils/commerce';
 import {
   buildNewShopRecord,
@@ -55,6 +58,8 @@ export interface CompleteOnboardingPayload {
   ownerPassword: string;
   selectedPlan?: SubscriptionPlanRecord;
   billingCycle: PricingBillingCycle;
+  referralCode?: string;
+  referrerStoreId?: string;
 }
 
 export interface CompleteOnboardingResult {
@@ -69,9 +74,11 @@ interface GetStartedPageProps {
   shops: Shop[];
   subscriptionPlans: SubscriptionPlanRecord[];
   siteSettings?: SiteSettings;
+  referralSettings?: ReferralSettings;
   initialPlanId?: string;
   initialBilling?: PricingBillingCycle;
   initialThemeId?: string;
+  initialReferralCode?: string;
   onCompleteOnboarding: (
     payload: CompleteOnboardingPayload
   ) => Promise<CompleteOnboardingResult>;
@@ -91,9 +98,11 @@ export const GetStartedPage: React.FC<GetStartedPageProps> = ({
   shops,
   subscriptionPlans,
   siteSettings,
+  referralSettings = DEFAULT_REFERRAL_SETTINGS,
   initialPlanId,
   initialBilling = 'monthly',
   initialThemeId,
+  initialReferralCode,
   onCompleteOnboarding,
   onNavigate,
 }) => {
@@ -131,9 +140,44 @@ export const GetStartedPage: React.FC<GetStartedPageProps> = ({
   );
   const [preferredThemeId, setPreferredThemeId] = useState<string | undefined>(initialThemeId);
   const [consentAccepted, setConsentAccepted] = useState(false);
+  const [referralCode, setReferralCode] = useState(() =>
+    normalizeReferralCode(initialReferralCode || '')
+  );
+  const [referralStatus, setReferralStatus] = useState<ReferralLookupResult | null>(null);
+  const [checkingReferral, setCheckingReferral] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<OnboardingFieldErrors>({});
   const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  React.useEffect(() => {
+    const clean = normalizeReferralCode(referralCode);
+    if (!clean) {
+      setReferralStatus(null);
+      setCheckingReferral(false);
+      return;
+    }
+    let cancelled = false;
+    setCheckingReferral(true);
+    const timer = window.setTimeout(() => {
+      void lookupReferralCode({
+        code: clean,
+        shops,
+        settings: referralSettings,
+        currentShopSlug: shopSlug,
+        currentShopName: shopName,
+      })
+        .then((res) => {
+          if (!cancelled) setReferralStatus(res);
+        })
+        .finally(() => {
+          if (!cancelled) setCheckingReferral(false);
+        });
+    }, 260);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [referralCode, referralSettings, shopName, shopSlug, shops]);
 
   const [successData, setSuccessData] = useState<{
     shop: Shop;
@@ -233,6 +277,7 @@ export const GetStartedPage: React.FC<GetStartedPageProps> = ({
         billingCycle,
       });
 
+      const cleanRef = normalizeReferralCode(referralCode);
       const res = await onCompleteOnboarding({
         shop: newShop,
         ownerName: ownerName.trim(),
@@ -240,6 +285,8 @@ export const GetStartedPage: React.FC<GetStartedPageProps> = ({
         ownerPassword: password,
         selectedPlan: trialPlan,
         billingCycle,
+        referralCode: cleanRef && referralStatus?.valid ? cleanRef : undefined,
+        referrerStoreId: referralStatus?.valid ? referralStatus.storeId : undefined,
       });
 
       if (!res.ok || !res.shop) {
@@ -771,6 +818,60 @@ export const GetStartedPage: React.FC<GetStartedPageProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* Optional Referral Code Input */}
+              {referralSettings.isEnabled && (
+                <div className="rounded-2xl border border-[#FED7AA] bg-[#FFFBF7] p-4 space-y-2">
+                  <label
+                    htmlFor="onb-referral-code"
+                    className="flex items-center gap-1.5 text-xs font-bold text-[#9A3412]"
+                  >
+                    <Gift className="w-3.5 h-3.5 text-[#FF6B00]" aria-hidden="true" />
+                    Have a Referral Code? (Optional)
+                  </label>
+                  <input
+                    id="onb-referral-code"
+                    type="text"
+                    maxLength={8}
+                    value={referralCode}
+                    onChange={(e) => setReferralCode(normalizeReferralCode(e.target.value))}
+                    placeholder="e.g. DK7K9M"
+                    className="w-full rounded-xl border border-[#FED7AA] bg-white px-3.5 py-2.5 text-sm font-mono uppercase tracking-wider focus:outline-none focus:border-[#FF6B00] focus:ring-2 focus:ring-[#FF6B00]/15"
+                  />
+                  {checkingReferral && (
+                    <p className="text-[11px] text-slate-500 flex items-center gap-1.5">
+                      <Loader2 className="w-3 h-3 animate-spin" /> Checking referral code...
+                    </p>
+                  )}
+                  {!checkingReferral && referralCode && referralStatus && (
+                    <p
+                      className={`text-xs font-semibold flex items-center gap-1.5 ${
+                        referralStatus.valid ? 'text-[#0C831F]' : 'text-red-600'
+                      }`}
+                    >
+                      {referralStatus.valid ? (
+                        <>
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            Valid! Referred by <strong>{referralStatus.storeName}</strong>
+                            {referralStatus.refereeRewardAmount
+                              ? ` · Earn ${formatReferralRewardValue(
+                                  referralStatus.refereeRewardAmount,
+                                  referralStatus.rewardUnit || referralSettings.rewardUnit
+                                )} reward`
+                              : ''}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <XCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>{referralStatus.reason || 'Referral code not found.'}</span>
+                        </>
+                      )}
+                    </p>
+                  )}
+                </div>
+              )}
 
               <div className="pt-1">
                 <label className="flex items-start gap-2.5 text-xs text-[#4B5563] cursor-pointer">

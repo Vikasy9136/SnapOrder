@@ -145,21 +145,43 @@ import {
 } from './services/supportService';
 import {
   createImprovementNotice,
-  createSalesAgent,
   deleteStoreReview,
   fetchImprovementNotices,
   fetchSalesAgents,
   fetchStoreReviews,
   invokeAdminCreateStore,
+  invokeCreateReseller,
+  invokeResendResellerEmail,
+  removeSalesAgentLocal,
   submitStoreReview,
   updateImprovementNoticeStatus,
   updateSalesAgent,
 } from './services/governanceService';
+import { invokeAdminPermanentDelete } from './services/adminDeleteService';
+import {
+  adminUpdateReferralStatus,
+  fetchReferrals,
+  fetchReferralSettings,
+  markReferralEligibleOnPaid,
+  recordReferralSignup,
+  saveReferralSettings,
+} from './services/referralService';
+import { DEFAULT_REFERRAL_SETTINGS, generateStoreReferralCode, normalizeReferralCode } from './utils/referrals';
 import { fetchQrCodes } from './services/qrCodeService';
 import { triggerNewOrderPushAlert } from './services/pushService';
 import { generateTempPassword } from './utils/adminOnboarding';
 import { isStoreBanned, isStorePendingApproval, isStoreRejected } from './utils/governance';
-import type { NoticePriority, QrCodeRecord, SalesAgent, StoreImprovementNotice, StoreReview } from './types';
+import type {
+  NoticePriority,
+  QrCodeRecord,
+  ReferralRecord,
+  ReferralRewardType,
+  ReferralSettings,
+  ReferralStatus,
+  SalesAgent,
+  StoreImprovementNotice,
+  StoreReview,
+} from './types';
 import {
   hashPassword,
   loadSessionUser,
@@ -216,7 +238,9 @@ function parseCurrentRoute(): PortalRoute {
     const billing: 'monthly' | 'yearly' | undefined =
       rawBilling === 'yearly' ? 'yearly' : rawBilling === 'monthly' ? 'monthly' : undefined;
     const themeId = params.get('theme') || undefined;
-    return { view: 'get_started', planId, billing, themeId };
+    const rawRef = params.get('ref');
+    const referralCode = rawRef ? normalizeReferralCode(rawRef) || undefined : undefined;
+    return { view: 'get_started', planId, billing, themeId, referralCode };
   }
 
   if (path === '/auth') {
@@ -258,6 +282,7 @@ function parseCurrentRoute(): PortalRoute {
       'stores',
       'sales_agents',
       'qr_inventory',
+      'referrals',
       'quality',
       'themes',
       'billing',
@@ -369,6 +394,7 @@ function routeToPath(route: PortalRoute): string {
       if (route.planId) sp.set('plan', route.planId);
       if (route.billing) sp.set('billing', route.billing);
       if (route.themeId) sp.set('theme', route.themeId);
+      if (route.referralCode) sp.set('ref', normalizeReferralCode(route.referralCode));
       const q = sp.toString();
       return q ? `/get-started?${q}` : '/get-started';
     }
@@ -495,6 +521,8 @@ function AppContent() {
   const [qrMigrationMissing, setQrMigrationMissing] = useState(false);
   const [storeReviews, setStoreReviews] = useState<StoreReview[]>([]);
   const [improvementNotices, setImprovementNotices] = useState<StoreImprovementNotice[]>([]);
+  const [referralSettings, setReferralSettings] = useState<ReferralSettings>(DEFAULT_REFERRAL_SETTINGS);
+  const [referrals, setReferrals] = useState<ReferralRecord[]>([]);
   const { showToast } = useToast();
 
   const shopsRef = useRef<Shop[]>(db.shops);
@@ -513,10 +541,24 @@ function AppContent() {
     void fetchStoreReviews().then((r) => {
       if (active) setStoreReviews(r);
     });
+    void fetchReferralSettings().then((s) => {
+      if (active) setReferralSettings(s);
+    });
     return () => {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (route.view !== 'admin' && route.view !== 'dashboard') return;
+    let active = true;
+    void fetchReferrals().then((rows) => {
+      if (active) setReferrals(rows);
+    });
+    return () => {
+      active = false;
+    };
+  }, [route.view]);
 
   // Gate sales agent records strictly to Admin & Sales Portal routes
   useEffect(() => {
@@ -1026,6 +1068,29 @@ function AppContent() {
         nextSessionUser = localOwner.user;
       }
 
+      if (!savedShop.referralCode) {
+        savedShop = {
+          ...savedShop,
+          referralCode: generateStoreReferralCode(db.shops.map((s) => s.referralCode || '')),
+        };
+      }
+
+      if (payload.referralCode) {
+        const refRes = await recordReferralSignup({
+          refereeStoreId: savedShop.id,
+          referralCode: payload.referralCode,
+          referrerStoreId: payload.referrerStoreId,
+          settings: referralSettings,
+        });
+        if (refRes.ok && refRes.referral) {
+          savedShop = { ...savedShop, referredByStoreId: refRes.referral.referrerStoreId };
+          setReferrals((prev) => [
+            refRes.referral!,
+            ...prev.filter((r) => r.id !== refRes.referral!.id),
+          ]);
+        }
+      }
+
       setDb((prev) => ({
         ...prev,
         shops: prev.shops.some((s) => s.slug === savedShop.slug)
@@ -1055,7 +1120,7 @@ function AppContent() {
         emailResult,
       };
     },
-    [db.siteSettings, users, showToast]
+    [db.shops, db.siteSettings, referralSettings, users, showToast]
   );
 
   const handleAddShop = async (
@@ -1259,14 +1324,122 @@ function AppContent() {
     referralCode: string;
     password: string;
   }): Promise<SalesAgent> => {
-    const created = await createSalesAgent(params);
-    setSalesAgents((prev) => [created, ...prev]);
-    showToast({
-      title: 'Sales agent created!',
-      description: `${created.name} (${created.referralCode}) can now sign in at /sales.`,
-      variant: 'success',
-    });
+    const res = await invokeCreateReseller(params);
+    if (!res.success || !res.agent) {
+      const msg = res.error || 'Could not create reseller account.';
+      showToast({ title: 'Reseller creation failed', description: msg, variant: 'error' });
+      throw new Error(msg);
+    }
+    const created = res.agent;
+    setSalesAgents((prev) => [created, ...prev.filter((a) => a.id !== created.id)]);
+    if (res.emailSent) {
+      showToast({
+        title: 'Reseller created & welcome email sent!',
+        description: `${created.name} (${created.email}) can now sign in at /sales.`,
+        variant: 'success',
+      });
+    } else {
+      showToast({
+        title: 'Reseller created — welcome email NOT sent',
+        description:
+          res.emailError ||
+          'Check RESEND_API_KEY and MAIL_FROM secrets in Supabase Edge Functions, then click Resend Welcome Email.',
+        variant: 'warning',
+      });
+    }
     return created;
+  };
+
+  const handleResendAgentInviteEmail = async (agent: SalesAgent): Promise<void> => {
+    const res = await invokeResendResellerEmail(agent);
+    if (res.emailSent) {
+      showToast({
+        title: 'Welcome email sent!',
+        description: `Sent fresh login/reset invite to ${agent.email}.`,
+        variant: 'success',
+      });
+    } else {
+      showToast({
+        title: 'Welcome email could not be sent',
+        description:
+          res.emailError ||
+          'Verify RESEND_API_KEY and MAIL_FROM secrets in Supabase Edge Functions.',
+        variant: 'warning',
+      });
+    }
+  };
+
+  const handleDeleteAgent = async (agent: SalesAgent): Promise<void> => {
+    const res = await invokeAdminPermanentDelete({
+      targetType: 'reseller',
+      recordId: agent.id,
+      authUserId: agent.authUserId,
+      fallbackEmail: agent.email,
+    });
+    if (!res.success) {
+      showToast({
+        title: 'Could not delete reseller',
+        description: res.error || res.warning || 'Please try again.',
+        variant: 'error',
+      });
+      return;
+    }
+    removeSalesAgentLocal(agent.id);
+    setSalesAgents((prev) => prev.filter((a) => a.id !== agent.id));
+    if (res.warning || (isSupabaseConfigured && !res.authDeleted)) {
+      showToast({
+        title: 'Reseller deleted with warning',
+        description:
+          res.warning ||
+          'Database record removed, but Supabase Auth account could not be verified as deleted.',
+        variant: 'warning',
+      });
+    } else {
+      showToast({
+        title: 'Reseller permanently deleted',
+        description: `${agent.name} and their login account were removed.`,
+        variant: 'success',
+      });
+    }
+  };
+
+  const handleSaveReferralSettings = async (
+    next: ReferralSettings
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const res = await saveReferralSettings(next);
+    setReferralSettings(res.settings);
+    if (res.ok) {
+      showToast({ title: 'Referral settings saved', variant: 'success' });
+    } else {
+      showToast({
+        title: 'Saved locally (cloud sync warning)',
+        description: res.error || 'Run the referrals migration in Supabase SQL Editor.',
+        variant: 'warning',
+      });
+    }
+    return { ok: res.ok, error: res.error };
+  };
+
+  const handleUpdateReferral = async (params: {
+    referralId: string;
+    status: ReferralStatus;
+    rewardType?: ReferralRewardType;
+    adminNote?: string;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    const res = await adminUpdateReferralStatus(params);
+    if (res.referral) {
+      setReferrals((prev) => prev.map((r) => (r.id === res.referral!.id ? res.referral! : r)));
+    }
+    if (res.ok) {
+      showToast({ title: 'Referral updated', variant: 'success' });
+    } else {
+      showToast({
+        title: 'Could not update referral',
+        description: res.error || 'Please try again.',
+        variant: 'error',
+      });
+    }
+    return { ok: res.ok, error: res.error };
   };
 
   const handleUpdateAgent = async (agent: SalesAgent, newPassword?: string): Promise<SalesAgent> => {
@@ -1806,39 +1979,100 @@ function AppContent() {
     [currentUser?.email, db.siteSettings, showToast]
   );
 
-  const handleDeleteShop = (shopId: string) => {
+  const handleDeleteShop = async (shopId: string): Promise<void> => {
     const target = db.shops.find((s) => s.id === shopId);
-    const snapshot = db;
-    setDb((prev) => ({
-      ...prev,
-      shops: prev.shops.filter((s) => s.id !== shopId),
-      products: prev.products.filter((p) => p.shopId !== shopId),
-      orders: prev.orders.filter((o) => o.shopId !== shopId),
-      offers: prev.offers.filter((o) => o.shopId !== shopId),
-      loyaltyAccounts: prev.loyaltyAccounts.filter((a) => a.shopId !== shopId),
-      campaigns: prev.campaigns.filter((c) => c.shopId !== shopId),
-    }));
-    if (target) {
+    if (!target) return;
+
+    const removeFromLocalState = () => {
+      setDb((prev) => ({
+        ...prev,
+        shops: prev.shops.filter((s) => s.id !== shopId),
+        products: prev.products.filter((p) => p.shopId !== shopId),
+        orders: prev.orders.filter((o) => o.shopId !== shopId),
+        offers: prev.offers.filter((o) => o.shopId !== shopId),
+        loyaltyAccounts: prev.loyaltyAccounts.filter((a) => a.shopId !== shopId),
+        campaigns: prev.campaigns.filter((c) => c.shopId !== shopId),
+      }));
+      setReferrals((prev) =>
+        prev.filter((r) => r.referrerStoreId !== shopId && r.refereeStoreId !== shopId)
+      );
+      setQrCodes((prev) =>
+        prev.map((qr) =>
+          qr.storeId === shopId
+            ? {
+                ...qr,
+                storeId: null,
+                storeSlug: undefined,
+                storeName: undefined,
+                tableNumber: null,
+                status: 'unassigned',
+                assignedAt: null,
+              }
+            : qr
+        )
+      );
       setUsers((prev) =>
         prev.filter((u) => !(u.role === 'owner' && u.shopSlug === target.slug))
       );
       if (currentUser?.role === 'owner' && currentUser.shopSlug === target.slug) {
         setCurrentUser(null);
       }
+    };
+
+    if (!isSupabaseConfigured) {
+      removeFromLocalState();
+      showToast({
+        title: 'Store deleted (local mode)',
+        description: `${target.name} removed locally and linked QR codes unlinked.`,
+        variant: 'success',
+      });
+      return;
     }
-    if (isSupabaseConfigured) {
-      void deleteShopInSupabase(shopId)
-        .then(() => {
-          showToast({ title: 'Store deleted', variant: 'success' });
-        })
-        .catch((err) => {
-          setDb(snapshot);
-          showToast({
-            title: 'Could not delete store',
-            description: err instanceof Error ? err.message : 'Please try again.',
-            variant: 'error',
-          });
+
+    const res = await invokeAdminPermanentDelete({
+      targetType: 'store',
+      recordId: target.id,
+      authUserId: target.ownerId,
+      fallbackEmail: target.ownerEmail,
+    });
+
+    if (!res.success && !res.dbDeleted) {
+      // Fall back to direct shop deletion if Edge Function is not yet deployed
+      try {
+        await deleteShopInSupabase(shopId);
+        removeFromLocalState();
+        showToast({
+          title: 'Store deleted — Auth warning',
+          description:
+            res.error ||
+            'Shop removed from DB, but deploy the admin-delete-user Edge Function to also delete the owner Auth login.',
+          variant: 'warning',
         });
+      } catch (err) {
+        showToast({
+          title: 'Could not delete store',
+          description: res.error || (err instanceof Error ? err.message : 'Please try again.'),
+          variant: 'error',
+        });
+      }
+      return;
+    }
+
+    removeFromLocalState();
+    if (res.warning || !res.authDeleted) {
+      showToast({
+        title: 'Store deleted with warning',
+        description:
+          res.warning ||
+          'Database record deleted and QR codes unlinked, but owner Auth account deletion returned a warning.',
+        variant: 'warning',
+      });
+    } else {
+      showToast({
+        title: 'Store permanently deleted',
+        description: `${target.name}, owner login, and ${res.unlinkedQrCount || 0} QR link(s) cleared cleanly.`,
+        variant: 'success',
+      });
     }
   };
 
@@ -2220,7 +2454,19 @@ function AppContent() {
       void Promise.allSettled([
         updateShopProfileInSupabase(updatedShop),
         recordSubscriptionPaymentInSupabase(payment),
+        payment.status === 'paid' && plan.priceInr > 0
+          ? markReferralEligibleOnPaid(shopId)
+          : Promise.resolve(),
       ]);
+      if (payment.status === 'paid' && plan.priceInr > 0) {
+        setReferrals((prev) =>
+          prev.map((r) =>
+            r.refereeStoreId === shopId && r.status === 'pending'
+              ? { ...r, status: 'eligible', updatedAt: new Date().toISOString() }
+              : r
+          )
+        );
+      }
     }
   };
 
@@ -2796,9 +3042,11 @@ function AppContent() {
           shops={db.shops}
           subscriptionPlans={db.subscriptionPlans}
           siteSettings={db.siteSettings}
+          referralSettings={referralSettings}
           initialPlanId={route.planId}
           initialBilling={route.billing}
           initialThemeId={route.themeId}
+          initialReferralCode={route.referralCode}
           onCompleteOnboarding={handleCompleteOnboarding}
           onNavigate={navigate}
         />
@@ -2884,6 +3132,12 @@ function AppContent() {
             improvementNotices={improvementNotices}
             onCreateAgent={handleCreateAgent}
             onUpdateAgent={handleUpdateAgent}
+            onDeleteAgent={handleDeleteAgent}
+            onResendInviteEmail={handleResendAgentInviteEmail}
+            referralSettings={referralSettings}
+            referrals={referrals}
+            onSaveReferralSettings={handleSaveReferralSettings}
+            onUpdateReferral={handleUpdateReferral}
             onApproveStore={handleApproveStore}
             onRejectStore={handleRejectStore}
             onDeleteReview={handleDeleteReview}
@@ -3039,6 +3293,8 @@ function AppContent() {
             reviews={storeReviews.filter((r) => r.storeId === activeShop.id)}
             improvementNotices={improvementNotices.filter((n) => n.storeId === activeShop.id)}
             onAcknowledgeNotice={handleAcknowledgeNotice}
+            referralSettings={referralSettings}
+            referrals={referrals.filter((r) => r.referrerStoreId === activeShop.id)}
           />
         );
       })()}

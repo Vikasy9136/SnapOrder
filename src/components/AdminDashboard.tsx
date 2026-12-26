@@ -12,11 +12,13 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Gift,
   KeyRound,
   LayoutDashboard,
   LayoutGrid,
   LifeBuoy,
   List,
+  Loader2,
   LogOut,
   Mail,
   Megaphone,
@@ -55,6 +57,10 @@ import type {
   Order,
   PortalRoute,
   QrCodeRecord,
+  ReferralRecord,
+  ReferralRewardType,
+  ReferralSettings,
+  ReferralStatus,
   SalesAgent,
   Shop,
   SiteSettings,
@@ -97,6 +103,7 @@ import { AdminBillingTab } from './admin/AdminBillingTab';
 import { AdminOverviewTab } from './admin/AdminOverviewTab';
 import { AdminQualityReviewsTab } from './admin/AdminQualityReviewsTab';
 import { AdminQrInventoryTab } from './admin/AdminQrInventoryTab';
+import { AdminReferralsTab } from './admin/AdminReferralsTab';
 import { AdminSalesAgentsTab } from './admin/AdminSalesAgentsTab';
 import { AdminSiteSettingsTab } from './admin/AdminSiteSettingsTab';
 import { AdminSupportDeskTab } from './admin/AdminSupportDeskTab';
@@ -109,6 +116,7 @@ import { SetupGuideDrawer, SetupGuideTab } from './admin/SetupGuideTab';
 import { UpdateStoreEmailModal } from './admin/UpdateStoreEmailModal';
 import { useToast } from './Toast';
 import { validateBanReason } from '../utils/governance';
+import { DEFAULT_REFERRAL_SETTINGS } from '../utils/referrals';
 import { type SetupGuideCategory } from '../utils/setupGuide';
 import { SnapOrderLogo } from './SnapOrderLogo';
 
@@ -151,7 +159,7 @@ interface AdminDashboardProps {
     error?: string;
   }> | void;
   onUpdateShop: (shop: Shop) => void;
-  onDeleteShop: (shopId: string) => void;
+  onDeleteShop: (shopId: string) => Promise<void> | void;
   onSaveSubscriptionPlan: (plan: SubscriptionPlanRecord) => void;
   onUsersChange: (users: AuthUser[]) => void;
   onCurrentUserChange: (user: AuthUser) => void;
@@ -195,6 +203,17 @@ interface AdminDashboardProps {
     password: string;
   }) => Promise<SalesAgent>;
   onUpdateAgent?: (agent: SalesAgent, newPassword?: string) => Promise<SalesAgent>;
+  onDeleteAgent?: (agent: SalesAgent) => Promise<void>;
+  onResendInviteEmail?: (agent: SalesAgent) => Promise<void>;
+  referralSettings?: ReferralSettings;
+  referrals?: ReferralRecord[];
+  onSaveReferralSettings?: (next: ReferralSettings) => Promise<{ ok: boolean; error?: string }>;
+  onUpdateReferral?: (params: {
+    referralId: string;
+    status: ReferralStatus;
+    rewardType?: ReferralRewardType;
+    adminNote?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
   onApproveStore?: (shop: Shop) => Promise<{
     ok: boolean;
     tempPassword?: string;
@@ -284,6 +303,7 @@ const NAV_ITEMS: { id: AdminTab; label: string; Icon: React.ElementType }[] = [
   { id: 'stores', label: 'Stores & Tenants', Icon: Store },
   { id: 'sales_agents', label: 'Sales Team & Agents', Icon: Users },
   { id: 'qr_inventory', label: 'QR Inventory & Bulk Print', Icon: QrCode },
+  { id: 'referrals', label: 'Referrals & Rewards', Icon: Gift },
   { id: 'quality', label: 'Reviews & Quality', Icon: Star },
   { id: 'themes', label: 'Themes', Icon: Palette },
   { id: 'billing', label: 'Plans & Billing', Icon: CreditCard },
@@ -336,6 +356,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   improvementNotices = [],
   onCreateAgent,
   onUpdateAgent,
+  onDeleteAgent,
+  onResendInviteEmail,
+  referralSettings = DEFAULT_REFERRAL_SETTINGS,
+  referrals = [],
+  onSaveReferralSettings,
+  onUpdateReferral,
   onApproveStore,
   onRejectStore,
   onDeleteReview,
@@ -355,6 +381,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [modalOpen, setModalOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingShop, setDeletingShop] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [form, setForm] = useState<ShopFormState>(EMPTY_FORM);
   const [formError, setFormError] = useState('');
@@ -838,6 +865,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (id === 'stores') return shops.length;
     if (id === 'sales_agents') return salesAgents.length;
     if (id === 'qr_inventory') return qrCodes.length > 0 ? qrCodes.length : null;
+    if (id === 'referrals') {
+      const pending = referrals.filter((r) => r.status === 'pending' || r.status === 'eligible').length;
+      return pending > 0 ? pending : null;
+    }
     if (id === 'quality') {
       const low = shops.filter((s) => (s.reviewCount || 0) > 0 && (s.avgRating || 0) < 3.5).length;
       return low > 0 ? low : null;
@@ -1172,6 +1203,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 onUpdateAgent ||
                 (async (a) => a)
               }
+              onDeleteAgent={onDeleteAgent}
+              onResendInviteEmail={onResendInviteEmail}
             />
           )}
 
@@ -1186,6 +1219,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               }
               onQrCodesChange={onQrCodesChange || (() => {})}
               onRefresh={onRefreshQrCodes}
+            />
+          )}
+
+          {adminTab === 'referrals' && (
+            <AdminReferralsTab
+              shops={shops}
+              settings={referralSettings}
+              referrals={referrals}
+              onSaveSettings={
+                onSaveReferralSettings ||
+                (async () => ({ ok: false, error: 'Referral settings handler unavailable.' }))
+              }
+              onUpdateReferral={
+                onUpdateReferral ||
+                (async () => ({ ok: false, error: 'Referral update handler unavailable.' }))
+              }
             />
           )}
 
@@ -1381,7 +1430,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         filteredShops.map((shop) => {
                           const stats = orderCountByShop.get(shop.id) || { count: 0, revenue: 0 };
                           const owner = ownerBySlug.get(shop.slug);
-                          const isConfirmingDelete = confirmDeleteId === shop.id;
                           return (
                             <tr key={shop.id} className="hover:bg-slate-50/70 transition-colors">
                               <td className="py-3.5 px-4">
@@ -1578,38 +1626,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       <Play className="w-3.5 h-3.5" />
                                     )}
                                   </button>
-                                  {isConfirmingDelete ? (
-                                    <div className="inline-flex items-center gap-1">
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          onDeleteShop(shop.id);
-                                          setConfirmDeleteId(null);
-                                        }}
-                                        className="rounded-md bg-red-600 px-2 py-1.5 text-xs font-semibold text-white hover:bg-red-700 cursor-pointer whitespace-nowrap"
-                                        aria-label={`Confirm delete ${shop.name}`}
-                                      >
-                                        Delete
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => setConfirmDeleteId(null)}
-                                        className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-                                      >
-                                        Cancel
-                                      </button>
-                                    </div>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmDeleteId(shop.id)}
-                                      className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-500 hover:text-red-700 hover:border-red-200 hover:bg-red-50 cursor-pointer"
-                                      aria-label={`Delete ${shop.name}`}
-                                      title={`Delete ${shop.name}`}
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(shop.id)}
+                                    className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-500 hover:text-red-700 hover:border-red-200 hover:bg-red-50 cursor-pointer"
+                                    aria-label={`Delete Store ${shop.name}`}
+                                    title={`Delete Store ${shop.name}`}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
                                 </div>
                               </td>
                             </tr>
@@ -2786,6 +2811,66 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
         </div>
       )}
+
+      {/* Permanent Delete Store Confirmation Modal */}
+      {confirmDeleteId && (() => {
+        const target = shops.find((s) => s.id === confirmDeleteId);
+        if (!target) return null;
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-store-modal-title"
+          >
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-md p-5 sm:p-6 space-y-4">
+              <h3
+                id="delete-store-modal-title"
+                className="text-base font-bold text-red-700 flex items-center gap-2"
+              >
+                <Trash2 className="w-5 h-5" />
+                Delete Store — {target.name}
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                This will permanently delete the shop, unlink its QR codes (making them reusable), and remove the owner&apos;s login/Auth account so their email can be reused.
+              </p>
+              <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-[11px] text-red-800">
+                <strong>Store:</strong> {target.name} (<span className="font-mono">/{target.slug}</span>)
+                {target.ownerEmail ? (
+                  <>
+                    <br />
+                    <strong>Owner Auth Email:</strong> {target.ownerEmail}
+                  </>
+                ) : null}
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={deletingShop}
+                  onClick={() => setConfirmDeleteId(null)}
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingShop}
+                  onClick={() => {
+                    setDeletingShop(true);
+                    void Promise.resolve(onDeleteShop(target.id))
+                      .then(() => setConfirmDeleteId(null))
+                      .finally(() => setDeletingShop(false));
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white px-4 py-2 text-xs font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {deletingShop && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {deletingShop ? 'Deleting...' : 'Delete Store Permanently'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

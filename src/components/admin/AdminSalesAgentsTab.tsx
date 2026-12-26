@@ -4,9 +4,12 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Loader2,
+  Mail,
   Pencil,
   Plus,
   ShieldCheck,
+  Trash2,
   UserCheck,
   Users,
   X,
@@ -30,6 +33,8 @@ interface AdminSalesAgentsTabProps {
     password: string;
   }) => Promise<SalesAgent>;
   onUpdateAgent: (agent: SalesAgent, newPassword?: string) => Promise<SalesAgent>;
+  onDeleteAgent?: (agent: SalesAgent) => Promise<void>;
+  onResendInviteEmail?: (agent: SalesAgent) => Promise<void>;
 }
 
 export const AdminSalesAgentsTab: React.FC<AdminSalesAgentsTabProps> = ({
@@ -37,6 +42,8 @@ export const AdminSalesAgentsTab: React.FC<AdminSalesAgentsTabProps> = ({
   shops,
   onCreateAgent,
   onUpdateAgent,
+  onDeleteAgent,
+  onResendInviteEmail,
 }) => {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<SalesAgent | null>(null);
@@ -52,6 +59,9 @@ export const AdminSalesAgentsTab: React.FC<AdminSalesAgentsTabProps> = ({
   const [banTarget, setBanTarget] = useState<SalesAgent | null>(null);
   const [banReason, setBanReason] = useState('');
   const [banError, setBanError] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<SalesAgent | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [resendingId, setResendingId] = useState<string | null>(null);
 
   const portalUrl = useMemo(() => {
     const origin =
@@ -338,6 +348,34 @@ export const AdminSalesAgentsTab: React.FC<AdminSalesAgentsTabProps> = ({
                       Ban Agent
                     </button>
                   )}
+                  {onResendInviteEmail && (
+                    <button
+                      type="button"
+                      disabled={resendingId === agent.id}
+                      onClick={() => {
+                        setResendingId(agent.id);
+                        void onResendInviteEmail(agent).finally(() => setResendingId(null));
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-orange-200 bg-[#FFF5EB] hover:bg-orange-100 text-[#C2410C] px-3 py-1.5 text-xs font-bold disabled:opacity-60 cursor-pointer"
+                    >
+                      {resendingId === agent.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Mail className="w-3.5 h-3.5" />
+                      )}
+                      {resendingId === agent.id ? 'Sending...' : 'Resend Welcome Email'}
+                    </button>
+                  )}
+                  {onDeleteAgent && (
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(agent)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white hover:border-red-300 hover:bg-red-50 hover:text-red-700 text-slate-600 px-3 py-1.5 text-xs font-bold cursor-pointer ml-auto"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete Reseller
+                    </button>
+                  )}
                 </div>
               </article>
             );
@@ -492,6 +530,50 @@ export const AdminSalesAgentsTab: React.FC<AdminSalesAgentsTabProps> = ({
                 className="rounded-xl bg-red-600 hover:bg-red-700 text-white px-4 py-2 text-xs font-bold cursor-pointer"
               >
                 Confirm Ban
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Permanent Delete Reseller Confirmation Modal */}
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-md p-5 space-y-4">
+            <h3 className="text-base font-bold text-red-700 flex items-center gap-2">
+              <Trash2 className="w-5 h-5" />
+              Delete Reseller — {deleteTarget.name}
+            </h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              This will permanently remove <strong>{deleteTarget.name}</strong> ({deleteTarget.email}) from your database, unlink any QR assignment references, and delete their Supabase Auth login account so their email can be reused. This cannot be undone.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-600 cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => {
+                  if (!onDeleteAgent) return;
+                  setDeleting(true);
+                  void onDeleteAgent(deleteTarget)
+                    .then(() => setDeleteTarget(null))
+                    .finally(() => setDeleting(false));
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white px-4 py-2 text-xs font-bold cursor-pointer disabled:opacity-60"
+              >
+                {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                {deleting ? 'Deleting...' : 'Permanently Delete'}
               </button>
             </div>
           </div>

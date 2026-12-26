@@ -205,6 +205,8 @@ export interface Shop {
   approvedAt?: string;
   avgRating?: number;
   reviewCount?: number;
+  referralCode?: string;
+  referredByStoreId?: string;
   createdAt: string;
 }
 
@@ -525,7 +527,7 @@ export interface DataDeletionRequest {
 
 export type PortalRoute =
   | { view: 'landing' }
-  | { view: 'get_started'; planId?: string; billing?: 'monthly' | 'yearly'; themeId?: string }
+  | { view: 'get_started'; planId?: string; billing?: 'monthly' | 'yearly'; themeId?: string; referralCode?: string }
   | { view: 'auth'; mode?: AuthMode; redirectTo?: 'admin' | 'dashboard' }
   | { view: 'admin'; tab?: AdminTab }
   | { view: 'sales_portal' }
@@ -595,6 +597,7 @@ export type AdminTab =
   | 'stores'
   | 'sales_agents'
   | 'qr_inventory'
+  | 'referrals'
   | 'quality'
   | 'themes'
   | 'billing'
@@ -634,6 +637,40 @@ export type DashboardTab =
   | 'loyalty'
   | 'qr'
   | 'offers'
+  | 'referrals'
   | 'subscription'
   | 'support'
   | 'settings';
+
+export type ReferralMode = 'discount' | 'cashback' | 'both';
+export type ReferralRewardType = 'discount' | 'cashback';
+export type ReferralRewardUnit = 'flat' | 'percent';
+export type ReferralTrigger = 'signup' | 'first_paid_subscription';
+export type ReferralStatus = 'pending' | 'eligible' | 'paid' | 'applied_discount' | 'rejected';
+
+export interface ReferralSettings {
+  id: number;
+  isEnabled: boolean;
+  rewardType: ReferralMode;
+  referrerRewardAmount: number;
+  refereeRewardAmount: number;
+  rewardUnit: ReferralRewardUnit;
+  minTrigger: ReferralTrigger;
+  updatedAt?: string;
+}
+
+export interface ReferralRecord {
+  id: string;
+  referrerStoreId: string;
+  refereeStoreId: string;
+  referralCodeUsed: string;
+  rewardType: ReferralRewardType;
+  referrerRewardAmount: number;
+  refereeRewardAmount: number;
+  status: ReferralStatus;
+  adminNote?: string;
+  paidAt?: string | null;
+  createdAt: string;
+  updatedAt?: string;
+}
+

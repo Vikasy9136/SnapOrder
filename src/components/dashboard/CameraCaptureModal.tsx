@@ -22,6 +22,14 @@ interface CameraCaptureModalProps {
   onClose: () => void;
   onCapture: (result: CompressedProductImage) => void;
   onFallbackFilePick?: () => void;
+  title?: string;
+  reviewTitle?: string;
+  aspectClass?: string;
+  cropGuideShape?: 'square' | 'wide';
+  maxDimension?: number;
+  quality?: number;
+  filePrefix?: string;
+  objectFitClass?: 'object-contain' | 'object-cover';
 }
 
 export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
@@ -30,6 +38,14 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
   onClose,
   onCapture,
   onFallbackFilePick,
+  title = 'Click Product Photo',
+  reviewTitle = 'Review Captured Photo',
+  aspectClass = 'aspect-square',
+  cropGuideShape = 'square',
+  maxDimension = PRODUCT_IMAGE_MAX_DIMENSION,
+  quality = PRODUCT_IMAGE_JPEG_QUALITY,
+  filePrefix,
+  objectFitClass = 'object-contain',
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -83,7 +99,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
           video: {
             facingMode: { ideal: mode },
             width: { ideal: 1280 },
-            height: { ideal: 1280 },
+            height: { ideal: cropGuideShape === 'wide' ? 720 : 1280 },
           },
           audio: false,
         });
@@ -113,7 +129,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
         setStarting(false);
       }
     },
-    [stopStream]
+    [stopStream, cropGuideShape]
   );
 
   useEffect(() => {
@@ -168,9 +184,9 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
       });
 
       const compressed = await compressProductImage(rawBlob, {
-        maxDimension: PRODUCT_IMAGE_MAX_DIMENSION,
-        quality: PRODUCT_IMAGE_JPEG_QUALITY,
-        productName: productName || 'product',
+        maxDimension,
+        quality,
+        productName: filePrefix || productName || 'photo',
       });
 
       stopStream();
@@ -217,7 +233,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
           <div className="flex items-center gap-2">
             <Camera className="w-4 h-4 text-[#FF6B00]" aria-hidden="true" />
             <h3 className="text-sm font-bold text-slate-900">
-              {captured ? 'Review Captured Photo' : 'Click Product Photo'}
+              {captured ? reviewTitle : title}
             </h3>
           </div>
           <button
@@ -230,13 +246,13 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
           </button>
         </div>
 
-        <div className="relative bg-slate-950 aspect-square w-full flex items-center justify-center overflow-hidden">
+        <div className={`relative bg-slate-950 ${aspectClass} w-full flex items-center justify-center overflow-hidden`}>
           {captured ? (
             <>
               <img
                 src={captured.previewUrl}
-                alt={productName || 'Captured product preview'}
-                className="w-full h-full object-contain bg-white"
+                alt={productName || 'Captured photo preview'}
+                className={`w-full h-full ${objectFitClass} bg-white`}
               />
               <span className="absolute bottom-3 left-3 rounded-md bg-black/70 px-2.5 py-1 text-[11px] font-semibold text-white">
                 {captured.result.width}×{captured.result.height} ·{' '}
@@ -287,7 +303,9 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
               )}
               {!starting && (
                 <div
-                  className="pointer-events-none absolute inset-8 rounded-2xl border-2 border-dashed border-white/60"
+                  className={`pointer-events-none absolute rounded-2xl border-2 border-dashed border-white/60 ${
+                    cropGuideShape === 'wide' ? 'inset-x-5 inset-y-6' : 'inset-8'
+                  }`}
                   aria-hidden="true"
                 />
               )}

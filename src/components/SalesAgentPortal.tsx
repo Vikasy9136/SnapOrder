@@ -47,6 +47,7 @@ import { normalizeSlug } from '../utils/commerce';
 import { computeAgentPerformance } from '../utils/governance';
 import { SetupGuideTab } from './admin/SetupGuideTab';
 import { SnapOrderLogo } from './SnapOrderLogo';
+import { ImageUploadCameraField } from './ImageUploadCameraField';
 import { RealtimeLiveBadge } from './RealtimeLiveBadge';
 import type { RealtimeStatus } from '../utils/realtime';
 
@@ -98,6 +99,8 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
   const [city, setCity] = useState('');
   const [pincode, setPincode] = useState('');
   const [upiId, setUpiId] = useState('');
+  const [logoUrl, setLogoUrl] = useState('');
+  const [bannerUrl, setBannerUrl] = useState('');
   const [onboardingQrCode, setOnboardingQrCode] = useState('');
   const [onboardingQrTable, setOnboardingQrTable] = useState('');
   const [onboardingManualOpen, setOnboardingManualOpen] = useState(false);
@@ -238,6 +241,14 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
       businessType,
       themeColor: defaultTheme.primaryColor,
       themeId: defaultTheme.id,
+      heroImageUrl: bannerUrl.trim() || undefined,
+      themeConfig: {
+        primaryColor: defaultTheme.primaryColor,
+        accentColor: defaultTheme.accentColor,
+        cardStyle: defaultTheme.cardStyle,
+        logoUrl: logoUrl.trim() || undefined,
+        bannerUrl: bannerUrl.trim() || undefined,
+      },
       ownerEmail: ownerEmail.trim().toLowerCase(),
       ownerPhone: cleanPhone,
       phoneWhatsApp: cleanPhone,
@@ -324,6 +335,8 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
       setCity('');
       setPincode('');
       setUpiId('');
+      setLogoUrl('');
+      setBannerUrl('');
       setOnboardingQrCode('');
       setOnboardingQrTable('');
       setTab('leads');
@@ -777,6 +790,37 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
                   />
                 </div>
+              </div>
+
+              <div className="sm:col-span-2 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                <div>
+                  <div className="text-xs font-bold text-slate-900">
+                    Store Logo &amp; Banner <span className="font-normal text-slate-500">(Optional)</span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Click a live photo of the shopfront or upload their logo/banner right from the field.
+                  </p>
+                </div>
+                <ImageUploadCameraField
+                  inputId="agent-logo-url"
+                  label="Store Logo"
+                  value={logoUrl}
+                  onChange={setLogoUrl}
+                  folder="logos"
+                  ownerSlug={slug || name || 'new-store'}
+                  shape="square"
+                  compact
+                />
+                <ImageUploadCameraField
+                  inputId="agent-banner-url"
+                  label="Store Banner / Shopfront Photo"
+                  value={bannerUrl}
+                  onChange={setBannerUrl}
+                  folder="heroes"
+                  ownerSlug={slug || name || 'new-store'}
+                  shape="banner"
+                  compact
+                />
               </div>
 
               {/* Optional Pre-Printed QR Standee during Onboarding (Camera Scan primary) */}

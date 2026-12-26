@@ -23,10 +23,13 @@ export interface ResolvedShopTheme {
   logoUrl?: string;
 }
 
+const SAFE_RASTER_DATA_URL_RE = /^data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+
 export function isSafeHttpOrRelativeUrl(url?: string): boolean {
   if (!url) return false;
   const trimmed = url.trim();
   if (!trimmed) return false;
+  if (SAFE_RASTER_DATA_URL_RE.test(trimmed)) return true;
   if (trimmed.startsWith('/')) return !trimmed.startsWith('//');
   try {
     const parsed = new URL(trimmed);

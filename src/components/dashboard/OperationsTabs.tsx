@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { AlertCircle, CalendarClock, Check, Clock, Copy, Loader2, LocateFixed, MapPin, MessageCircle, Play, Plus, Printer, RotateCcw, Share2, Trash2, Upload, Volume2, VolumeX } from 'lucide-react';
 import { uploadMediaFile } from '../../lib/mediaUpload';
 import { isSupabaseConfigured } from '../../lib/supabase';
+import { ImageUploadCameraField } from '../ImageUploadCameraField';
 import type {
   DayKey,
   DeliveryDistanceSlab,
@@ -1428,6 +1429,10 @@ export const StoreSettingsTab: React.FC<{
   const [name, setName] = useState(shop.name);
   const [tagline, setTagline] = useState(shop.tagline);
   const [themeColor, setThemeColor] = useState(shop.themeColor);
+  const [logoUrl, setLogoUrl] = useState(shop.themeConfig?.logoUrl || '');
+  const [bannerUrl, setBannerUrl] = useState(
+    shop.themeConfig?.bannerUrl || shop.heroImageUrl || ''
+  );
   const [phoneWhatsApp, setPhoneWhatsApp] = useState(shop.phoneWhatsApp);
   const [upiId, setUpiId] = useState(shop.upiId);
   const [address, setAddress] = useState(shop.address);
@@ -1588,6 +1593,13 @@ export const StoreSettingsTab: React.FC<{
       name: name.trim() || shop.name,
       tagline: tagline.trim(),
       themeColor,
+      heroImageUrl: bannerUrl.trim() || undefined,
+      themeConfig: {
+        ...(shop.themeConfig || {}),
+        primaryColor: shop.themeConfig?.primaryColor || themeColor,
+        logoUrl: logoUrl.trim() || undefined,
+        bannerUrl: bannerUrl.trim() || undefined,
+      },
       phoneWhatsApp: phoneWhatsApp.trim(),
       upiId: upiId.trim(),
       address: address.trim(),
@@ -1808,6 +1820,35 @@ export const StoreSettingsTab: React.FC<{
             value={tagline}
             onChange={(e) => setTagline(e.target.value)}
             className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
+          />
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-4">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">Store Logo &amp; Banner</h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Upload an image from your device or click a live camera photo for your storefront.
+            </p>
+          </div>
+          <ImageUploadCameraField
+            inputId="st-logo-url"
+            label="Store Logo"
+            helperText="Square logo shown on your storefront header"
+            value={logoUrl}
+            onChange={setLogoUrl}
+            folder="logos"
+            ownerSlug={shop.slug}
+            shape="square"
+          />
+          <ImageUploadCameraField
+            inputId="st-banner-url"
+            label="Store Banner / Cover Photo"
+            helperText="Wide cover photo shown at the top of your storefront"
+            value={bannerUrl}
+            onChange={setBannerUrl}
+            folder="heroes"
+            ownerSlug={shop.slug}
+            shape="banner"
           />
         </div>
 

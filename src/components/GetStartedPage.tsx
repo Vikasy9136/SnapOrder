@@ -49,6 +49,7 @@ import {
 } from '../utils/subscriptions';
 import { buildWaMeUrl } from '../utils/whatsapp';
 import { SnapOrderLogo } from './SnapOrderLogo';
+import { ImageUploadCameraField } from './ImageUploadCameraField';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 
 export interface CompleteOnboardingPayload {
@@ -139,6 +140,8 @@ export const GetStartedPage: React.FC<GetStartedPageProps> = ({
     inferCategoryFromThemeId(initialThemeId)
   );
   const [preferredThemeId, setPreferredThemeId] = useState<string | undefined>(initialThemeId);
+  const [logoUrl, setLogoUrl] = useState('');
+  const [bannerUrl, setBannerUrl] = useState('');
   const [consentAccepted, setConsentAccepted] = useState(false);
   const [referralCode, setReferralCode] = useState(() =>
     normalizeReferralCode(initialReferralCode || '')
@@ -271,11 +274,20 @@ export const GetStartedPage: React.FC<GetStartedPageProps> = ({
     setSubmitting(true);
 
     try {
-      const newShop = buildNewShopRecord({
+      const baseNewShop = buildNewShopRecord({
         input: { ...input, shopSlug: validation.slug },
         selectedPlan: trialPlan,
         billingCycle,
       });
+      const newShop: Shop = {
+        ...baseNewShop,
+        heroImageUrl: bannerUrl.trim() || undefined,
+        themeConfig: {
+          ...(baseNewShop.themeConfig || {}),
+          logoUrl: logoUrl.trim() || undefined,
+          bannerUrl: bannerUrl.trim() || undefined,
+        },
+      };
 
       const cleanRef = normalizeReferralCode(referralCode);
       const res = await onCompleteOnboarding({
@@ -873,6 +885,37 @@ export const GetStartedPage: React.FC<GetStartedPageProps> = ({
                 </div>
               )}
 
+              <div className="rounded-2xl border border-[#E5E7EB] bg-[#F9FAFB]/80 p-4 space-y-3.5">
+                <div>
+                  <div className="text-xs font-bold text-[#111827]">
+                    Store Logo &amp; Banner <span className="font-normal text-[#6B7280]">(Optional)</span>
+                  </div>
+                  <p className="text-[11px] text-[#6B7280] mt-0.5">
+                    Upload a photo or click a live camera picture now — or add them anytime later.
+                  </p>
+                </div>
+                <ImageUploadCameraField
+                  inputId="onb-logo-url"
+                  label="Store Logo"
+                  value={logoUrl}
+                  onChange={setLogoUrl}
+                  folder="logos"
+                  ownerSlug={shopSlug || shopName || 'new-store'}
+                  shape="square"
+                  compact
+                />
+                <ImageUploadCameraField
+                  inputId="onb-banner-url"
+                  label="Store Banner / Cover Photo"
+                  value={bannerUrl}
+                  onChange={setBannerUrl}
+                  folder="heroes"
+                  ownerSlug={shopSlug || shopName || 'new-store'}
+                  shape="banner"
+                  compact
+                />
+              </div>
+
               <div className="pt-1">
                 <label className="flex items-start gap-2.5 text-xs text-[#4B5563] cursor-pointer">
                   <input
@@ -936,27 +979,45 @@ export const GetStartedPage: React.FC<GetStartedPageProps> = ({
           <aside className="lg:col-span-5 space-y-5 lg:sticky lg:top-24">
             <div className="bg-white rounded-3xl border border-[#E5E7EB] shadow-lg overflow-hidden">
               <div
-                className="p-5 text-white space-y-3"
+                className="relative p-5 text-white space-y-3 overflow-hidden"
                 style={{
                   background: `linear-gradient(135deg, ${assignedTheme.primaryColor} 0%, ${assignedTheme.accentColor} 100%)`,
                 }}
               >
-                <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-white/90">
+                {bannerUrl && (
+                  <img
+                    src={bannerUrl}
+                    alt={`${shopName.trim() || 'Store'} banner preview`}
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 w-full h-full object-cover opacity-40"
+                  />
+                )}
+                <div className="relative z-10 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-white/90">
                   <span className="inline-flex items-center gap-1.5">
                     <Palette className="w-3.5 h-3.5" aria-hidden="true" />
                     Auto-Assigned Theme
                   </span>
                   <span>{assignedTheme.cardStyle} layout</span>
                 </div>
-                <div>
-                  <div className="text-lg font-extrabold tracking-tight">
-                    {shopName.trim() || 'Your Store Name'}
-                  </div>
-                  <div className="text-xs text-white/90 mt-0.5 font-mono">
-                    /{shopSlug || 'your-store-slug'}
+                <div className="relative z-10 flex items-center gap-3">
+                  {logoUrl && (
+                    <img
+                      src={logoUrl}
+                      alt={`${shopName.trim() || 'Store'} logo preview`}
+                      referrerPolicy="no-referrer"
+                      className="w-11 h-11 rounded-xl object-cover bg-white border border-white/50 shrink-0 shadow-sm"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-lg font-extrabold tracking-tight truncate">
+                      {shopName.trim() || 'Your Store Name'}
+                    </div>
+                    <div className="text-xs text-white/90 mt-0.5 font-mono truncate">
+                      /{shopSlug || 'your-store-slug'}
+                    </div>
                   </div>
                 </div>
-                <div className="rounded-xl bg-white/95 text-[#111827] px-3 py-2 flex items-center justify-between text-xs shadow-sm">
+                <div className="relative z-10 rounded-xl bg-white/95 text-[#111827] px-3 py-2 flex items-center justify-between text-xs shadow-sm">
                   <span className="inline-flex items-center gap-1.5 font-semibold">
                     <Store className="w-3.5 h-3.5" style={{ color: assignedTheme.primaryColor }} />
                     {assignedTheme.name}

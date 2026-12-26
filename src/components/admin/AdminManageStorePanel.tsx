@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BarChart3,
@@ -15,9 +15,9 @@ import {
   Tag,
   Trash2,
   TrendingUp,
-  Upload,
 } from 'lucide-react';
 import { SearchableSelect } from '../SearchableSelect';
+import { ImageUploadCameraField } from '../ImageUploadCameraField';
 import type {
   BannerPlacement,
   BannerStyle,
@@ -37,7 +37,6 @@ import {
   saveStoreBanner,
   upsertStoreOfferAdmin,
 } from '../../services/adminStoreService';
-import { uploadStoreProductImage } from '../../services/productImageService';
 import {
   computeStorePerformance,
   formatOfferBadge,
@@ -115,8 +114,6 @@ export const AdminManageStorePanel: React.FC<AdminManageStorePanelProps> = ({
   const [bannerCtaLink, setBannerCtaLink] = useState('');
   const [bannerPlacement, setBannerPlacement] = useState<BannerPlacement>('top');
   const [bannerSaving, setBannerSaving] = useState(false);
-  const [bannerUploading, setBannerUploading] = useState(false);
-  const bannerFileRef = useRef<HTMLInputElement | null>(null);
 
   // Dynamic theme state
   const resolved = useMemo(() => resolveShopTheme(shop), [shop]);
@@ -129,9 +126,6 @@ export const AdminManageStorePanel: React.FC<AdminManageStorePanelProps> = ({
   );
   const [logoUrl, setLogoUrl] = useState(shop.themeConfig?.logoUrl || '');
   const [themeSaving, setThemeSaving] = useState(false);
-  const [themeUploading, setThemeUploading] = useState<'logo' | 'cover' | null>(null);
-  const logoFileRef = useRef<HTMLInputElement | null>(null);
-  const coverFileRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -305,24 +299,6 @@ export const AdminManageStorePanel: React.FC<AdminManageStorePanelProps> = ({
     setBannerPlacement('top');
   };
 
-  const handleUploadBannerImage = async (file: File) => {
-    setBannerUploading(true);
-    try {
-      const uploaded = await uploadStoreProductImage({
-        file,
-        storeId: shop.id,
-        storeSlug: shop.slug,
-        productName: bannerHeadline.trim() || 'store-banner',
-      });
-      setBannerImageUrl(uploaded.url);
-      onNotify?.('Banner image uploaded', undefined, 'success');
-    } catch (err) {
-      onNotify?.('Upload failed', err instanceof Error ? err.message : 'Try a smaller image.', 'error');
-    } finally {
-      setBannerUploading(false);
-    }
-  };
-
   const handleSaveBanner = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bannerHeadline.trim()) return;
@@ -377,25 +353,6 @@ export const AdminManageStorePanel: React.FC<AdminManageStorePanelProps> = ({
   };
 
   /* ---------------- Theme Handlers ---------------- */
-  const handleUploadThemeAsset = async (kind: 'logo' | 'cover', file: File) => {
-    setThemeUploading(kind);
-    try {
-      const uploaded = await uploadStoreProductImage({
-        file,
-        storeId: shop.id,
-        storeSlug: shop.slug,
-        productName: `theme-${kind}`,
-      });
-      if (kind === 'logo') setLogoUrl(uploaded.url);
-      else setBannerUrl(uploaded.url);
-      onNotify?.(`${kind === 'logo' ? 'Logo' : 'Cover'} uploaded`, 'Click Save Theme to publish.', 'success');
-    } catch (err) {
-      onNotify?.('Upload failed', err instanceof Error ? err.message : 'Try a smaller image.', 'error');
-    } finally {
-      setThemeUploading(null);
-    }
-  };
-
   const handleSaveTheme = () => {
     if (bannerUrl.trim() && !isSafeHttpOrRelativeUrl(bannerUrl)) {
       onNotify?.('Invalid cover URL', 'Use a valid https:// or /path image URL.', 'error');
@@ -993,38 +950,17 @@ export const AdminManageStorePanel: React.FC<AdminManageStorePanelProps> = ({
                 <option value="middle">Middle of Catalog</option>
               </select>
             </div>
-            <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-slate-600 block">Banner Image (optional)</label>
-              <div className="flex gap-2">
-                <input
-                  type="url"
-                  value={bannerImageUrl}
-                  onChange={(e) => setBannerImageUrl(e.target.value)}
-                  placeholder="https://..."
-                  className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs focus:outline-none focus:border-[#FF6B00]"
-                />
-                <input
-                  ref={bannerFileRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void handleUploadBannerImage(f);
-                    e.target.value = '';
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => bannerFileRef.current?.click()}
-                  disabled={bannerUploading}
-                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
-                >
-                  {bannerUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                  Upload
-                </button>
-              </div>
-            </div>
+            <ImageUploadCameraField
+              label="Banner Image (optional)"
+              helperText="Upload from device or capture a live photo"
+              value={bannerImageUrl}
+              onChange={setBannerImageUrl}
+              folder="campaigns"
+              ownerSlug={shop.slug}
+              shape="banner"
+              compact
+              onUploadSuccess={() => onNotify?.('Banner image ready', 'Click Publish/Update Banner to save.', 'success')}
+            />
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-[11px] font-semibold text-slate-600 block mb-1">CTA Text</label>
@@ -1233,71 +1169,29 @@ export const AdminManageStorePanel: React.FC<AdminManageStorePanelProps> = ({
               />
             </div>
 
-            <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-slate-600 block">Store Logo URL / Upload</label>
-              <div className="flex gap-2">
-                <input
-                  type="url"
-                  value={logoUrl}
-                  onChange={(e) => setLogoUrl(e.target.value)}
-                  placeholder="https://..."
-                  className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs"
-                />
-                <input
-                  ref={logoFileRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void handleUploadThemeAsset('logo', f);
-                    e.target.value = '';
-                  }}
-                />
-                <button
-                  type="button"
-                  disabled={themeUploading === 'logo'}
-                  onClick={() => logoFileRef.current?.click()}
-                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 cursor-pointer shrink-0"
-                >
-                  {themeUploading === 'logo' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                  Upload
-                </button>
-              </div>
-            </div>
+            <ImageUploadCameraField
+              label="Store Logo"
+              helperText="Click Save & Publish Theme Live to apply"
+              value={logoUrl}
+              onChange={setLogoUrl}
+              folder="logos"
+              ownerSlug={shop.slug}
+              shape="square"
+              compact
+              onUploadSuccess={() => onNotify?.('Logo ready', 'Click Save & Publish Theme Live to publish.', 'success')}
+            />
 
-            <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-slate-600 block">Cover / Hero Image URL / Upload</label>
-              <div className="flex gap-2">
-                <input
-                  type="url"
-                  value={bannerUrl}
-                  onChange={(e) => setBannerUrl(e.target.value)}
-                  placeholder="https://..."
-                  className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs"
-                />
-                <input
-                  ref={coverFileRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void handleUploadThemeAsset('cover', f);
-                    e.target.value = '';
-                  }}
-                />
-                <button
-                  type="button"
-                  disabled={themeUploading === 'cover'}
-                  onClick={() => coverFileRef.current?.click()}
-                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 cursor-pointer shrink-0"
-                >
-                  {themeUploading === 'cover' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                  Upload
-                </button>
-              </div>
-            </div>
+            <ImageUploadCameraField
+              label="Cover / Hero Image"
+              helperText="Wide banner photo behind store header"
+              value={bannerUrl}
+              onChange={setBannerUrl}
+              folder="heroes"
+              ownerSlug={shop.slug}
+              shape="banner"
+              compact
+              onUploadSuccess={() => onNotify?.('Cover ready', 'Click Save & Publish Theme Live to publish.', 'success')}
+            />
 
             <button
               type="button"

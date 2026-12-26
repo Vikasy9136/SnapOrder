@@ -43,6 +43,7 @@ import {
   X,
 } from 'lucide-react';
 import { SearchableSelect } from './SearchableSelect';
+import { ImageUploadCameraField } from './ImageUploadCameraField';
 import {
   getDefaultThemeForBusinessType,
   THEME_TEMPLATES,
@@ -264,6 +265,7 @@ interface ShopFormState {
   themeColor: string;
   accentColor: string;
   bannerUrl: string;
+  logoUrl: string;
   bannerHeadline: string;
   cardStyle: ThemeCardStyle;
   tableCount: number;
@@ -291,6 +293,7 @@ const EMPTY_FORM: ShopFormState = {
   themeColor: '#0C831F',
   accentColor: '#16A34A',
   bannerUrl: '',
+  logoUrl: '',
   bannerHeadline: '',
   cardStyle: 'grid',
   tableCount: 0,
@@ -530,6 +533,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       themeColor: resolvedTheme.primaryColor,
       accentColor: resolvedTheme.accentColor,
       bannerUrl: shop.themeConfig?.bannerUrl || shop.heroImageUrl || '',
+      logoUrl: shop.themeConfig?.logoUrl || '',
       bannerHeadline: shop.themeConfig?.bannerHeadline || '',
       cardStyle: resolvedTheme.cardStyle,
       tableCount: shop.tableCount,
@@ -692,11 +696,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         pincode: form.pincode.trim() || existingShop.pincode,
         themeColor: form.themeColor,
         themeId: form.themeId,
-        heroImageUrl: form.bannerUrl.trim() || existingShop.heroImageUrl,
+        heroImageUrl: form.bannerUrl.trim() || undefined,
         themeConfig: {
+          ...(existingShop.themeConfig || {}),
           primaryColor: form.themeColor,
           accentColor: form.accentColor,
           bannerUrl: form.bannerUrl.trim() || undefined,
+          logoUrl: form.logoUrl.trim() || undefined,
           bannerHeadline: form.bannerHeadline.trim() || undefined,
           cardStyle: form.cardStyle,
         },
@@ -752,6 +758,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         primaryColor: form.themeColor,
         accentColor: form.accentColor,
         bannerUrl: form.bannerUrl.trim() || undefined,
+        logoUrl: form.logoUrl.trim() || undefined,
         bannerHeadline: form.bannerHeadline.trim() || undefined,
         cardStyle: form.cardStyle,
       },
@@ -2280,20 +2287,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   })}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label htmlFor="shop-banner-url" className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Custom Banner URL
-                    </label>
-                    <input
-                      id="shop-banner-url"
-                      type="text"
-                      value={form.bannerUrl}
-                      onChange={(e) => setForm((p) => ({ ...p, bannerUrl: e.target.value }))}
-                      placeholder="https://... or /images/hero.jpg"
-                      className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-mono focus:outline-none focus:border-[#FF6B00]"
-                    />
-                  </div>
+                <div className="grid grid-cols-1 gap-3">
+                  <ImageUploadCameraField
+                    inputId="shop-logo-url"
+                    label="Store Logo"
+                    helperText="Square logo shown on storefront header & preview"
+                    value={form.logoUrl}
+                    onChange={(nextUrl) => setForm((p) => ({ ...p, logoUrl: nextUrl }))}
+                    folder="logos"
+                    ownerSlug={form.slug || form.name || 'new-store'}
+                    shape="square"
+                    compact
+                  />
+                  <ImageUploadCameraField
+                    inputId="shop-banner-url"
+                    label="Store Banner / Hero Image"
+                    helperText="Wide cover photo for the top of the storefront"
+                    value={form.bannerUrl}
+                    onChange={(nextUrl) => setForm((p) => ({ ...p, bannerUrl: nextUrl }))}
+                    folder="heroes"
+                    ownerSlug={form.slug || form.name || 'new-store'}
+                    shape="banner"
+                    compact
+                  />
                   <div>
                     <label htmlFor="shop-banner-headline" className="block text-[11px] font-semibold text-slate-600 mb-1">
                       Banner Headline
@@ -2317,10 +2333,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     businessType: form.businessType,
                     themeColor: form.themeColor,
                     themeId: form.themeId,
+                    heroImageUrl: form.bannerUrl.trim() || undefined,
                     themeConfig: {
                       primaryColor: form.themeColor,
                       accentColor: form.accentColor,
                       bannerUrl: form.bannerUrl.trim() || undefined,
+                      logoUrl: form.logoUrl.trim() || undefined,
                       bannerHeadline: form.bannerHeadline.trim() || undefined,
                       cardStyle: form.cardStyle,
                     },

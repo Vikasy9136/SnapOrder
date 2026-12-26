@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, LayoutGrid, List, Palette, Save } from 'lucide-react';
 import { SearchableSelect } from '../SearchableSelect';
+import { ImageUploadCameraField } from '../ImageUploadCameraField';
 import {
   getThemesByCategory,
   THEME_CATEGORY_LABELS,
@@ -41,6 +42,7 @@ export const AdminThemesTab: React.FC<AdminThemesTabProps> = ({ shops, onUpdateS
   const [primaryColor, setPrimaryColor] = useState<string>('#0C831F');
   const [accentColor, setAccentColor] = useState<string>('#16A34A');
   const [bannerUrl, setBannerUrl] = useState<string>('');
+  const [logoUrl, setLogoUrl] = useState<string>('');
   const [bannerHeadline, setBannerHeadline] = useState<string>('');
   const [cardStyle, setCardStyle] = useState<ThemeCardStyle>('grid');
 
@@ -52,6 +54,7 @@ export const AdminThemesTab: React.FC<AdminThemesTabProps> = ({ shops, onUpdateS
     setPrimaryColor(resolved.primaryColor);
     setAccentColor(resolved.accentColor);
     setBannerUrl(selectedShop.themeConfig?.bannerUrl || selectedShop.heroImageUrl || '');
+    setLogoUrl(selectedShop.themeConfig?.logoUrl || '');
     setBannerHeadline(selectedShop.themeConfig?.bannerHeadline || '');
     setCardStyle(resolved.cardStyle);
     setSavedNotice('');
@@ -64,17 +67,19 @@ export const AdminThemesTab: React.FC<AdminThemesTabProps> = ({ shops, onUpdateS
       resolveShopTheme({
         businessType: selectedShop?.businessType || 'retail',
         themeColor: primaryColor,
-        heroImageUrl: selectedShop?.heroImageUrl,
+        heroImageUrl: bannerUrl.trim() || undefined,
         themeId,
         themeConfig: {
+          ...(selectedShop?.themeConfig || {}),
           primaryColor,
           accentColor,
           bannerUrl: bannerUrl.trim() || undefined,
+          logoUrl: logoUrl.trim() || undefined,
           bannerHeadline: bannerHeadline.trim() || undefined,
           cardStyle,
         },
       }),
-    [selectedShop, themeId, primaryColor, accentColor, bannerUrl, bannerHeadline, cardStyle]
+    [selectedShop, themeId, primaryColor, accentColor, bannerUrl, logoUrl, bannerHeadline, cardStyle]
   );
 
   const applyTemplate = (tpl: StoreThemeTemplate) => {
@@ -91,11 +96,13 @@ export const AdminThemesTab: React.FC<AdminThemesTabProps> = ({ shops, onUpdateS
       ...selectedShop,
       themeColor: primaryColor,
       themeId,
-      heroImageUrl: bannerUrl.trim() || selectedShop.heroImageUrl,
+      heroImageUrl: bannerUrl.trim() || undefined,
       themeConfig: {
+        ...(selectedShop.themeConfig || {}),
         primaryColor,
         accentColor,
         bannerUrl: bannerUrl.trim() || undefined,
+        logoUrl: logoUrl.trim() || undefined,
         bannerHeadline: bannerHeadline.trim() || undefined,
         cardStyle,
       },
@@ -342,20 +349,27 @@ export const AdminThemesTab: React.FC<AdminThemesTabProps> = ({ shops, onUpdateS
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="override-banner-url" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Custom Banner Image URL
-                </label>
-                <input
-                  id="override-banner-url"
-                  type="text"
-                  value={bannerUrl}
-                  onChange={(e) => setBannerUrl(e.target.value)}
-                  placeholder="https://... or /images/hero.jpg"
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono focus:outline-none focus:border-[#FF6B00]"
-                />
-              </div>
+            <div className="space-y-4">
+              <ImageUploadCameraField
+                inputId="override-logo-url"
+                label="Store Logo"
+                helperText="Upload a logo or click a live camera photo"
+                value={logoUrl}
+                onChange={setLogoUrl}
+                folder="logos"
+                ownerSlug={selectedShop?.slug || 'store'}
+                shape="square"
+              />
+              <ImageUploadCameraField
+                inputId="override-banner-url"
+                label="Custom Banner Image"
+                helperText="Wide cover photo shown at the top of the storefront"
+                value={bannerUrl}
+                onChange={setBannerUrl}
+                folder="heroes"
+                ownerSlug={selectedShop?.slug || 'store'}
+                shape="banner"
+              />
               <div>
                 <label htmlFor="override-banner-headline" className="block text-xs font-semibold text-slate-700 mb-1">
                   Banner Headline Override

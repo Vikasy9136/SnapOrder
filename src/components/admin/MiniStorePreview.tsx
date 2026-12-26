@@ -49,13 +49,22 @@ export const MiniStorePreview: React.FC<MiniStorePreviewProps> = ({
         style={{ backgroundColor: theme.surfaceColor }}
       >
         <div className="flex items-center gap-1.5 min-w-0">
-          <span
-            className={`w-5 h-5 ${radiusBtn} flex items-center justify-center text-white text-[10px] font-bold shrink-0`}
-            style={{ backgroundColor: theme.primaryColor }}
-            aria-hidden="true"
-          >
-            {displayName.slice(0, 1).toUpperCase()}
-          </span>
+          {theme.logoUrl ? (
+            <img
+              src={theme.logoUrl}
+              alt={`${displayName} logo`}
+              referrerPolicy="no-referrer"
+              className={`w-5 h-5 ${radiusBtn} object-cover bg-white border border-black/10 shrink-0`}
+            />
+          ) : (
+            <span
+              className={`w-5 h-5 ${radiusBtn} flex items-center justify-center text-white text-[10px] font-bold shrink-0`}
+              style={{ backgroundColor: theme.primaryColor }}
+              aria-hidden="true"
+            >
+              {displayName.slice(0, 1).toUpperCase()}
+            </span>
+          )}
           <span className="text-[11px] font-bold truncate">{displayName}</span>
         </div>
         <span

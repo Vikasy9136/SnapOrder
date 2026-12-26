@@ -247,7 +247,7 @@ export interface CreateResellerResult {
 
 const CREATE_RESELLER_FN = normalizeEdgeFunctionSlug(
   (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_CREATE_RESELLER_FN,
-  'create-reseller'
+  'clever-function'
 );
 
 export function removeSalesAgentLocal(agentId: string): void {

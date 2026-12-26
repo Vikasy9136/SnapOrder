@@ -3,7 +3,7 @@ import { normalizeEdgeFunctionSlug } from '../utils/edgeFunction';
 
 const ADMIN_DELETE_FN = normalizeEdgeFunctionSlug(
   (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_ADMIN_DELETE_USER_FN,
-  'admin-delete-user'
+  'clever-responder'
 );
 
 export interface AdminPermanentDeleteResult {

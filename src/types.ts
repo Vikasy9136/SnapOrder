@@ -147,6 +147,14 @@ export interface LoyaltySettings {
   pointValueInr: number;
   minPointsToRedeem: number;
   maxRedeemPercent: number;
+  /** Minimum order subtotal (₹) required to earn loyalty points (0 = all orders) */
+  minOrderToEarn?: number;
+  /** Minimum order subtotal (₹) required to redeem loyalty points (0 = all orders) */
+  minOrderToRedeem?: number;
+  /** Optional flat cap (₹) on loyalty discount per order (0 = no flat cap; combined with maxRedeemPercent) */
+  maxRedeemInrPerOrder?: number;
+  /** Optional max points a customer can earn on a single order (0 = unlimited) */
+  maxPointsPerOrder?: number;
 }
 
 export type QRPatternStyle = 'square' | 'rounded' | 'dots' | 'diamond';

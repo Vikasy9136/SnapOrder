@@ -66,7 +66,7 @@ const PUBLIC_CAMPAIGN_SELECT =
 const PUBLIC_OFFER_SELECT =
   'id, shop_id, template_type, title, discount_percent, promo_code, message_body, is_active';
 const PUBLIC_SHOP_SELECT =
-  'id, owner_id, slug, name, tagline, business_type, theme_color, theme_id, theme_config, hero_image_url, owner_email, owner_phone, phone_whatsapp, upi_id, address, area, city, pincode, latitude, longitude, delivery_radius_km, must_change_password, is_open, operating_hours, is_temporarily_closed, closure_start_date, closure_end_date, closure_reason, reopen_time_note, busy_mode_extra_mins, status, plan, plan_id, plan_expires_at, enable_table_ordering, table_count, table_labels, soundbox_enabled, soundbox_language, qr_design, approval_status, onboarded_by_agent_id, is_banned, ban_reason, rejection_reason, approved_at, avg_rating, review_count, created_at, delivery_settings(*), loyalty_settings(enabled, points_per_100, point_value_inr, min_points_to_redeem, max_redeem_percent)';
+  'id, owner_id, slug, name, tagline, business_type, theme_color, theme_id, theme_config, hero_image_url, owner_email, owner_phone, phone_whatsapp, upi_id, address, area, city, pincode, latitude, longitude, delivery_radius_km, must_change_password, is_open, operating_hours, is_temporarily_closed, closure_start_date, closure_end_date, closure_reason, reopen_time_note, busy_mode_extra_mins, status, plan, plan_id, plan_expires_at, enable_table_ordering, table_count, table_labels, soundbox_enabled, soundbox_language, qr_design, approval_status, onboarded_by_agent_id, is_banned, ban_reason, rejection_reason, approved_at, avg_rating, review_count, created_at, delivery_settings(*), loyalty_settings(*)';
 
 function isMissingOptionalShopColumnError(error: { code?: string; message?: string } | null): boolean {
   if (!error) return false;
@@ -106,7 +106,11 @@ function isMissingOptionalShopColumnError(error: { code?: string; message?: stri
       msg.includes('base_delivery_fee') ||
       msg.includes('per_km_charge') ||
       msg.includes('base_included_km') ||
-      msg.includes('max_delivery_km'))
+      msg.includes('max_delivery_km') ||
+      msg.includes('min_order_to_earn') ||
+      msg.includes('min_order_to_redeem') ||
+      msg.includes('max_redeem_inr_per_order') ||
+      msg.includes('max_points_per_order'))
   );
 }
 
@@ -148,6 +152,10 @@ const DEFAULT_LOYALTY_SETTINGS: LoyaltySettings = {
   pointValueInr: 1,
   minPointsToRedeem: 20,
   maxRedeemPercent: 25,
+  minOrderToEarn: 0,
+  minOrderToRedeem: 0,
+  maxRedeemInrPerOrder: 0,
+  maxPointsPerOrder: 0,
 };
 
 /* ------------------ Safe Row Mappers (snake_case <-> camelCase) ------------------ */
@@ -202,7 +210,7 @@ export function mapLoyaltySettingsRow(row?: Row | null): LoyaltySettings {
   if (!row) return { ...DEFAULT_LOYALTY_SETTINGS };
   return {
     enabled: typeof row.enabled === 'boolean' ? row.enabled : DEFAULT_LOYALTY_SETTINGS.enabled,
-    pointsPer100: toNum(row.points_per_100, DEFAULT_LOYALTY_SETTINGS.pointsPer100),
+    pointsPer100: Math.max(0, toNum(row.points_per_100, DEFAULT_LOYALTY_SETTINGS.pointsPer100)),
     pointValueInr: Math.max(0.01, toNum(row.point_value_inr, DEFAULT_LOYALTY_SETTINGS.pointValueInr)),
     minPointsToRedeem: Math.max(
       0,
@@ -210,8 +218,12 @@ export function mapLoyaltySettingsRow(row?: Row | null): LoyaltySettings {
     ),
     maxRedeemPercent: Math.min(
       100,
-      Math.max(1, Math.floor(toNum(row.max_redeem_percent, DEFAULT_LOYALTY_SETTINGS.maxRedeemPercent)))
+      Math.max(0, Math.floor(toNum(row.max_redeem_percent, DEFAULT_LOYALTY_SETTINGS.maxRedeemPercent)))
     ),
+    minOrderToEarn: Math.max(0, toNum(row.min_order_to_earn, 0)),
+    minOrderToRedeem: Math.max(0, toNum(row.min_order_to_redeem, 0)),
+    maxRedeemInrPerOrder: Math.max(0, toNum(row.max_redeem_inr_per_order, 0)),
+    maxPointsPerOrder: Math.max(0, Math.floor(toNum(row.max_points_per_order, 0))),
   };
 }
 
@@ -935,7 +947,14 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
   if (productsError) throw new Error(productsError.message);
 
   const authoritativeProducts = (productsData || []).map((r) => mapProductRow(r as Row));
-  const availablePoints = loyaltyRes.data ? toNum((loyaltyRes.data as Row).points_balance, 0) : 0;
+  let availablePoints = loyaltyRes.data ? toNum((loyaltyRes.data as Row).points_balance, 0) : 0;
+  // Anonymous shoppers cannot SELECT loyalty_accounts directly under RLS; use the narrow RPC.
+  if (availablePoints <= 0 && input.requestedRedeemPoints > 0) {
+    const rpcAccount = await fetchCustomerLoyaltyBalanceInSupabase(input.shopId, normPhone);
+    if (rpcAccount) {
+      availablePoints = Math.max(0, rpcAccount.pointsBalance);
+    }
+  }
   const activeTodayAhead =
     !todayQueueRes.error && typeof todayQueueRes.count === 'number'
       ? todayQueueRes.count
@@ -1618,20 +1637,62 @@ export async function updateDeliverySettingsInSupabase(
   if (error) throw new Error(error.message);
 }
 
+export async function fetchCustomerLoyaltyBalanceInSupabase(
+  shopId: string,
+  phone: string
+): Promise<LoyaltyAccount | null> {
+  if (!isSupabaseConfigured || !supabase || !isUuid(shopId)) return null;
+  const normPhone = normalizePhone(phone);
+  if (normPhone.length < 10) return null;
+  try {
+    const { data, error } = await supabase.rpc('get_customer_loyalty_balance', {
+      p_shop_id: shopId,
+      p_phone: normPhone,
+    });
+    if (!error && Array.isArray(data) && data.length > 0) {
+      return mapLoyaltyAccountRow(data[0] as Row);
+    }
+    // Fallback direct lookup when running as authenticated owner/admin before migration runs
+    const fallbackRes = await supabase
+      .from('loyalty_accounts')
+      .select('*')
+      .eq('shop_id', shopId)
+      .eq('customer_phone', normPhone)
+      .maybeSingle();
+    if (!fallbackRes.error && fallbackRes.data) {
+      return mapLoyaltyAccountRow(fallbackRes.data as Row);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function updateLoyaltySettingsInSupabase(
   shopId: string,
   settings: LoyaltySettings
 ): Promise<void> {
   if (!isSupabaseConfigured || !supabase) return;
-  const { error } = await supabase.from('loyalty_settings').upsert({
+  const baseRow = {
     shop_id: shopId,
-    enabled: settings.enabled,
-    points_per_100: settings.pointsPer100,
-    point_value_inr: settings.pointValueInr,
-    min_points_to_redeem: settings.minPointsToRedeem,
-    max_redeem_percent: settings.maxRedeemPercent,
+    enabled: Boolean(settings.enabled),
+    points_per_100: Math.max(0, Number(settings.pointsPer100) || 0),
+    point_value_inr: Math.max(0.01, Number(settings.pointValueInr) || 1),
+    min_points_to_redeem: Math.max(0, Math.floor(Number(settings.minPointsToRedeem) || 0)),
+    max_redeem_percent: Math.min(100, Math.max(0, Math.floor(Number(settings.maxRedeemPercent) || 0))),
     updated_at: new Date().toISOString(),
-  });
+  };
+  const extendedRow = {
+    ...baseRow,
+    min_order_to_earn: Math.max(0, Number(settings.minOrderToEarn) || 0),
+    min_order_to_redeem: Math.max(0, Number(settings.minOrderToRedeem) || 0),
+    max_redeem_inr_per_order: Math.max(0, Number(settings.maxRedeemInrPerOrder) || 0),
+    max_points_per_order: Math.max(0, Math.floor(Number(settings.maxPointsPerOrder) || 0)),
+  };
+  let { error } = await supabase.from('loyalty_settings').upsert(extendedRow);
+  if (error && isMissingOptionalShopColumnError(error)) {
+    ({ error } = await supabase.from('loyalty_settings').upsert(baseRow));
+  }
   if (error) throw new Error(error.message);
 }
 

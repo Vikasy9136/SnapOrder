@@ -30,6 +30,12 @@ export interface LoyaltyCalculation {
   discountInr: number;
   pointsToEarn: number;
   finalPayable: number;
+  /** Effective max ₹ discount cap on this order after combining % and flat ₹ limits */
+  maxDiscountCapInr?: number;
+  /** Human-readable reason if customer cannot redeem on this order */
+  redeemBlockedReason?: string;
+  /** Human-readable reason if customer cannot earn points on this order */
+  earnBlockedReason?: string;
 }
 
 export interface DailySalesPoint {
@@ -440,6 +446,25 @@ export function calculateDelivery(
   };
 }
 
+export function formatLoyaltyRuleSummary(settings: LoyaltySettings): string {
+  if (!settings.enabled) return 'Loyalty paused';
+  const parts: string[] = [];
+  const capPct = Math.min(100, Math.max(0, Number(settings.maxRedeemPercent || 0)));
+  const flatCap = Math.max(0, Number(settings.maxRedeemInrPerOrder || 0));
+  if (capPct > 0 && flatCap > 0) {
+    parts.push(`Up to ${capPct}% (max ${formatINR(flatCap)}) off per order`);
+  } else if (flatCap > 0) {
+    parts.push(`Up to ${formatINR(flatCap)} off per order`);
+  } else if (capPct > 0) {
+    parts.push(`Up to ${capPct}% off per order`);
+  }
+  const minRedeem = Math.max(0, Number(settings.minOrderToRedeem || 0));
+  if (minRedeem > 0) {
+    parts.push(`on orders ${formatINR(minRedeem)}+`);
+  }
+  return parts.join(' ');
+}
+
 export function calculateLoyalty(
   subtotal: number,
   deliveryFee: number,
@@ -447,9 +472,17 @@ export function calculateLoyalty(
   requestedRedeemPoints: number,
   settings: LoyaltySettings
 ): LoyaltyCalculation {
-  const safeSubtotal = Math.max(0, subtotal);
-  const safeDelivery = Math.max(0, deliveryFee);
-  const safeBalance = Math.max(0, Math.floor(availablePoints));
+  const safeSubtotal = Math.max(0, Number.isFinite(subtotal) ? subtotal : 0);
+  const safeDelivery = Math.max(0, Number.isFinite(deliveryFee) ? deliveryFee : 0);
+  const safeBalance = Math.max(0, Math.floor(Number.isFinite(availablePoints) ? availablePoints : 0));
+  const safePointValue = Math.max(0.01, Number(settings.pointValueInr) || 1);
+  const safePointsPer100 = Math.max(0, Number(settings.pointsPer100) || 0);
+  const safeMinPts = Math.max(0, Math.floor(Number(settings.minPointsToRedeem) || 0));
+  const safeMaxPct = Math.min(100, Math.max(0, Number(settings.maxRedeemPercent) || 0));
+  const minOrderToEarn = Math.max(0, Number(settings.minOrderToEarn) || 0);
+  const minOrderToRedeem = Math.max(0, Number(settings.minOrderToRedeem) || 0);
+  const maxRedeemInrPerOrder = Math.max(0, Number(settings.maxRedeemInrPerOrder) || 0);
+  const maxPointsPerOrder = Math.max(0, Math.floor(Number(settings.maxPointsPerOrder) || 0));
 
   if (!settings.enabled || safeSubtotal <= 0) {
     return {
@@ -458,23 +491,63 @@ export function calculateLoyalty(
       discountInr: 0,
       pointsToEarn: 0,
       finalPayable: safeSubtotal + safeDelivery,
+      maxDiscountCapInr: 0,
     };
   }
 
-  const maxDiscountInr = (safeSubtotal * Math.min(100, Math.max(0, settings.maxRedeemPercent))) / 100;
-  const maxByOrderCap = Math.floor(maxDiscountInr / Math.max(0.01, settings.pointValueInr));
-  const rawMaxRedeemable = Math.min(safeBalance, maxByOrderCap);
-  const maxRedeemablePoints = rawMaxRedeemable >= settings.minPointsToRedeem ? rawMaxRedeemable : 0;
+  // Combine percentage cap and optional flat ₹ cap — stricter limit wins
+  const pctCapInr = (safeSubtotal * safeMaxPct) / 100;
+  const maxDiscountCapInr =
+    maxRedeemInrPerOrder > 0 ? Math.min(pctCapInr, maxRedeemInrPerOrder) : pctCapInr;
+  const maxByOrderCap = Math.floor(maxDiscountCapInr / safePointValue);
+  const meetsMinOrderToRedeem = minOrderToRedeem <= 0 || safeSubtotal >= minOrderToRedeem;
+
+  let maxRedeemablePoints = 0;
+  let redeemBlockedReason: string | undefined;
+
+  if (!meetsMinOrderToRedeem) {
+    maxRedeemablePoints = 0;
+    const more = Math.ceil(minOrderToRedeem - safeSubtotal);
+    redeemBlockedReason = `Add ${formatINR(more)} more to redeem points (min. order ${formatINR(minOrderToRedeem)}).`;
+  } else {
+    const rawMaxRedeemable = Math.min(safeBalance, maxByOrderCap);
+    if (rawMaxRedeemable >= safeMinPts && rawMaxRedeemable > 0) {
+      maxRedeemablePoints = rawMaxRedeemable;
+    } else if (safeBalance < safeMinPts) {
+      redeemBlockedReason = `Minimum ${safeMinPts} pts required to redeem (you have ${safeBalance} pts).`;
+    } else if (maxByOrderCap < safeMinPts) {
+      const requiredSubtotalForMinPts =
+        safeMaxPct > 0
+          ? Math.ceil(((safeMinPts * safePointValue) / safeMaxPct) * 100)
+          : 0;
+      redeemBlockedReason =
+        requiredSubtotalForMinPts > safeSubtotal
+          ? `Order at least ${formatINR(requiredSubtotalForMinPts)} to redeem ${safeMinPts}+ pts under this store's ${safeMaxPct}% cap.`
+          : `Store cap allows up to ${formatINR(Math.floor(maxDiscountCapInr))} off on this order.`;
+    }
+  }
 
   let redeemedPoints = 0;
   if (requestedRedeemPoints > 0 && maxRedeemablePoints > 0) {
     const clamped = Math.min(Math.floor(requestedRedeemPoints), maxRedeemablePoints);
-    redeemedPoints = clamped >= settings.minPointsToRedeem ? clamped : 0;
+    redeemedPoints = clamped >= safeMinPts ? clamped : 0;
   }
 
-  const discountInr = Math.round(redeemedPoints * settings.pointValueInr);
+  const discountInr = Math.min(safeSubtotal, Math.round(redeemedPoints * safePointValue));
   const discountedSubtotal = Math.max(0, safeSubtotal - discountInr);
-  const pointsToEarn = Math.floor((discountedSubtotal / 100) * Math.max(0, settings.pointsPer100));
+
+  let pointsToEarn = 0;
+  let earnBlockedReason: string | undefined;
+  if (safePointsPer100 > 0) {
+    if (minOrderToEarn > 0 && discountedSubtotal < minOrderToEarn) {
+      const more = Math.ceil(minOrderToEarn - discountedSubtotal);
+      earnBlockedReason = `Add ${formatINR(more)} more to earn points (min. order ${formatINR(minOrderToEarn)}).`;
+    } else {
+      const rawEarned = Math.floor((discountedSubtotal / 100) * safePointsPer100);
+      pointsToEarn = maxPointsPerOrder > 0 ? Math.min(rawEarned, maxPointsPerOrder) : rawEarned;
+    }
+  }
+
   const finalPayable = discountedSubtotal + safeDelivery;
 
   return {
@@ -483,6 +556,9 @@ export function calculateLoyalty(
     discountInr,
     pointsToEarn,
     finalPayable,
+    maxDiscountCapInr: Math.round(maxDiscountCapInr),
+    ...(redeemBlockedReason ? { redeemBlockedReason } : {}),
+    ...(earnBlockedReason ? { earnBlockedReason } : {}),
   };
 }
 

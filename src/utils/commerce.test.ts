@@ -112,6 +112,46 @@ test('dynamic km-wise delivery slabs apply slab fee, free threshold, and max ran
   assert.equal(unknown.requiresLocationForExactFee, true);
 });
 
+test('dynamic loyalty rules enforce minOrderToEarn, minOrderToRedeem, flat ₹ cap, and maxPointsPerOrder', () => {
+  const dynamicLoyalty: LoyaltySettings = {
+    enabled: true,
+    pointsPer100: 10,
+    pointValueInr: 1,
+    minPointsToRedeem: 20,
+    maxRedeemPercent: 30,
+    minOrderToEarn: 200,
+    minOrderToRedeem: 300,
+    maxRedeemInrPerOrder: 100,
+    maxPointsPerOrder: 50,
+  };
+
+  // Below both thresholds -> 0 earned, 0 redeemable, clear reasons
+  const lowOrder = calculateLoyalty(150, 0, 200, 100, dynamicLoyalty);
+  assert.equal(lowOrder.maxRedeemablePoints, 0);
+  assert.equal(lowOrder.redeemedPoints, 0);
+  assert.equal(lowOrder.pointsToEarn, 0);
+  assert.match(lowOrder.redeemBlockedReason || '', /300/);
+  assert.match(lowOrder.earnBlockedReason || '', /200/);
+
+  // At ₹400: 30% = ₹120, flat cap = ₹100 -> stricter ₹100 wins!
+  const cappedOrder = calculateLoyalty(400, 0, 250, 200, dynamicLoyalty);
+  assert.equal(cappedOrder.maxDiscountCapInr, 100);
+  assert.equal(cappedOrder.maxRedeemablePoints, 100);
+  assert.equal(cappedOrder.redeemedPoints, 100);
+  assert.equal(cappedOrder.discountInr, 100);
+  assert.equal(cappedOrder.finalPayable, 300);
+  assert.equal(cappedOrder.pointsToEarn, 30);
+
+  // At ₹1500 with no redeem: raw earn 150 pts -> capped at maxPointsPerOrder 50 pts
+  const maxEarnOrder = calculateLoyalty(1500, 0, 0, 0, dynamicLoyalty);
+  assert.equal(maxEarnOrder.pointsToEarn, 50);
+
+  // Insufficient balance below minPointsToRedeem -> helpful message
+  const lowBal = calculateLoyalty(500, 0, 10, 10, dynamicLoyalty);
+  assert.equal(lowBal.maxRedeemablePoints, 0);
+  assert.match(lowBal.redeemBlockedReason || '', /Minimum 20 pts/);
+});
+
 test('dynamic per-km delivery pricing computes base + extra km fee and respects free threshold', () => {
   const perKmSettings: DeliverySettings = {
     ...sampleDelivery,

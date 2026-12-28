@@ -46,6 +46,7 @@ import {
   calculateLoyalty,
   describeDeliveryPricingSummary,
   formatINR,
+  formatLoyaltyRuleSummary,
   getStorefrontUrl,
   normalizePhone,
 } from '../utils/commerce';
@@ -110,6 +111,10 @@ import {
 } from '../utils/adminStoreAnalytics';
 import { fetchStoreBanners } from '../services/adminStoreService';
 import { fetchPromotions, mapPromotionRow } from '../services/promotionsService';
+import {
+  fetchCustomerLoyaltyBalanceInSupabase,
+  mapLoyaltySettingsRow,
+} from '../services/api';
 import {
   filterActivePromotions,
   findApplicablePromoByCode,
@@ -343,6 +348,9 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
     () => shop.themeConfig?.promoBanners || []
   );
   const [dynamicPromotions, setDynamicPromotions] = useState<Promotion[]>([]);
+  const [liveLoyaltySettings, setLiveLoyaltySettings] = useState(() => shop.loyaltySettings);
+  const [remoteLoyaltyAccount, setRemoteLoyaltyAccount] = useState<LoyaltyAccount | null>(null);
+  const [loyaltyLookupLoading, setLoyaltyLookupLoading] = useState(false);
   const [appliedPromoCode, setAppliedPromoCode] = useState<string>(
     initialPromoCode ? initialPromoCode.toUpperCase() : ''
   );
@@ -380,6 +388,20 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
   useEffect(() => {
     reloadPromotions();
   }, [reloadPromotions]);
+
+  // Keep loyalty rules live if store owner updates them while customer is browsing
+  useEffect(() => {
+    setLiveLoyaltySettings(shop.loyaltySettings);
+  }, [shop.id, shop.loyaltySettings]);
+
+  useRealtimeTable<Record<string, unknown>>({
+    table: 'loyalty_settings',
+    channelKey: `sf-loyalty-settings-${shop.id}`,
+    filter: `shop_id=eq.${shop.id}`,
+    enabled: Boolean(shop.id),
+    onInsert: (row) => setLiveLoyaltySettings(mapLoyaltySettingsRow(row)),
+    onUpdate: (row) => setLiveLoyaltySettings(mapLoyaltySettingsRow(row)),
+  });
 
   // Live Supabase Realtime sync on public.promotions
   useRealtimeTable<Record<string, unknown>>({
@@ -747,20 +769,71 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
     [subtotal, shop.deliverySettings, fulfillmentType, shopDistanceKm]
   );
 
-  const loyaltyAccount = useMemo(
+  const effectiveLoyaltySettings = liveLoyaltySettings || shop.loyaltySettings;
+
+  // Live privacy-safe RPC lookup for customer's own balance by 10-digit phone
+  useEffect(() => {
+    const cleanPhone = normalizePhone(customerPhone);
+    if (!effectiveLoyaltySettings.enabled || cleanPhone.length < 10) {
+      setRemoteLoyaltyAccount(null);
+      setLoyaltyLookupLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoyaltyLookupLoading(true);
+    const timer = window.setTimeout(() => {
+      fetchCustomerLoyaltyBalanceInSupabase(shop.id, cleanPhone)
+        .then((acc) => {
+          if (!cancelled) {
+            setRemoteLoyaltyAccount(acc);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setRemoteLoyaltyAccount(null);
+        })
+        .finally(() => {
+          if (!cancelled) setLoyaltyLookupLoading(false);
+        });
+    }, 350);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [shop.id, customerPhone, effectiveLoyaltySettings.enabled]);
+
+  const localLoyaltyAccount = useMemo(
     () => getLoyaltyAccount(loyaltyAccounts, shop.id, customerPhone),
     [loyaltyAccounts, shop.id, customerPhone]
   );
 
+  const loyaltyAccount = remoteLoyaltyAccount || localLoyaltyAccount;
+
   const availablePoints = loyaltyAccount?.pointsBalance || 0;
   const maxCheck = useMemo(
-    () => calculateLoyalty(subtotal, deliveryCalc.deliveryFee, availablePoints, availablePoints, shop.loyaltySettings),
-    [subtotal, deliveryCalc.deliveryFee, availablePoints, shop.loyaltySettings]
+    () =>
+      calculateLoyalty(
+        subtotal,
+        deliveryCalc.deliveryFee,
+        availablePoints,
+        availablePoints,
+        effectiveLoyaltySettings
+      ),
+    [subtotal, deliveryCalc.deliveryFee, availablePoints, effectiveLoyaltySettings]
   );
+
+  // Clamp requestedPoints dynamically whenever subtotal, balance, or store rules change
+  useEffect(() => {
+    if (redeemEnabled && maxCheck.maxRedeemablePoints === 0) {
+      setRedeemEnabled(false);
+      setRequestedPoints(0);
+    } else if (redeemEnabled && requestedPoints > maxCheck.maxRedeemablePoints) {
+      setRequestedPoints(maxCheck.maxRedeemablePoints);
+    }
+  }, [redeemEnabled, requestedPoints, maxCheck.maxRedeemablePoints]);
 
   const effectiveRequestedPoints = redeemEnabled
     ? requestedPoints > 0
-      ? requestedPoints
+      ? Math.min(requestedPoints, maxCheck.maxRedeemablePoints)
       : maxCheck.maxRedeemablePoints
     : 0;
 
@@ -771,9 +844,15 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
         deliveryCalc.deliveryFee,
         availablePoints,
         effectiveRequestedPoints,
-        shop.loyaltySettings
+        effectiveLoyaltySettings
       ),
-    [subtotal, deliveryCalc.deliveryFee, availablePoints, effectiveRequestedPoints, shop.loyaltySettings]
+    [
+      subtotal,
+      deliveryCalc.deliveryFee,
+      availablePoints,
+      effectiveRequestedPoints,
+      effectiveLoyaltySettings,
+    ]
   );
 
   // Active promo code lookup & real-time discount validation
@@ -3066,11 +3145,18 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                       placeholder="9876543210"
                       className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-slate-500"
                     />
-                    {shop.loyaltySettings.enabled && normalizePhone(customerPhone).length === 0 && (
+                    {effectiveLoyaltySettings.enabled && normalizePhone(customerPhone).length === 0 && (
                       <p className="mt-1 text-[11px] text-slate-400">
-                        Enter your 10-digit phone number to look up or earn loyalty points ({shop.loyaltySettings.pointsPer100} pts per ₹100).
+                        Enter your 10-digit phone number to look up or earn loyalty points ({effectiveLoyaltySettings.pointsPer100} pts per ₹100).
                       </p>
                     )}
+                    {effectiveLoyaltySettings.enabled &&
+                      normalizePhone(customerPhone).length >= 10 &&
+                      loyaltyLookupLoading && (
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          Checking your loyalty points balance…
+                        </p>
+                      )}
                   </div>
 
                   <div>
@@ -3198,15 +3284,25 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                   )}
 
                   {/* Loyalty Points Redemption Box */}
-                  {shop.loyaltySettings.enabled && (
+                  {effectiveLoyaltySettings.enabled && (
                     <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
-                          <Gift className="w-4 h-4 text-[#0C831F]" aria-hidden="true" />
-                          <span>Loyalty Rewards</span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
+                            <Gift className="w-4 h-4 text-[#0C831F] shrink-0" aria-hidden="true" />
+                            <span>Loyalty Rewards</span>
+                          </div>
+                          <div className="text-[10px] text-emerald-800/80 mt-0.5">
+                            {formatLoyaltyRuleSummary(effectiveLoyaltySettings)}
+                          </div>
                         </div>
-                        <span className="font-mono text-xs font-bold text-[#0C831F] tabular-nums">
-                          {availablePoints} pts available
+                        <span className="font-mono text-xs font-bold text-[#0C831F] tabular-nums shrink-0 text-right">
+                          {availablePoints} pts
+                          {availablePoints > 0 && (
+                            <span className="block text-[10px] font-normal text-emerald-800">
+                              worth {formatINR(Math.round(availablePoints * effectiveLoyaltySettings.pointValueInr))}
+                            </span>
+                          )}
                         </span>
                       </div>
 
@@ -3228,17 +3324,30 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                             />
                           </label>
                           {redeemEnabled && (
-                            <div className="flex items-center gap-3">
-                              <input
-                                type="range"
-                                aria-label="Points to redeem"
-                                min={shop.loyaltySettings.minPointsToRedeem}
-                                max={maxCheck.maxRedeemablePoints}
-                                value={effectiveRequestedPoints}
-                                onChange={(e) => setRequestedPoints(Number(e.target.value))}
-                                className="flex-1 accent-[#0C831F]"
-                              />
-                              <span className="font-mono text-xs font-bold text-slate-900 tabular-nums w-20 text-right">
+                            <div className="flex items-center gap-2.5">
+                              {maxCheck.maxRedeemablePoints > effectiveLoyaltySettings.minPointsToRedeem ? (
+                                <input
+                                  type="range"
+                                  aria-label="Points to redeem"
+                                  min={effectiveLoyaltySettings.minPointsToRedeem}
+                                  max={maxCheck.maxRedeemablePoints}
+                                  value={effectiveRequestedPoints}
+                                  onChange={(e) => setRequestedPoints(Number(e.target.value))}
+                                  className="flex-1 accent-[#0C831F]"
+                                />
+                              ) : (
+                                <span className="flex-1 text-[11px] font-semibold text-emerald-800">
+                                  Redeeming {effectiveRequestedPoints} pts (max allowed on this order)
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setRequestedPoints(maxCheck.maxRedeemablePoints)}
+                                className="text-[10px] font-bold text-emerald-800 underline cursor-pointer shrink-0"
+                              >
+                                Max
+                              </button>
+                              <span className="font-mono text-xs font-bold text-slate-900 tabular-nums w-16 text-right shrink-0">
                                 -{formatINR(loyaltyCalc.discountInr)}
                               </span>
                             </div>
@@ -3246,10 +3355,15 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                         </>
                       ) : (
                         <p className="text-[11px] text-emerald-800">
-                          {availablePoints > 0
-                            ? `Minimum ${shop.loyaltySettings.minPointsToRedeem} pts required to redeem.`
-                            : `You will earn +${loyaltyCalc.pointsToEarn} pts on this order!`}
+                          {maxCheck.redeemBlockedReason ||
+                            (availablePoints > 0
+                              ? `Minimum ${effectiveLoyaltySettings.minPointsToRedeem} pts required to redeem.`
+                              : loyaltyCalc.earnBlockedReason ||
+                                `You will earn +${loyaltyCalc.pointsToEarn} pts on this order!`)}
                         </p>
+                      )}
+                      {maxCheck.maxRedeemablePoints > 0 && loyaltyCalc.earnBlockedReason && (
+                        <p className="text-[10px] text-emerald-900/75">{loyaltyCalc.earnBlockedReason}</p>
                       )}
                     </div>
                   )}

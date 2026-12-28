@@ -111,8 +111,9 @@ test('builds linked sub-order codes, store-specific UPI URIs, and tracking step 
   const uri = buildStoreUpiUri({ upiId: 'spicehub@ybl', storeName: 'Spice Hub', amount: 290, orderCode: 'SO-1082-B' });
   assert.equal(
     uri,
-    'upi://pay?pa=spicehub%40ybl&pn=Spice%20Hub&am=290.00&cu=INR&tn=Order%20SO-1082-B'
+    'upi://pay?pa=spicehub@ybl&pn=Spice%20Hub&am=290.00&cu=INR&tn=Order%20SO-1082-B'
   );
+  assert.equal(uri.includes('%40'), false);
   assert.equal(isStoreUpiConfigured('spicehub@ybl'), true);
   assert.equal(isStoreUpiConfigured('  merchant.1@okaxis  '), true);
   assert.equal(isStoreUpiConfigured(''), false);

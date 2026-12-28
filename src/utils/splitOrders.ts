@@ -147,7 +147,9 @@ export function buildStoreUpiUri(params: {
   orderCode: string;
 }): string {
   const cleanAmount = Math.max(0, Number(params.amount) || 0).toFixed(2);
-  return `upi://pay?pa=${encodeURIComponent(params.upiId.trim())}&pn=${encodeURIComponent(
+  // Keep "@" literal in pa= because several Indian UPI apps fail or display "%40" literally when percent-encoded.
+  const safeUpiId = encodeURIComponent(params.upiId.trim()).replace(/%40/gi, '@');
+  return `upi://pay?pa=${safeUpiId}&pn=${encodeURIComponent(
     params.storeName
   )}&am=${cleanAmount}&cu=INR&tn=${encodeURIComponent(`Order ${params.orderCode}`)}`;
 }

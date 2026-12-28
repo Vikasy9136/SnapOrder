@@ -467,3 +467,21 @@ export function isValidIndianPincode(raw?: string | null): boolean {
   if (!raw) return false;
   return /^[1-9]\d{5}$/.test(raw.trim());
 }
+
+/**
+ * Builds a Google Maps turn-by-turn navigation deep link in two-wheeler mode.
+ * Prefers exact GPS coordinates when both lat & lng are valid; falls back to text address.
+ */
+export function buildGoogleMapsNavigationUrl(params: {
+  address?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+}): string | null {
+  if (hasValidCoords(params.lat, params.lng)) {
+    return `https://www.google.com/maps/dir/?api=1&destination=${params.lat},${params.lng}&travelmode=two-wheeler`;
+  }
+  const cleanAddress = (params.address || '').trim();
+  if (!cleanAddress) return null;
+  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(cleanAddress)}&travelmode=two-wheeler`;
+}
+

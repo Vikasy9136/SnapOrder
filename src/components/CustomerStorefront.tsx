@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -14,6 +14,7 @@ import {
   Mail,
   MapPin,
   Minus,
+  Navigation,
   Plus,
   QrCode,
   RefreshCw,
@@ -61,6 +62,8 @@ import {
   findNearbyMatchingProducts,
   formatDistanceLabel,
   getShopDistanceKm,
+  hasValidCoords,
+  reverseGeocodeCoords,
   type CustomerLocation,
 } from '../utils/geo';
 import {
@@ -72,6 +75,7 @@ import {
   buildStoreUpiUri,
   groupCartByStore,
   isCombinedMultiStoreCart,
+  isStoreUpiConfigured,
   loadLastCustomerPhone,
   saveLastCustomerPhone,
   tagCartItemWithStore,
@@ -122,6 +126,8 @@ export interface SplitOrderSubmitInput {
   customerName: string;
   customerPhone: string;
   customerAddress: string;
+  deliveryLat?: number;
+  deliveryLng?: number;
   fulfillmentType: FulfillmentType;
   paymentByStore: Record<string, PaymentMethod>;
   cart: CartItem[];
@@ -266,6 +272,8 @@ interface CustomerStorefrontProps {
     customerName: string;
     customerPhone: string;
     customerAddress: string;
+    deliveryLat?: number;
+    deliveryLng?: number;
     tableNumber?: string;
     fulfillmentType: FulfillmentType;
     paymentMethod: PaymentMethod;
@@ -473,6 +481,14 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
   const [customerPhone, setCustomerPhone] = useState(() => loadLastCustomerPhone());
   const [customerEmail, setCustomerEmail] = useState('');
   const [customerAddress, setCustomerAddress] = useState('');
+  const [deliveryLat, setDeliveryLat] = useState<number | undefined>(undefined);
+  const [deliveryLng, setDeliveryLng] = useState<number | undefined>(undefined);
+  const [locatingDelivery, setLocatingDelivery] = useState(false);
+  const [deliveryGeoError, setDeliveryGeoError] = useState('');
+  const [checkoutOrderRef, setCheckoutOrderRef] = useState(() =>
+    `${shop.slug.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'ORD'}-${String(Date.now()).slice(-4)}`
+  );
+  const drawerScrollRef = useRef<HTMLDivElement | null>(null);
   const [receiptEmailStatus, setReceiptEmailStatus] = useState<{
     sending: boolean;
     sent: boolean;
@@ -513,6 +529,12 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
   const [privacyConsent, setPrivacyConsent] = useState(false);
   const [marketingOptIn, setMarketingOptIn] = useState(false);
   const [placingOrder, setPlacingOrder] = useState(false);
+
+  useEffect(() => {
+    if (checkoutError && drawerScrollRef.current) {
+      drawerScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [checkoutError]);
 
   const theme = useMemo(() => resolveShopTheme(shop), [shop]);
   const cardRadiusClass = getThemeRadiusClass(theme.borderRadius);
@@ -725,6 +747,45 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
     );
   };
 
+  const handleUseCurrentLocation = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setDeliveryGeoError('Location access is not supported by this browser. Please enter your address manually.');
+      return;
+    }
+    setLocatingDelivery(true);
+    setDeliveryGeoError('');
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        setDeliveryLat(lat);
+        setDeliveryLng(lng);
+        try {
+          const rev = await reverseGeocodeCoords(lat, lng);
+          if (rev && !customerAddress.trim()) {
+            const parts = [rev.area, rev.city, rev.pincode].filter(Boolean);
+            if (parts.length > 0) {
+              setCustomerAddress(parts.join(', '));
+            }
+          }
+        } catch {
+          // Keep GPS coordinates even if reverse geocoding is unavailable
+        } finally {
+          setLocatingDelivery(false);
+        }
+      },
+      (err) => {
+        setLocatingDelivery(false);
+        setDeliveryGeoError(
+          err.code === err.PERMISSION_DENIED
+            ? 'Location permission denied. You can still type your delivery address manually.'
+            : 'Could not detect your GPS location right now. Please enter your address manually.'
+        );
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+    );
+  };
+
   const handleCheckoutSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (placingOrder) return;
@@ -746,7 +807,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
       const multiFulfillment: FulfillmentType =
         fulfillmentType === 'self_pickup' ? 'self_pickup' : 'home_delivery';
       if (multiFulfillment === 'home_delivery' && !customerAddress.trim()) {
-        setCheckoutError('Please enter your delivery address.');
+        setCheckoutError('Please enter your full delivery address (House/Flat No., Street, Landmark).');
         return;
       }
       if (!allMultiGroupsMeetMin) {
@@ -764,6 +825,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
         setCheckoutError('Enter a valid email address or leave email blank.');
         return;
       }
+      const includeCoords = multiFulfillment === 'home_delivery' && hasValidCoords(deliveryLat, deliveryLng);
       setPlacingOrder(true);
       try {
         const cleanPhone = normalizePhone(customerPhone);
@@ -777,6 +839,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
           customerPhone: cleanPhone,
           customerAddress:
             multiFulfillment === 'home_delivery' ? customerAddress.trim() : 'Self-Pickup',
+          ...(includeCoords ? { deliveryLat, deliveryLng } : {}),
           fulfillmentType: multiFulfillment,
           paymentByStore: resolvedPayments,
           cart,
@@ -812,6 +875,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
           });
         });
       } catch (err) {
+        console.error('[CustomerStorefront] Split order placement failed:', err);
         setCheckoutError(
           err instanceof Error ? err.message : 'Unable to place your combined order right now.'
         );
@@ -832,7 +896,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
       : '';
 
     if (effectiveFulfillment === 'home_delivery' && !customerAddress.trim()) {
-      setCheckoutError('Please enter your delivery address.');
+      setCheckoutError('Please enter your full delivery address (House/Flat No., Street, Landmark).');
       return;
     }
     if (effectiveFulfillment === 'dine_in' && !cleanTable) {
@@ -860,6 +924,12 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
 
     let normalizedUtr: string | undefined;
     if (paymentMethod === 'upi') {
+      if (!hasStoreUpi) {
+        setCheckoutError(
+          `This store hasn't added their UPI ID yet. Please ask the store owner to update UPI ID in Store Settings, or choose Cash on Delivery.`
+        );
+        return;
+      }
       const utrCheck = validateUtrNumber(utrNumber, { required: true });
       if (!utrCheck.valid || !utrCheck.normalized) {
         const msg =
@@ -877,6 +947,9 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
       return;
     }
 
+    const includeDeliveryCoords =
+      effectiveFulfillment === 'home_delivery' && hasValidCoords(deliveryLat, deliveryLng);
+
     setPlacingOrder(true);
     try {
       const cleanPhone = normalizePhone(customerPhone);
@@ -892,6 +965,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
               : effectiveFulfillment === 'dine_in'
                 ? `Table #${cleanTable}`
                 : 'Self-Pickup',
+          ...(includeDeliveryCoords ? { deliveryLat, deliveryLng } : {}),
           tableNumber: effectiveFulfillment === 'dine_in' ? cleanTable : undefined,
           fulfillmentType: effectiveFulfillment,
           paymentMethod,
@@ -915,7 +989,9 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
       setRedeemEnabled(false);
       setRequestedPoints(0);
       setIdempotencyKey(generateIdempotencyKey());
-      setStep('confirmed');
+      setCheckoutOrderRef(
+        `${primaryCartShop.slug.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'ORD'}-${String(Date.now()).slice(-4)}`
+      );
 
       // Async non-blocking Receipt PDF email dispatch (checkout stays instant)
       setReceiptEmailStatus({ sending: true, sent: false, targetEmail: cleanEmail || undefined });
@@ -932,7 +1008,20 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
           error: res.sent ? null : res.error,
         });
       });
+
+      // Immediately redirect single-store order to live real-time Order Tracking screen
+      setDrawerOpen(false);
+      setStep('cart');
+      onNavigate({
+        view: 'customer_orders',
+        shopSlug: primaryCartShop.slug,
+        groupOrderId: order.orderCode,
+        phone: cleanPhone,
+        tableNumber:
+          tableOrderingEnabled && isTableLocked ? activeTableFromQr : order.tableNumber,
+      });
     } catch (err) {
+      console.error('[CustomerStorefront] Order placement failed:', err);
       setCheckoutError(
         err instanceof Error ? err.message : 'Unable to place your order right now. Please try again.'
       );
@@ -1001,10 +1090,16 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
     }
   };
 
-  const upiNote = `Order ${shop.slug.toUpperCase().slice(0, 12)} ${customerName.trim() || brandSettings.brandName}`;
-  const upiUri = `upi://pay?pa=${encodeURIComponent(shop.upiId)}&pn=${encodeURIComponent(
-    shop.name
-  )}&am=${Number(loyaltyCalc.finalPayable || 0).toFixed(2)}&cu=INR&tn=${encodeURIComponent(upiNote)}`;
+  const activeCheckoutShop = primaryCartShop || shop;
+  const hasStoreUpi = isStoreUpiConfigured(activeCheckoutShop.upiId);
+  const upiUri = hasStoreUpi
+    ? buildStoreUpiUri({
+        upiId: activeCheckoutShop.upiId,
+        storeName: activeCheckoutShop.name,
+        amount: loyaltyCalc.finalPayable,
+        orderCode: checkoutOrderRef,
+      })
+    : '';
 
   const storeCssVars = {
     backgroundColor: theme.backgroundColor,
@@ -2044,7 +2139,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+            <div ref={drawerScrollRef} className="flex-1 overflow-y-auto p-5 space-y-5">
               {step === 'cart' && (
                 <>
                   {cart.length === 0 ? (
@@ -2510,19 +2605,57 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                       </div>
 
                       {fulfillmentType !== 'self_pickup' && (
-                        <div>
-                          <label htmlFor="chk-multi-addr" className="block text-xs font-semibold text-slate-700 mb-1">
-                            Delivery Address * (shared across all stores)
-                          </label>
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <label htmlFor="chk-multi-addr" className="block text-xs font-semibold text-slate-700">
+                              Full Delivery Address * (shared across all stores)
+                            </label>
+                            <button
+                              type="button"
+                              disabled={locatingDelivery}
+                              onClick={handleUseCurrentLocation}
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-[#0C831F] disabled:opacity-60 cursor-pointer"
+                            >
+                              {locatingDelivery ? (
+                                <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <Navigation className="w-3 h-3" aria-hidden="true" />
+                              )}
+                              {locatingDelivery ? 'Locating...' : 'Use My Current Location'}
+                            </button>
+                          </div>
                           <textarea
                             id="chk-multi-addr"
                             rows={2}
                             required
                             value={customerAddress}
                             onChange={(e) => setCustomerAddress(e.target.value)}
-                            placeholder="Flat / House No., Street, Landmark"
+                            placeholder="House/Flat No., Building, Street, Area / Landmark"
                             className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                           />
+                          {hasValidCoords(deliveryLat, deliveryLng) && (
+                            <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 text-[11px] text-[#065F46]">
+                              <span className="inline-flex items-center gap-1 font-semibold">
+                                <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                GPS pin saved ({deliveryLat!.toFixed(4)}, {deliveryLng!.toFixed(4)})
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeliveryLat(undefined);
+                                  setDeliveryLng(undefined);
+                                }}
+                                className="font-bold text-slate-600 hover:text-red-600 cursor-pointer"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          )}
+                          {deliveryGeoError && (
+                            <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                              {deliveryGeoError}
+                            </p>
+                          )}
                         </div>
                       )}
 
@@ -2676,19 +2809,57 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                   </div>
 
                   {fulfillmentType === 'home_delivery' && (
-                    <div>
-                      <label htmlFor="chk-addr" className="block text-xs font-semibold text-slate-700 mb-1">
-                        Delivery Address *
-                      </label>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <label htmlFor="chk-addr" className="block text-xs font-semibold text-slate-700">
+                          Full Delivery Address *
+                        </label>
+                        <button
+                          type="button"
+                          disabled={locatingDelivery}
+                          onClick={handleUseCurrentLocation}
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-[#0C831F] disabled:opacity-60 cursor-pointer"
+                        >
+                          {locatingDelivery ? (
+                            <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Navigation className="w-3 h-3" aria-hidden="true" />
+                          )}
+                          {locatingDelivery ? 'Locating...' : 'Use My Current Location'}
+                        </button>
+                      </div>
                       <textarea
                         id="chk-addr"
                         rows={2}
                         required
                         value={customerAddress}
                         onChange={(e) => setCustomerAddress(e.target.value)}
-                        placeholder="Flat / House No., Street, Landmark"
+                        placeholder="House/Flat No., Building, Street, Area / Landmark"
                         className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-slate-500"
                       />
+                      {hasValidCoords(deliveryLat, deliveryLng) && (
+                        <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 text-[11px] text-[#065F46]">
+                          <span className="inline-flex items-center gap-1 font-semibold">
+                            <MapPin className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            GPS location pinned ({deliveryLat!.toFixed(4)}, {deliveryLng!.toFixed(4)})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeliveryLat(undefined);
+                              setDeliveryLng(undefined);
+                            }}
+                            className="font-bold text-slate-600 hover:text-red-600 cursor-pointer"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      )}
+                      {deliveryGeoError && (
+                        <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                          {deliveryGeoError}
+                        </p>
+                      )}
                     </div>
                   )}
 
@@ -2833,69 +3004,123 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                     </div>
 
                     {paymentMethod === 'upi' && (
-                      <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50/50 p-3.5 space-y-3">
-                        <div className="flex items-center gap-3">
-                          <QRCodeImage value={upiUri} size={88} alt="UPI Payment QR" />
-                          <div className="min-w-0 flex-1 text-xs space-y-1">
-                            <div className="font-semibold text-slate-900">0% Commission Direct UPI</div>
-                            <div className="font-mono text-slate-600 truncate">{shop.upiId}</div>
-                            <div className="text-slate-600">
-                              Pay{' '}
-                              <span className="font-mono font-bold text-slate-900">
-                                {formatINR(loyaltyCalc.finalPayable)}
-                              </span>{' '}
-                              in any UPI app
+                      hasStoreUpi ? (
+                        <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50/50 p-3.5 space-y-3">
+                          <div className="flex flex-col sm:flex-row items-center gap-3.5">
+                            <div className="rounded-xl bg-white border border-slate-200 p-2 shadow-xs shrink-0">
+                              <QRCodeImage
+                                value={upiUri}
+                                size={132}
+                                bgColor="#FFFFFF"
+                                color="#111827"
+                                alt={`UPI Payment QR for ${activeCheckoutShop.name}`}
+                              />
                             </div>
-                            <a
-                              href={upiUri}
-                              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0C831F] hover:bg-[#0a6b19] text-white px-3 py-1.5 text-[11px] font-bold transition-colors mt-1"
+                            <div className="min-w-0 flex-1 w-full text-center sm:text-left text-xs space-y-1.5">
+                              <div className="font-bold text-slate-900">
+                                0% Commission Direct UPI
+                              </div>
+                              <div className="font-mono text-[11px] text-slate-600 truncate">
+                                {activeCheckoutShop.upiId}
+                              </div>
+                              <div className="text-slate-700">
+                                Scan to pay exact{' '}
+                                <span className="font-mono font-extrabold text-slate-900 tabular-nums">
+                                  {formatINR(loyaltyCalc.finalPayable)}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 pt-1">
+                                <a
+                                  href={upiUri}
+                                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0C831F] hover:bg-[#0a6b19] text-white px-3.5 py-2 text-xs font-bold transition-colors"
+                                >
+                                  Pay via UPI App ↗
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopyStoreUpi('checkout', activeCheckoutShop.upiId)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-2.5 py-2 text-[11px] font-bold text-slate-700 cursor-pointer"
+                                >
+                                  {copiedUpiOrderId === 'checkout' ? (
+                                    <>
+                                      <Check className="w-3.5 h-3.5 text-[#0C831F]" aria-hidden="true" />
+                                      Copied
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                                      Copy UPI
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                          <div className="pt-2.5 border-t border-amber-200/80">
+                            <label
+                              htmlFor="chk-utr"
+                              className="block text-[11px] font-bold text-slate-800 mb-1"
                             >
-                              Pay via UPI App ↗
-                            </a>
+                              UTR / Reference Number (12 digits) <span className="text-red-600">*</span>
+                            </label>
+                            <input
+                              id="chk-utr"
+                              type="text"
+                              required
+                              inputMode="numeric"
+                              maxLength={16}
+                              value={utrNumber}
+                              onChange={(e) => {
+                                const cleaned = e.target.value.replace(/[\s-]+/g, '').replace(/\D/g, '').slice(0, 12);
+                                setUtrNumber(cleaned);
+                                if (utrError) setUtrError('');
+                                if (checkoutError && /utr/i.test(checkoutError)) setCheckoutError('');
+                              }}
+                              placeholder="Enter 12-digit UTR (e.g. 412345678901)"
+                              className={`w-full rounded-lg border bg-white px-3 py-2 text-xs font-mono tabular-nums focus:outline-none ${
+                                utrError
+                                  ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200'
+                                  : utrNumber.length === 12
+                                    ? 'border-emerald-400 focus:border-emerald-500'
+                                    : 'border-slate-300 focus:border-[#FF6B00]'
+                              }`}
+                            />
+                            {utrError ? (
+                              <p className="mt-1 text-[11px] font-semibold text-red-600">{utrError}</p>
+                            ) : utrNumber.length === 12 ? (
+                              <p className="mt-1 text-[11px] font-semibold text-[#0C831F]">
+                                ✓ Valid 12-digit UTR entered. Ready to submit for instant owner verification.
+                              </p>
+                            ) : (
+                              <p className="mt-1 text-[11px] text-slate-600">
+                                Required for online UPI orders. Copy the 12-digit UTR / Ref ID from PhonePe, GPay, or Paytm after paying.
+                              </p>
+                            )}
                           </div>
                         </div>
-                        <div className="pt-2.5 border-t border-amber-200/80">
-                          <label
-                            htmlFor="chk-utr"
-                            className="block text-[11px] font-bold text-slate-800 mb-1"
-                          >
-                            UTR / Reference Number (12 digits) <span className="text-red-600">*</span>
-                          </label>
-                          <input
-                            id="chk-utr"
-                            type="text"
-                            required
-                            inputMode="numeric"
-                            maxLength={16}
-                            value={utrNumber}
-                            onChange={(e) => {
-                              const cleaned = e.target.value.replace(/[\s-]+/g, '').replace(/\D/g, '').slice(0, 12);
-                              setUtrNumber(cleaned);
-                              if (utrError) setUtrError('');
-                              if (checkoutError && /utr/i.test(checkoutError)) setCheckoutError('');
+                      ) : (
+                        <div className="mt-2 rounded-xl border border-amber-300 bg-amber-50 p-3.5 space-y-2.5 text-xs text-amber-900">
+                          <div className="flex items-start gap-2">
+                            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+                            <div>
+                              <div className="font-bold">Store UPI ID Not Configured Yet</div>
+                              <p className="mt-0.5 text-[11px] leading-relaxed text-amber-800">
+                                {activeCheckoutShop.name} hasn&apos;t added their UPI ID yet. Please ask the store owner to update their UPI ID in <strong>Store Settings</strong>, or pay with Cash on Delivery.
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPaymentMethod('cod');
+                              setCheckoutError('');
                             }}
-                            placeholder="Enter 12-digit UTR (e.g. 412345678901)"
-                            className={`w-full rounded-lg border bg-white px-3 py-2 text-xs font-mono tabular-nums focus:outline-none ${
-                              utrError
-                                ? 'border-red-400 focus:border-red-500 ring-1 ring-red-200'
-                                : utrNumber.length === 12
-                                  ? 'border-emerald-400 focus:border-emerald-500'
-                                  : 'border-slate-300 focus:border-[#FF6B00]'
-                            }`}
-                          />
-                          {utrError ? (
-                            <p className="mt-1 text-[11px] font-semibold text-red-600">{utrError}</p>
-                          ) : utrNumber.length === 12 ? (
-                            <p className="mt-1 text-[11px] font-semibold text-[#0C831F]">
-                              ✓ Valid 12-digit UTR entered. Ready to submit for instant owner verification.
-                            </p>
-                          ) : (
-                            <p className="mt-1 text-[11px] text-slate-600">
-                              Required for online UPI orders. Copy the 12-digit UTR / Ref ID from PhonePe, GPay, or Paytm after paying.
-                            </p>
-                          )}
+                            className="inline-flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 text-white px-3 py-1.5 text-[11px] font-bold cursor-pointer"
+                          >
+                            Switch to Cash on Delivery
+                          </button>
                         </div>
-                      </div>
+                      )
                     )}
                   </div>
 
@@ -3017,12 +3242,15 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                     {confirmedSplitOrders.map((subOrder) => {
                       const targetStore =
                         catalogShops.find((s) => s.id === subOrder.shopId) || shop;
-                      const storeUpiUri = buildStoreUpiUri({
-                        upiId: targetStore.upiId,
-                        storeName: targetStore.name,
-                        amount: subOrder.totalAmount,
-                        orderCode: subOrder.orderCode,
-                      });
+                      const subStoreHasUpi = isStoreUpiConfigured(targetStore.upiId);
+                      const storeUpiUri = subStoreHasUpi
+                        ? buildStoreUpiUri({
+                            upiId: targetStore.upiId,
+                            storeName: targetStore.name,
+                            amount: subOrder.totalAmount,
+                            orderCode: subOrder.orderCode,
+                          })
+                        : '';
                       const draftUtr = splitUtrDrafts[subOrder.id] ?? subOrder.utrNumber ?? '';
 
                       return (
@@ -3055,38 +3283,56 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
 
                           {subOrder.paymentMethod === 'upi' ? (
                             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2.5">
-                              <div className="flex items-center gap-3">
-                                <QRCodeImage
-                                  value={storeUpiUri}
-                                  size={82}
-                                  alt={`UPI QR for ${targetStore.name}`}
-                                />
-                                <div className="min-w-0 space-y-1 text-[11px]">
-                                  <div className="font-bold text-[#111827]">
-                                    Direct UPI · Pay {formatINR(subOrder.totalAmount)}
+                              {subStoreHasUpi ? (
+                                <div className="flex items-center gap-3">
+                                  <div className="rounded-lg bg-white border border-slate-200 p-1 shrink-0">
+                                    <QRCodeImage
+                                      value={storeUpiUri}
+                                      size={88}
+                                      bgColor="#FFFFFF"
+                                      color="#111827"
+                                      alt={`UPI QR for ${targetStore.name}`}
+                                    />
                                   </div>
-                                  <div className="font-mono text-slate-600 truncate">
-                                    {targetStore.upiId}
+                                  <div className="min-w-0 space-y-1.5 text-[11px]">
+                                    <div className="font-bold text-[#111827]">
+                                      Direct UPI · Pay {formatINR(subOrder.totalAmount)}
+                                    </div>
+                                    <div className="font-mono text-slate-600 truncate">
+                                      {targetStore.upiId}
+                                    </div>
+                                    <div className="flex flex-wrap gap-1.5">
+                                      <a
+                                        href={storeUpiUri}
+                                        className="inline-flex items-center gap-1 rounded-md bg-[#0C831F] hover:bg-[#0a6b19] px-2.5 py-1 text-[10px] font-bold text-white"
+                                      >
+                                        Pay via UPI App ↗
+                                      </a>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleCopyStoreUpi(subOrder.id, targetStore.upiId)}
+                                        className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                                      >
+                                        {copiedUpiOrderId === subOrder.id ? (
+                                          <>
+                                            <Check className="w-3 h-3 text-[#0C831F]" />
+                                            Copied
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Copy className="w-3 h-3" />
+                                            Copy UPI
+                                          </>
+                                        )}
+                                      </button>
+                                    </div>
                                   </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleCopyStoreUpi(subOrder.id, targetStore.upiId)}
-                                    className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
-                                  >
-                                    {copiedUpiOrderId === subOrder.id ? (
-                                      <>
-                                        <Check className="w-3 h-3 text-[#0C831F]" />
-                                        Copied UPI ID
-                                      </>
-                                    ) : (
-                                      <>
-                                        <Copy className="w-3 h-3" />
-                                        Copy UPI ID
-                                      </>
-                                    )}
-                                  </button>
                                 </div>
-                              </div>
+                              ) : (
+                                <div className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-[11px] text-amber-900">
+                                  <strong>UPI ID not configured:</strong> Please ask {targetStore.name} to update their UPI ID in Store Settings.
+                                </div>
+                              )}
 
                               <div className="flex gap-1.5">
                                 <input

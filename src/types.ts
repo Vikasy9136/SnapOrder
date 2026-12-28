@@ -372,6 +372,8 @@ export interface Order {
   customerPhone: string;
   customerEmail?: string;
   customerAddress: string;
+  deliveryLat?: number;
+  deliveryLng?: number;
   tableNumber?: string;
   fulfillmentType: FulfillmentType;
   paymentMethod: PaymentMethod;

@@ -120,7 +120,9 @@ function isMissingOptionalOrderColumnError(error: { code?: string; message?: str
       msg.includes('queue_position') ||
       msg.includes('estimated_wait_mins') ||
       msg.includes('queue_date') ||
-      msg.includes('payment_rejection_note'))
+      msg.includes('payment_rejection_note') ||
+      msg.includes('delivery_lat') ||
+      msg.includes('delivery_lng'))
   );
 }
 
@@ -428,6 +430,14 @@ export function mapOrderRow(row: Row): Order {
     customerName: String(row.customer_name || ''),
     customerPhone: String(row.customer_phone || ''),
     customerAddress: String(row.customer_address || ''),
+    deliveryLat:
+      row.delivery_lat !== null && row.delivery_lat !== undefined && Number.isFinite(Number(row.delivery_lat))
+        ? Number(row.delivery_lat)
+        : undefined,
+    deliveryLng:
+      row.delivery_lng !== null && row.delivery_lng !== undefined && Number.isFinite(Number(row.delivery_lng))
+        ? Number(row.delivery_lng)
+        : undefined,
     tableNumber: row.table_number ? String(row.table_number) : undefined,
     fulfillmentType,
     paymentMethod,
@@ -840,10 +850,13 @@ export interface PlaceOrderApiInput {
   customerName: string;
   customerPhone: string;
   customerAddress: string;
+  deliveryLat?: number;
+  deliveryLng?: number;
   tableNumber?: string;
   fulfillmentType: FulfillmentType;
   paymentMethod: PaymentMethod;
   utrNumber?: string;
+  allowPendingUtr?: boolean;
   requestedItems: Array<{ productId: string; quantity: number; variantId?: string }>;
   distanceKm?: number | null;
   requestedRedeemPoints: number;
@@ -945,12 +958,28 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
     input.paymentMethod === 'upi' ? 'pending_verification' : 'cod_pending';
   const cleanUtr =
     input.paymentMethod === 'upi'
-      ? (input.utrNumber || '').trim().replace(/[\s-]+/g, '')
+      ? (input.utrNumber || '').trim().replace(/[\s-]+/g, '') || null
       : null;
 
-  if (input.paymentMethod === 'upi' && (!cleanUtr || !/^\d{12}$/.test(cleanUtr))) {
+  if (
+    input.paymentMethod === 'upi' &&
+    !input.allowPendingUtr &&
+    (!cleanUtr || !/^\d{12}$/.test(cleanUtr))
+  ) {
     throw new Error('Please enter the valid 12-digit UTR number from your UPI app');
   }
+
+  const hasDeliveryCoords =
+    input.fulfillmentType === 'home_delivery' &&
+    typeof input.deliveryLat === 'number' &&
+    typeof input.deliveryLng === 'number' &&
+    Number.isFinite(input.deliveryLat) &&
+    Number.isFinite(input.deliveryLng);
+
+  const clientOrderId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `00000000-0000-4000-8000-${String(Date.now()).padStart(12, '0').slice(-12)}`;
 
   const baseOrderPayload: Record<string, unknown> = {
     order_code: orderCode,
@@ -975,6 +1004,9 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
   };
   const extendedOrderPayload: Record<string, unknown> = {
     ...baseOrderPayload,
+    ...(hasDeliveryCoords
+      ? { delivery_lat: input.deliveryLat, delivery_lng: input.deliveryLng }
+      : {}),
     ...(input.groupOrderId ? { group_order_id: input.groupOrderId } : {}),
     ...(input.idempotencyKey ? { idempotency_key: input.idempotencyKey } : {}),
     queue_position: queuePosition,
@@ -982,11 +1014,40 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
     queue_date: queueDate,
   };
 
+  const isSelectRlsBlocked = (err: { code?: string; message?: string } | null) => {
+    if (!err) return false;
+    const msg = `${err.message || ''}`.toLowerCase();
+    return (
+      err.code === '42501' ||
+      msg.includes('row-level security') ||
+      msg.includes('permission denied')
+    );
+  };
+
+  const formatInsertError = (err: { code?: string; message?: string; details?: string; hint?: string } | null) => {
+    if (!err) return 'Failed to place order. Please try again.';
+    const parts = [err.message || 'Failed to place order.'];
+    if (err.hint && !parts[0].includes(err.hint)) parts.push(`Hint: ${err.hint}`);
+    if (err.code) parts.push(`(Code: ${err.code})`);
+    return parts.join(' ');
+  };
+
   let { data: inserted, error: insertError } = await supabase
     .from('orders')
     .insert(extendedOrderPayload)
     .select('*')
     .single();
+
+  if (insertError) {
+    console.error('[placeOrderInSupabase] Initial order insert failed:', {
+      code: insertError.code,
+      message: insertError.message,
+      details: insertError.details,
+      hint: insertError.hint,
+      shopId: shop.id,
+      orderCode,
+    });
+  }
 
   // Duplicate UTR violation (unique partial index on orders(utr_number))
   if (
@@ -1011,12 +1072,77 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
     }
   }
 
+  // Fallback 1: retry without optional columns if DB migration hasn't been executed yet
+  let activePayload = extendedOrderPayload;
   if (insertError && isMissingOptionalOrderColumnError(insertError)) {
+    activePayload = baseOrderPayload;
     ({ data: inserted, error: insertError } = await supabase
       .from('orders')
       .insert(baseOrderPayload)
       .select('*')
       .single());
+    if (insertError) {
+      console.error('[placeOrderInSupabase] Retry without optional columns failed:', {
+        code: insertError.code,
+        message: insertError.message,
+        details: insertError.details,
+        hint: insertError.hint,
+      });
+    }
+  }
+
+  // Fallback 2: when anon has INSERT permission but not SELECT (RETURNING * triggers 42501),
+  // insert using a client-generated UUID without .select('*') so checkout succeeds immediately.
+  if (insertError && isSelectRlsBlocked(insertError)) {
+    let blindRes = await supabase
+      .from('orders')
+      .insert({ id: clientOrderId, ...activePayload });
+    if (blindRes.error && isMissingOptionalOrderColumnError(blindRes.error)) {
+      blindRes = await supabase
+        .from('orders')
+        .insert({ id: clientOrderId, ...baseOrderPayload });
+    }
+    if (!blindRes.error) {
+      invalidateCachePrefix('stores:');
+      invalidateCachePrefix('menu:');
+      return {
+        id: clientOrderId,
+        orderCode,
+        groupOrderId: input.groupOrderId,
+        shopId: shop.id,
+        customerName: input.customerName.trim(),
+        customerPhone: normPhone,
+        customerAddress: input.customerAddress.trim(),
+        deliveryLat: hasDeliveryCoords ? input.deliveryLat : undefined,
+        deliveryLng: hasDeliveryCoords ? input.deliveryLng : undefined,
+        tableNumber: input.tableNumber,
+        fulfillmentType: input.fulfillmentType,
+        paymentMethod: input.paymentMethod,
+        paymentStatus,
+        utrNumber: cleanUtr || undefined,
+        status: 'new',
+        items: safeTotals.items,
+        subtotal: safeTotals.subtotal,
+        deliveryFee: safeTotals.deliveryFee,
+        loyaltyPointsRedeemed: safeTotals.loyaltyPointsRedeemed,
+        loyaltyDiscount: safeTotals.loyaltyDiscount,
+        loyaltyPointsEarned: safeTotals.loyaltyPointsEarned,
+        totalAmount: safeTotals.totalAmount,
+        notes: input.notes?.trim() || undefined,
+        idempotencyKey: input.idempotencyKey,
+        queuePosition,
+        estimatedWaitMins,
+        queueDate,
+        createdAt: new Date().toISOString(),
+      };
+    }
+    console.error('[placeOrderInSupabase] Fallback insert without RETURNING failed:', {
+      code: blindRes.error.code,
+      message: blindRes.error.message,
+      details: blindRes.error.details,
+      hint: blindRes.error.hint,
+    });
+    insertError = blindRes.error;
   }
 
   if (insertError || !inserted) {
@@ -1028,7 +1154,7 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
         'This 12-digit UTR number has already been used for another order. Please check and enter a unique transaction UTR.'
       );
     }
-    throw new Error(insertError?.message || 'Failed to place order. Please try again.');
+    throw new Error(formatInsertError(insertError));
   }
 
   const mapped = mapOrderRow(inserted as Row);
@@ -1037,6 +1163,8 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
   invalidateCachePrefix('menu:');
   return {
     ...mapped,
+    deliveryLat: mapped.deliveryLat ?? (hasDeliveryCoords ? input.deliveryLat : undefined),
+    deliveryLng: mapped.deliveryLng ?? (hasDeliveryCoords ? input.deliveryLng : undefined),
     groupOrderId: mapped.groupOrderId || input.groupOrderId,
     idempotencyKey: mapped.idempotencyKey || input.idempotencyKey,
     queuePosition: mapped.queuePosition || queuePosition,

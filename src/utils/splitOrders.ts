@@ -129,6 +129,17 @@ export function buildSubOrderCode(groupOrderId: string, index: number): string {
   return `${groupOrderId.replace(/^#/, '')}-${letter}`;
 }
 
+/**
+ * Returns true when a store has a plausibly valid UPI VPA (e.g. "store@okaxis").
+ * Rejects blank values, missing "@", empty local/domain parts, or whitespace.
+ */
+export function isStoreUpiConfigured(upiId?: string | null): boolean {
+  const clean = (upiId || '').trim();
+  if (!clean || /\s/.test(clean)) return false;
+  const parts = clean.split('@');
+  return parts.length === 2 && parts[0].length >= 2 && parts[1].length >= 2;
+}
+
 export function buildStoreUpiUri(params: {
   upiId: string;
   storeName: string;
@@ -138,7 +149,7 @@ export function buildStoreUpiUri(params: {
   const cleanAmount = Math.max(0, Number(params.amount) || 0).toFixed(2);
   return `upi://pay?pa=${encodeURIComponent(params.upiId.trim())}&pn=${encodeURIComponent(
     params.storeName
-  )}&am=${cleanAmount}&tn=${encodeURIComponent(`Order ${params.orderCode}`)}&cu=INR`;
+  )}&am=${cleanAmount}&cu=INR&tn=${encodeURIComponent(`Order ${params.orderCode}`)}`;
 }
 
 export const TRACKING_STEPS: Array<{ status: OrderStatus; label: string }> = [

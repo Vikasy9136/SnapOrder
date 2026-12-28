@@ -2761,6 +2761,8 @@ function AppContent() {
     customerName: string;
     customerPhone: string;
     customerAddress: string;
+    deliveryLat?: number;
+    deliveryLng?: number;
     tableNumber?: string;
     fulfillmentType: FulfillmentType;
     paymentMethod: PaymentMethod;
@@ -2807,27 +2809,42 @@ function AppContent() {
 
     // Live Supabase path with server-side authoritative price, fee & loyalty recalculation
     if (isSupabaseConfigured) {
-      const savedOrder = await placeOrderInSupabase({
-        shopId: shop.id,
-        shopSlug: shop.slug,
-        existingOrderCount: shopOrderCount,
-        idempotencyKey,
-        customerName: payload.customerName,
-        customerPhone: normPhone,
-        customerAddress: payload.customerAddress,
-        tableNumber: payload.tableNumber,
-        fulfillmentType: payload.fulfillmentType,
-        paymentMethod: payload.paymentMethod,
-        utrNumber: payload.utrNumber,
-        requestedItems: payload.items.map(({ product, quantity, variantId }) => ({
-          productId: product.id,
-          quantity,
-          ...(variantId ? { variantId } : {}),
-        })),
-        distanceKm: orderDistanceKm,
-        requestedRedeemPoints: payload.loyaltyPointsRedeemed,
-        notes: payload.notes,
-      });
+      let savedOrder: Order;
+      try {
+        savedOrder = await placeOrderInSupabase({
+          shopId: shop.id,
+          shopSlug: shop.slug,
+          existingOrderCount: shopOrderCount,
+          idempotencyKey,
+          customerName: payload.customerName,
+          customerPhone: normPhone,
+          customerAddress: payload.customerAddress,
+          deliveryLat: payload.deliveryLat,
+          deliveryLng: payload.deliveryLng,
+          tableNumber: payload.tableNumber,
+          fulfillmentType: payload.fulfillmentType,
+          paymentMethod: payload.paymentMethod,
+          utrNumber: payload.utrNumber,
+          requestedItems: payload.items.map(({ product, quantity, variantId }) => ({
+            productId: product.id,
+            quantity,
+            ...(variantId ? { variantId } : {}),
+          })),
+          distanceKm: orderDistanceKm,
+          requestedRedeemPoints: payload.loyaltyPointsRedeemed,
+          notes: payload.notes,
+        });
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Unable to place your order right now.';
+        console.error('[handlePlaceOrder] Supabase order insert failed:', err);
+        showToast({
+          title: 'Order could not be placed',
+          description: message,
+          variant: 'error',
+        });
+        throw err;
+      }
 
       // Trigger background Web Push notification for merchant Soundbox devices
       triggerNewOrderPushAlert({
@@ -2889,6 +2906,8 @@ function AppContent() {
       customerName: payload.customerName,
       customerPhone: normPhone,
       customerAddress: payload.customerAddress,
+      deliveryLat: payload.deliveryLat,
+      deliveryLng: payload.deliveryLng,
       tableNumber: payload.tableNumber,
       fulfillmentType: payload.fulfillmentType,
       paymentMethod: payload.paymentMethod,
@@ -3002,27 +3021,43 @@ function AppContent() {
 
       const groupDistanceKm = getShopDistanceKm(shop, customerLocation);
       if (isSupabaseConfigured) {
-        const savedOrder = await placeOrderInSupabase({
-          shopId: shop.id,
-          shopSlug: shop.slug,
-          existingOrderCount: db.orders.filter((o) => o.shopId === shop.id).length,
-          customOrderCode: subOrderCode,
-          groupOrderId,
-          idempotencyKey: generateIdempotencyKey(),
-          customerName: input.customerName,
-          customerPhone: normPhone,
-          customerAddress: input.customerAddress,
-          fulfillmentType: input.fulfillmentType,
-          paymentMethod: pm,
-          requestedItems: group.items.map(({ product, quantity, variantId }) => ({
-            productId: product.id,
-            quantity,
-            ...(variantId ? { variantId } : {}),
-          })),
-          distanceKm: groupDistanceKm,
-          requestedRedeemPoints: 0,
-          notes: input.notes,
-        });
+        let savedOrder: Order;
+        try {
+          savedOrder = await placeOrderInSupabase({
+            shopId: shop.id,
+            shopSlug: shop.slug,
+            existingOrderCount: db.orders.filter((o) => o.shopId === shop.id).length,
+            customOrderCode: subOrderCode,
+            groupOrderId,
+            idempotencyKey: generateIdempotencyKey(),
+            customerName: input.customerName,
+            customerPhone: normPhone,
+            customerAddress: input.customerAddress,
+            deliveryLat: input.deliveryLat,
+            deliveryLng: input.deliveryLng,
+            fulfillmentType: input.fulfillmentType,
+            paymentMethod: pm,
+            allowPendingUtr: true,
+            requestedItems: group.items.map(({ product, quantity, variantId }) => ({
+              productId: product.id,
+              quantity,
+              ...(variantId ? { variantId } : {}),
+            })),
+            distanceKm: groupDistanceKm,
+            requestedRedeemPoints: 0,
+            notes: input.notes,
+          });
+        } catch (err) {
+          const message =
+            err instanceof Error ? err.message : 'Unable to place your combined order right now.';
+          console.error('[handlePlaceSplitOrder] Supabase sub-order insert failed:', err);
+          showToast({
+            title: `Order failed for ${shop.name}`,
+            description: message,
+            variant: 'error',
+          });
+          throw err;
+        }
         triggerNewOrderPushAlert({
           storeId: shop.id,
           orderId: savedOrder.id,
@@ -3052,6 +3087,8 @@ function AppContent() {
           customerName: input.customerName,
           customerPhone: normPhone,
           customerAddress: input.customerAddress,
+          deliveryLat: input.deliveryLat,
+          deliveryLng: input.deliveryLng,
           fulfillmentType: input.fulfillmentType,
           paymentMethod: pm,
           paymentStatus: initialPaymentStatus,

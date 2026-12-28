@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Product, Shop } from '../types';
 import {
+  buildGoogleMapsNavigationUrl,
   doesShopDeliverToLocation,
   filterShopsByLocationRadius,
   findNearbyMatchingProducts,
@@ -154,4 +155,26 @@ test('filterShopsByLocationRadius buckets matched, outsideRadius, and unlocated 
   assert.equal(allBucket.outsideRadius.length, 0);
   assert.equal(allBucket.unlocated.length, 0);
 });
+
+test('buildGoogleMapsNavigationUrl prefers GPS coordinates and falls back to encoded address', () => {
+  assert.equal(
+    buildGoogleMapsNavigationUrl({
+      address: 'Flat 4B, MG Road, Bengaluru',
+      lat: 12.9716,
+      lng: 77.5946,
+    }),
+    'https://www.google.com/maps/dir/?api=1&destination=12.9716,77.5946&travelmode=two-wheeler'
+  );
+  assert.equal(
+    buildGoogleMapsNavigationUrl({
+      address: 'Flat 4B, MG Road, Bengaluru',
+      lat: undefined,
+      lng: undefined,
+    }),
+    'https://www.google.com/maps/dir/?api=1&destination=Flat%204B%2C%20MG%20Road%2C%20Bengaluru&travelmode=two-wheeler'
+  );
+  assert.equal(buildGoogleMapsNavigationUrl({ address: '   ' }), null);
+  assert.equal(buildGoogleMapsNavigationUrl({ lat: 999, lng: 12 }), null);
+});
+
 

@@ -9,7 +9,9 @@ import {
   Flame,
   Loader2,
   Mail,
+  MapPin,
   MessageCircle,
+  Navigation,
   Phone,
   Play,
   ShieldCheck,
@@ -28,6 +30,7 @@ import {
   getStorefrontUrl,
 } from '../../utils/commerce';
 import { formatQueueCode, sortOrdersByQueueAndTime } from '../../utils/orderQueue';
+import { buildGoogleMapsNavigationUrl, hasValidCoords } from '../../utils/geo';
 import { getPaymentStatusMeta, isOrderPaymentPaid } from '../../utils/subscriptions';
 import {
   formatTableBadgeLabel,
@@ -150,6 +153,15 @@ export const OrdersBoardTab: React.FC<OrdersBoardTabProps> = ({
     const nextStatus = getNextOrderStatus(order.status);
     const hasTable = isTableOrder(order);
     const isDineIn = hasTable;
+    const isDeliveryOrder = order.fulfillmentType === 'home_delivery' && !hasTable;
+    const hasDeliveryGps = hasValidCoords(order.deliveryLat, order.deliveryLng);
+    const googleMapsUrl = isDeliveryOrder
+      ? buildGoogleMapsNavigationUrl({
+          address: order.customerAddress,
+          lat: order.deliveryLat,
+          lng: order.deliveryLng,
+        })
+      : null;
     const paymentMeta = getPaymentStatusMeta(
       order.paymentStatus || (order.paymentMethod === 'upi' ? 'pending_verification' : 'cod_pending')
     );
@@ -246,6 +258,42 @@ export const OrdersBoardTab: React.FC<OrdersBoardTabProps> = ({
             </div>
           </div>
         </div>
+
+        {isDeliveryOrder && (order.customerAddress?.trim() || googleMapsUrl) && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-2.5 space-y-2">
+            <div className="flex items-start gap-2 min-w-0">
+              <MapPin className="w-3.5 h-3.5 text-[#0C831F] shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[10px] font-bold uppercase tracking-wide text-[#065F46]">
+                    Delivery Address
+                  </span>
+                  {hasDeliveryGps && (
+                    <span className="inline-flex items-center rounded-full bg-white border border-emerald-200 px-1.5 py-0.5 text-[9px] font-bold text-[#0C831F]">
+                      GPS Pinned
+                    </span>
+                  )}
+                </div>
+                {order.customerAddress?.trim() && (
+                  <p className="text-xs text-[#111827] leading-snug break-words mt-0.5">
+                    {order.customerAddress}
+                  </p>
+                )}
+              </div>
+            </div>
+            {googleMapsUrl && (
+              <a
+                href={googleMapsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0C831F] hover:bg-[#0a6b19] px-3 py-2 text-xs font-bold text-white transition-colors"
+              >
+                <Navigation className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                Navigate in Google Maps
+              </a>
+            )}
+          </div>
+        )}
 
         {isUpiPendingVerification ? (
           <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-2.5">

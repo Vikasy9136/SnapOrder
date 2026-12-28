@@ -8,6 +8,7 @@ import {
   groupCartByStore,
   groupOrdersByGroupId,
   isCombinedMultiStoreCart,
+  isStoreUpiConfigured,
   tagCartItemWithStore,
 } from './splitOrders';
 
@@ -108,9 +109,16 @@ test('builds linked sub-order codes, store-specific UPI URIs, and tracking step 
   assert.equal(buildSubOrderCode('#SO-1082', 1), 'SO-1082-B');
 
   const uri = buildStoreUpiUri({ upiId: 'spicehub@ybl', storeName: 'Spice Hub', amount: 290, orderCode: 'SO-1082-B' });
-  assert.ok(uri.startsWith('upi://pay?pa=spicehub%40ybl'));
-  assert.ok(uri.includes('am=290.00'));
-  assert.ok(uri.includes('cu=INR'));
+  assert.equal(
+    uri,
+    'upi://pay?pa=spicehub%40ybl&pn=Spice%20Hub&am=290.00&cu=INR&tn=Order%20SO-1082-B'
+  );
+  assert.equal(isStoreUpiConfigured('spicehub@ybl'), true);
+  assert.equal(isStoreUpiConfigured('  merchant.1@okaxis  '), true);
+  assert.equal(isStoreUpiConfigured(''), false);
+  assert.equal(isStoreUpiConfigured('not-a-upi'), false);
+  assert.equal(isStoreUpiConfigured('a@b'), false);
+  assert.equal(isStoreUpiConfigured('bad upi@ybl'), false);
 
   assert.equal(getOrderStepperIndex('new'), 0);
   assert.equal(getOrderStepperIndex('preparing'), 1);

@@ -58,6 +58,7 @@ import type {
   NoticePriority,
   Order,
   PortalRoute,
+  Product,
   QrCodeRecord,
   ReferralRecord,
   ReferralRewardType,
@@ -126,6 +127,7 @@ import type { RealtimeStatus } from '../utils/realtime';
 
 interface AdminDashboardProps {
   shops: Shop[];
+  products?: Product[];
   orders: Order[];
   campaigns: Campaign[];
   subscriptionPlans: SubscriptionPlanRecord[];
@@ -324,6 +326,7 @@ const NAV_ITEMS: { id: AdminTab; label: string; Icon: React.ElementType }[] = [
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   shops,
+  products = [],
   orders,
   campaigns,
   subscriptionPlans,
@@ -1272,6 +1275,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           {adminTab === 'campaigns' && (
             <CampaignsManager
               shops={shops}
+              products={products}
               campaigns={campaigns}
               onAddCampaign={onAddCampaign}
               onUpdateCampaign={onUpdateCampaign}

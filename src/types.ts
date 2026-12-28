@@ -32,6 +32,44 @@ export interface StoreBanner {
   updatedAt?: string;
 }
 
+export type PromotionScope = 'platform' | 'store';
+export type PromotionType = 'banner' | 'offer' | 'ad' | 'promo_code';
+export type PromotionTargetType =
+  | 'store'
+  | 'category'
+  | 'product'
+  | 'referral'
+  | 'custom_url'
+  | 'none';
+export type PromotionDiscountType = 'flat' | 'percent';
+
+export interface Promotion {
+  id: string;
+  scope: PromotionScope;
+  storeId?: string | null;
+  type: PromotionType;
+  title: string;
+  subtitle?: string;
+  imageUrl?: string;
+  badgeText?: string;
+  targetType: PromotionTargetType;
+  targetId?: string;
+  ctaText: string;
+  ctaLink: string;
+  promoCode?: string;
+  discountType?: PromotionDiscountType;
+  discountValue?: number;
+  minOrderAmount: number;
+  isActive: boolean;
+  sortOrder: number;
+  startsAt?: string | null;
+  expiresAt?: string | null;
+  createdAt: string;
+  updatedAt?: string;
+  /** Optional transient source marker for legacy fallback merging */
+  source?: 'promotions' | 'legacy_banner' | 'legacy_offer' | 'legacy_campaign';
+}
+
 export interface ShopThemeConfig {
   primaryColor?: string;
   accentColor?: string;
@@ -387,6 +425,8 @@ export interface Order {
   loyaltyPointsRedeemed: number;
   loyaltyDiscount: number;
   loyaltyPointsEarned: number;
+  promoCode?: string;
+  discountAmount?: number;
   totalAmount: number;
   notes?: string;
   idempotencyKey?: string;
@@ -570,7 +610,14 @@ export type PortalRoute =
   | { view: 'staff_login'; shopSlug: string }
   | { view: 'chef_kds'; shopSlug: string }
   | { view: 'waiter_panel'; shopSlug: string }
-  | { view: 'storefront'; shopSlug: string; tableNumber?: string }
+  | {
+      view: 'storefront';
+      shopSlug: string;
+      tableNumber?: string;
+      productId?: string;
+      category?: string;
+      promoCode?: string;
+    }
   | { view: 'customer_orders'; shopSlug?: string; groupOrderId?: string; phone?: string; tableNumber?: string }
   | { view: 'developer' }
   | { view: 'privacy' }

@@ -21,14 +21,17 @@ import type {
   CampaignBillingType,
   CampaignPaymentStatus,
   PortalRoute,
+  Product,
   Shop,
 } from '../../types';
 import { computeCampaignBillingSummary } from '../../utils/campaigns';
 import { formatINR } from '../../utils/commerce';
+import { PromotionsManagerSection } from '../PromotionsManagerSection';
 import { useToast } from '../Toast';
 
 interface CampaignsManagerProps {
   shops: Shop[];
+  products?: Product[];
   campaigns: Campaign[];
   onAddCampaign: (campaign: Campaign) => void;
   onUpdateCampaign: (campaign: Campaign) => void;
@@ -84,6 +87,7 @@ function createDefaultForm(shops: Shop[]): CampaignFormState {
 
 export const CampaignsManager: React.FC<CampaignsManagerProps> = ({
   shops,
+  products = [],
   campaigns,
   onAddCampaign,
   onUpdateCampaign,
@@ -270,6 +274,14 @@ export const CampaignsManager: React.FC<CampaignsManagerProps> = ({
 
   return (
     <div className="space-y-6">
+      <PromotionsManagerSection
+        scope="platform"
+        shops={shops}
+        products={products}
+        heading="Dynamic Platform Banners, Ads & Offers"
+        subheading="Pick a Store, Product, Category, Promo Code, or Refer & Earn — CTA buttons and links are generated automatically and update live."
+      />
+
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-lg sm:text-xl font-bold text-slate-900">

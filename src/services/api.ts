@@ -122,7 +122,9 @@ function isMissingOptionalOrderColumnError(error: { code?: string; message?: str
       msg.includes('queue_date') ||
       msg.includes('payment_rejection_note') ||
       msg.includes('delivery_lat') ||
-      msg.includes('delivery_lng'))
+      msg.includes('delivery_lng') ||
+      msg.includes('promo_code') ||
+      msg.includes('discount_amount'))
   );
 }
 
@@ -461,6 +463,8 @@ export function mapOrderRow(row: Row): Order {
     loyaltyPointsRedeemed: Math.max(0, Math.floor(toNum(row.loyalty_points_redeemed, 0))),
     loyaltyDiscount: toNum(row.loyalty_discount, 0),
     loyaltyPointsEarned: Math.max(0, Math.floor(toNum(row.loyalty_points_earned, 0))),
+    promoCode: row.promo_code ? String(row.promo_code).toUpperCase() : undefined,
+    discountAmount: toNum(row.discount_amount, 0),
     totalAmount: toNum(row.total_amount, 0),
     notes: row.notes ? String(row.notes) : undefined,
     idempotencyKey: row.idempotency_key ? String(row.idempotency_key) : undefined,
@@ -860,6 +864,8 @@ export interface PlaceOrderApiInput {
   requestedItems: Array<{ productId: string; quantity: number; variantId?: string }>;
   distanceKm?: number | null;
   requestedRedeemPoints: number;
+  promoCode?: string;
+  discountAmount?: number;
   notes?: string;
 }
 
@@ -981,6 +987,12 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
       ? crypto.randomUUID()
       : `00000000-0000-4000-8000-${String(Date.now()).padStart(12, '0').slice(-12)}`;
 
+  const cleanPromoCode = (input.promoCode || '').trim().toUpperCase() || null;
+  const safePromoDiscount = cleanPromoCode
+    ? Math.min(safeTotals.totalAmount, Math.max(0, Math.round(Number(input.discountAmount || 0))))
+    : 0;
+  const finalPayableAmount = Math.max(0, Math.round(safeTotals.totalAmount - safePromoDiscount));
+
   const baseOrderPayload: Record<string, unknown> = {
     order_code: orderCode,
     shop_id: shop.id,
@@ -999,11 +1011,12 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
     loyalty_points_redeemed: safeTotals.loyaltyPointsRedeemed,
     loyalty_discount: safeTotals.loyaltyDiscount,
     loyalty_points_earned: safeTotals.loyaltyPointsEarned,
-    total_amount: safeTotals.totalAmount,
+    total_amount: finalPayableAmount,
     notes: input.notes?.trim() || '',
   };
   const extendedOrderPayload: Record<string, unknown> = {
     ...baseOrderPayload,
+    ...(cleanPromoCode ? { promo_code: cleanPromoCode, discount_amount: safePromoDiscount } : {}),
     ...(hasDeliveryCoords
       ? { delivery_lat: input.deliveryLat, delivery_lng: input.deliveryLng }
       : {}),
@@ -1127,7 +1140,9 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
         loyaltyPointsRedeemed: safeTotals.loyaltyPointsRedeemed,
         loyaltyDiscount: safeTotals.loyaltyDiscount,
         loyaltyPointsEarned: safeTotals.loyaltyPointsEarned,
-        totalAmount: safeTotals.totalAmount,
+        promoCode: cleanPromoCode || undefined,
+        discountAmount: safePromoDiscount,
+        totalAmount: finalPayableAmount,
         notes: input.notes?.trim() || undefined,
         idempotencyKey: input.idempotencyKey,
         queuePosition,
@@ -1163,6 +1178,8 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
   invalidateCachePrefix('menu:');
   return {
     ...mapped,
+    promoCode: mapped.promoCode || cleanPromoCode || undefined,
+    discountAmount: mapped.discountAmount || safePromoDiscount,
     deliveryLat: mapped.deliveryLat ?? (hasDeliveryCoords ? input.deliveryLat : undefined),
     deliveryLng: mapped.deliveryLng ?? (hasDeliveryCoords ? input.deliveryLng : undefined),
     groupOrderId: mapped.groupOrderId || input.groupOrderId,

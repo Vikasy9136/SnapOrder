@@ -12,6 +12,7 @@ import type {
   OfferTemplateType,
   OperatingHours,
   Order,
+  Product,
   QRDesignConfig,
   QRFrameStyle,
   QRIconName,
@@ -19,6 +20,7 @@ import type {
   QRPatternStyle,
   Shop,
 } from '../../types';
+import { PromotionsManagerSection } from '../PromotionsManagerSection';
 import { getDefaultQRDesign, resolveQRDesignForShop } from '../../utils/campaigns';
 import {
   buildOfferWhatsAppMessage,
@@ -1319,8 +1321,9 @@ export const OffersTab: React.FC<{
   shop: Shop;
   offers: OfferTemplate[];
   orders?: Order[];
+  products?: Product[];
   onSaveOffer: (offer: OfferTemplate) => void;
-}> = ({ shop, offers, orders = [], onSaveOffer }) => {
+}> = ({ shop, offers, orders = [], products = [], onSaveOffer }) => {
   const [selectedType, setSelectedType] = useState<OfferTemplateType>('festival');
   const [discountPercent, setDiscountPercent] = useState(15);
   const [promoCode, setPromoCode] = useState('SAVE15');
@@ -1376,6 +1379,14 @@ export const OffersTab: React.FC<{
 
   return (
     <div className="space-y-6">
+      <PromotionsManagerSection
+        scope="store"
+        fixedShop={shop}
+        products={products}
+        heading="Live Store Banners, Ads & Offers"
+        subheading="Create banners, featured ads, or promo codes. Choose a product, category, or offer — button text & links auto-generate and sync live."
+      />
+
       <div>
         <h2 className="text-xl font-bold text-slate-900">Offers &amp; WhatsApp Marketing</h2>
         <p className="text-sm text-slate-500 mt-0.5">

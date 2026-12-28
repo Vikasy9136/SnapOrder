@@ -303,6 +303,10 @@ function parseCurrentRoute(): PortalRoute {
     return { view: 'admin', tab };
   }
 
+  if (path === '/dashboard/referrals') {
+    return { view: 'dashboard', tab: 'referrals' };
+  }
+
   if (path === '/dashboard') {
     const shopSlug = params.get('shop') || 'sharma-kirana';
     const tab = (params.get('tab') as DashboardTab) || 'orders';
@@ -312,7 +316,14 @@ function parseCurrentRoute(): PortalRoute {
   // Legacy /s/:shopSlug support
   const legacyStoreMatch = path.match(/^\/s\/([a-z0-9-]+)$/i);
   if (legacyStoreMatch) {
-    return { view: 'storefront', shopSlug: legacyStoreMatch[1].toLowerCase(), tableNumber };
+    return {
+      view: 'storefront',
+      shopSlug: legacyStoreMatch[1].toLowerCase(),
+      tableNumber,
+      productId: params.get('product') || undefined,
+      category: params.get('category') || undefined,
+      promoCode: params.get('promo') ? params.get('promo')!.toUpperCase() : undefined,
+    };
   }
 
   // Pre-printed unique QR smart redirect (/q/:code)
@@ -386,7 +397,14 @@ function parseCurrentRoute(): PortalRoute {
   // /:shopSlug (customer storefront)
   const storeMatch = path.match(/^\/([a-z0-9-]+)$/i);
   if (storeMatch) {
-    return { view: 'storefront', shopSlug: storeMatch[1].toLowerCase(), tableNumber };
+    return {
+      view: 'storefront',
+      shopSlug: storeMatch[1].toLowerCase(),
+      tableNumber,
+      productId: params.get('product') || undefined,
+      category: params.get('category') || undefined,
+      promoCode: params.get('promo') ? params.get('promo')!.toUpperCase() : undefined,
+    };
   }
 
   return { view: 'not_found', path };
@@ -455,8 +473,13 @@ function routeToPath(route: PortalRoute): string {
     case 'waiter_panel':
       return `/${route.shopSlug}/waiter`;
     case 'storefront': {
-      const q = route.tableNumber ? `?table=${encodeURIComponent(route.tableNumber)}` : '';
-      return `/${route.shopSlug}${q}`;
+      const sp = new URLSearchParams();
+      if (route.tableNumber) sp.set('table', route.tableNumber);
+      if (route.productId) sp.set('product', route.productId);
+      if (route.category) sp.set('category', route.category);
+      if (route.promoCode) sp.set('promo', route.promoCode.toUpperCase());
+      const q = sp.toString();
+      return q ? `/${route.shopSlug}?${q}` : `/${route.shopSlug}`;
     }
     case 'customer_orders': {
       const base = route.shopSlug ? `/${route.shopSlug}/orders` : '/orders';
@@ -2773,6 +2796,8 @@ function AppContent() {
     loyaltyPointsRedeemed: number;
     loyaltyDiscount: number;
     loyaltyPointsEarned: number;
+    promoCode?: string;
+    discountAmount?: number;
     totalAmount: number;
     notes?: string;
     idempotencyKey?: string;
@@ -2832,6 +2857,8 @@ function AppContent() {
           })),
           distanceKm: orderDistanceKm,
           requestedRedeemPoints: payload.loyaltyPointsRedeemed,
+          promoCode: payload.promoCode,
+          discountAmount: payload.discountAmount,
           notes: payload.notes,
         });
       } catch (err) {
@@ -3311,6 +3338,7 @@ function AppContent() {
         currentUser?.role === 'admin' ? (
           <AdminDashboard
             shops={db.shops}
+            products={db.products}
             orders={db.orders}
             campaigns={db.campaigns}
             subscriptionPlans={db.subscriptionPlans}
@@ -3593,6 +3621,9 @@ function AppContent() {
             offers={db.offers.filter((o) => o.shopId === shop.id)}
             reviews={storeReviews.filter((r) => r.storeId === shop.id)}
             tableNumberFromUrl={route.tableNumber}
+            initialProductId={route.productId}
+            initialCategory={route.category}
+            initialPromoCode={route.promoCode}
             onPlaceOrder={handlePlaceOrder}
             onPlaceSplitOrder={handlePlaceSplitOrder}
             onSubmitOrderUtr={handleSubmitOrderUtr}

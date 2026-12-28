@@ -885,7 +885,13 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
             <QRGeneratorTab shop={activeShop} onUpdateShop={onUpdateShop} />
           )}
           {activeTab === 'offers' && (
-            <OffersTab shop={activeShop} offers={offers} orders={orders} onSaveOffer={onSaveOffer} />
+            <OffersTab
+              shop={activeShop}
+              offers={offers}
+              orders={orders}
+              products={products}
+              onSaveOffer={onSaveOffer}
+            />
           )}
           {activeTab === 'subscription' && (
             <SubscriptionTab

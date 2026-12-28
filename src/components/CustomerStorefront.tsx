@@ -36,6 +36,7 @@ import type {
   PaymentMethod,
   PortalRoute,
   Product,
+  Promotion,
   Shop,
   StoreBanner,
 } from '../types';
@@ -83,7 +84,7 @@ import {
 import { getLoyaltyAccount } from '../utils/storage';
 import { getStoreOpenStatus } from '../utils/storeHours';
 import { getPaymentStatusMeta, validateUtrNumber } from '../utils/subscriptions';
-import { useRealtimeOrder, useRealtimeOrdersByIds } from '../hooks/useRealtimeTable';
+import { useRealtimeOrder, useRealtimeOrdersByIds, useRealtimeTable } from '../hooks/useRealtimeTable';
 import {
   getOrderLiveBannerMeta,
   isOrderPaymentRejected,
@@ -108,6 +109,16 @@ import {
   isSafeBannerLink,
 } from '../utils/adminStoreAnalytics';
 import { fetchStoreBanners } from '../services/adminStoreService';
+import { fetchPromotions, mapPromotionRow } from '../services/promotionsService';
+import {
+  filterActivePromotions,
+  findApplicablePromoByCode,
+  legacyBannerToPromotion,
+  legacyOfferToPromotion,
+  validateAndCalculatePromoDiscount,
+} from '../utils/promotions';
+import { PromotionsCarousel } from './PromotionsCarousel';
+import { useToast } from './Toast';
 import { matchesProductSearch, STOREFRONT_SEARCH_PLACEHOLDER } from '../utils/searchSynonyms';
 import { DietaryMark, ProductImage } from './ProductImage';
 import { BrandFooterCredit } from './BrandFooterCredit';
@@ -267,6 +278,9 @@ interface CustomerStorefrontProps {
   reviews?: StoreReview[];
   offers?: OfferTemplate[];
   tableNumberFromUrl?: string;
+  initialProductId?: string;
+  initialCategory?: string;
+  initialPromoCode?: string;
   onPlaceOrder: (payload: {
     shopId: string;
     customerName: string;
@@ -284,6 +298,8 @@ interface CustomerStorefrontProps {
     loyaltyPointsRedeemed: number;
     loyaltyDiscount: number;
     loyaltyPointsEarned: number;
+    promoCode?: string;
+    discountAmount?: number;
     totalAmount: number;
     notes?: string;
     idempotencyKey?: string;
@@ -305,22 +321,35 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
   reviews = [],
   offers = [],
   tableNumberFromUrl,
+  initialProductId,
+  initialCategory,
+  initialPromoCode,
   onPlaceOrder,
   onPlaceSplitOrder,
   onSubmitOrderUtr,
   onNavigate,
 }) => {
   const { settings: brandSettings } = usePlatformSettings();
+  const { showToast } = useToast();
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState(() => generateIdempotencyKey());
-  const [selectedCategory, setSelectedCategory] = useState('All');
+  const [selectedCategory, setSelectedCategory] = useState(initialCategory || 'All');
+  const [highlightedProductId, setHighlightedProductId] = useState<string | null>(null);
   const [vegOnly, setVegOnly] = useState(false);
   const [selectedVariantByProduct, setSelectedVariantByProduct] = useState<Record<string, string>>({});
   const [reviewsDrawerOpen, setReviewsDrawerOpen] = useState(false);
   const [liveBanners, setLiveBanners] = useState<StoreBanner[]>(
     () => shop.themeConfig?.promoBanners || []
   );
+  const [dynamicPromotions, setDynamicPromotions] = useState<Promotion[]>([]);
+  const [appliedPromoCode, setAppliedPromoCode] = useState<string>(
+    initialPromoCode ? initialPromoCode.toUpperCase() : ''
+  );
+  const [promoInput, setPromoInput] = useState<string>(
+    initialPromoCode ? initialPromoCode.toUpperCase() : ''
+  );
+  const [promoFeedback, setPromoFeedback] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
   const [copiedPromoCode, setCopiedPromoCode] = useState<string | null>(null);
   const ratingStats = useMemo(() => getShopRatingDisplay(shop, reviews), [shop, reviews]);
 
@@ -341,6 +370,43 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
     };
   }, [shop.id, shop.themeConfig?.promoBanners]);
 
+  // Fetch dynamic promotions (platform + current store)
+  const reloadPromotions = React.useCallback(() => {
+    fetchPromotions({ storeId: shop.id, includePlatform: true })
+      .then((res) => setDynamicPromotions(res.promotions))
+      .catch(() => {});
+  }, [shop.id]);
+
+  useEffect(() => {
+    reloadPromotions();
+  }, [reloadPromotions]);
+
+  // Live Supabase Realtime sync on public.promotions
+  useRealtimeTable<Record<string, unknown>>({
+    table: 'promotions',
+    channelKey: `sf-promotions-${shop.id}`,
+    enabled: true,
+    onInsert: (row) => {
+      const mapped = mapPromotionRow(row);
+      if (mapped.scope !== 'platform' && mapped.storeId !== shop.id) return;
+      setDynamicPromotions((prev) => [mapped, ...prev.filter((p) => p.id !== mapped.id)]);
+    },
+    onUpdate: (row) => {
+      const mapped = mapPromotionRow(row);
+      if (mapped.scope !== 'platform' && mapped.storeId !== shop.id) return;
+      setDynamicPromotions((prev) => {
+        const exists = prev.some((p) => p.id === mapped.id);
+        return exists ? prev.map((p) => (p.id === mapped.id ? mapped : p)) : [mapped, ...prev];
+      });
+    },
+    onDelete: (oldRow) => {
+      const deletedId = String(oldRow?.id || '');
+      if (!deletedId) return;
+      setDynamicPromotions((prev) => prev.filter((p) => p.id !== deletedId));
+    },
+    onReconnect: reloadPromotions,
+  });
+
   const topBanners = useMemo(
     () => filterActiveBanners(liveBanners, 'top'),
     [liveBanners]
@@ -354,12 +420,90 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
     [offers]
   );
 
+  // Merge active dynamic promotions with legacy banners/offers (deduplicating promo codes)
+  const storefrontPromotions = useMemo(() => {
+    const activeDynamic = filterActivePromotions(dynamicPromotions, {
+      storeId: shop.id,
+      includePlatformForStore: true,
+    });
+    const knownCodes = new Set(
+      activeDynamic
+        .map((p) => (p.promoCode || '').trim().toUpperCase())
+        .filter(Boolean)
+    );
+    const legacyBanners = [...topBanners, ...middleBanners].map((b) =>
+      legacyBannerToPromotion(b, shop.slug)
+    );
+    const legacyOffers = activeOffers
+      .filter((o) => !o.promoCode || !knownCodes.has(o.promoCode.trim().toUpperCase()))
+      .map((o) => legacyOfferToPromotion(o, shop.slug));
+    const merged = [...activeDynamic, ...legacyBanners, ...legacyOffers];
+    return filterActivePromotions(merged, {
+      storeId: shop.id,
+      includePlatformForStore: true,
+    });
+  }, [dynamicPromotions, shop.id, shop.slug, topBanners, middleBanners, activeOffers]);
+
   const handleCopyPromoCode = (code: string) => {
     if (!code) return;
     navigator.clipboard?.writeText(code).catch(() => {});
     setCopiedPromoCode(code);
     window.setTimeout(() => setCopiedPromoCode((prev) => (prev === code ? null : prev)), 2000);
   };
+
+  const focusProductById = React.useCallback((productId: string) => {
+    if (!productId) return;
+    setSelectedCategory('All');
+    setSearchQuery('');
+    setHighlightedProductId(productId);
+    window.setTimeout(() => {
+      const el = document.getElementById(`product-${productId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 120);
+    window.setTimeout(() => {
+      setHighlightedProductId((prev) => (prev === productId ? null : prev));
+    }, 3500);
+  }, []);
+
+  const focusCategory = React.useCallback((categoryName: string) => {
+    if (!categoryName) return;
+    setSelectedCategory(categoryName);
+    setSearchQuery('');
+    window.setTimeout(() => {
+      const el = document.getElementById('storefront-catalog');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, 100);
+  }, []);
+
+  // Apply URL deep links (?product=, ?category=, ?promo=)
+  useEffect(() => {
+    if (initialCategory) {
+      focusCategory(initialCategory);
+    }
+  }, [initialCategory, focusCategory]);
+
+  useEffect(() => {
+    if (initialProductId) {
+      focusProductById(initialProductId);
+    }
+  }, [initialProductId, focusProductById]);
+
+  useEffect(() => {
+    if (initialPromoCode) {
+      const upper = initialPromoCode.toUpperCase();
+      setAppliedPromoCode(upper);
+      setPromoInput(upper);
+      showToast({
+        title: `Promo code ${upper} ready`,
+        description: 'Discount applies automatically once your cart meets the minimum amount.',
+        variant: 'success',
+      });
+    }
+  }, [initialPromoCode, showToast]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -630,6 +774,117 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
         shop.loyaltySettings
       ),
     [subtotal, deliveryCalc.deliveryFee, availablePoints, effectiveRequestedPoints, shop.loyaltySettings]
+  );
+
+  // Active promo code lookup & real-time discount validation
+  const matchedAppliedPromo = useMemo(
+    () => findApplicablePromoByCode(storefrontPromotions, appliedPromoCode),
+    [storefrontPromotions, appliedPromoCode]
+  );
+
+  const promoEval = useMemo(() => {
+    if (!appliedPromoCode) return null;
+    if (!matchedAppliedPromo) {
+      return {
+        valid: false,
+        code: appliedPromoCode,
+        discountAmount: 0,
+        reason: `Promo code ${appliedPromoCode} is not active for this store.`,
+      };
+    }
+    return validateAndCalculatePromoDiscount(matchedAppliedPromo, subtotal);
+  }, [appliedPromoCode, matchedAppliedPromo, subtotal]);
+
+  const promoDiscount = promoEval?.valid ? promoEval.discountAmount : 0;
+  const finalPayableWithPromo = Math.max(0, Math.round(loyaltyCalc.finalPayable - promoDiscount));
+
+  const applyPromoCodeValue = React.useCallback(
+    (rawCode: string, copyToClipboard = false) => {
+      const code = (rawCode || '').trim().toUpperCase();
+      if (!code) {
+        setPromoFeedback({ type: 'error', text: 'Enter a promo code to apply.' });
+        return;
+      }
+      if (copyToClipboard) {
+        handleCopyPromoCode(code);
+      }
+      const match = findApplicablePromoByCode(storefrontPromotions, code);
+      if (!match) {
+        setPromoFeedback({ type: 'error', text: `Code "${code}" is invalid or expired.` });
+        showToast({ title: 'Promo unavailable', description: `Code "${code}" is invalid or expired.`, variant: 'error' });
+        return;
+      }
+      setAppliedPromoCode(code);
+      setPromoInput(code);
+      const check = validateAndCalculatePromoDiscount(match, subtotal);
+      if (check.valid) {
+        setPromoFeedback({ type: 'ok', text: `${code} applied! You save ₹${check.discountAmount}.` });
+        showToast({
+          title: `Promo ${code} applied`,
+          description: `Saving ₹${check.discountAmount} on this order.`,
+          variant: 'success',
+        });
+      } else {
+        setPromoFeedback({ type: 'error', text: check.reason || `Code ${code} saved for checkout.` });
+        showToast({
+          title: `Promo ${code} saved`,
+          description: check.reason || 'Add more items to unlock this discount.',
+          variant: 'info',
+        });
+      }
+    },
+    [storefrontPromotions, subtotal, showToast]
+  );
+
+  const handlePromotionAction = React.useCallback(
+    (promo: Promotion) => {
+      if (promo.promoCode && (promo.type === 'promo_code' || promo.targetType === 'none' || promo.ctaLink.includes('?promo='))) {
+        applyPromoCodeValue(promo.promoCode, true);
+        return;
+      }
+      switch (promo.targetType) {
+        case 'product':
+          if (promo.targetId) {
+            focusProductById(promo.targetId);
+          } else if (promo.ctaLink.includes('product=')) {
+            const match = promo.ctaLink.match(/[?&]product=([^&]+)/);
+            if (match) focusProductById(decodeURIComponent(match[1]));
+          }
+          return;
+        case 'category':
+          if (promo.targetId) {
+            focusCategory(promo.targetId);
+          } else if (promo.ctaLink.includes('category=')) {
+            const match = promo.ctaLink.match(/[?&]category=([^&]+)/);
+            if (match) focusCategory(decodeURIComponent(match[1]));
+          }
+          return;
+        case 'store': {
+          const slug = (promo.targetId || promo.ctaLink.replace(/^\//, '').split('?')[0] || '').trim();
+          if (slug) {
+            onNavigate({ view: 'storefront', shopSlug: slug });
+          }
+          return;
+        }
+        case 'referral':
+          onNavigate({ view: 'dashboard', tab: 'referrals' });
+          return;
+        case 'custom_url':
+          if (promo.ctaLink && isSafeBannerLink(promo.ctaLink)) {
+            if (promo.ctaLink.startsWith('http')) {
+              window.open(promo.ctaLink, '_blank', 'noopener,noreferrer');
+            } else {
+              window.location.assign(promo.ctaLink);
+            }
+          }
+          return;
+        default:
+          if (promo.promoCode) {
+            applyPromoCodeValue(promo.promoCode, true);
+          }
+      }
+    },
+    [applyPromoCodeValue, focusProductById, focusCategory, onNavigate]
   );
 
   const catalogShops = useMemo(
@@ -976,7 +1231,9 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
           loyaltyPointsRedeemed: loyaltyCalc.redeemedPoints,
           loyaltyDiscount: loyaltyCalc.discountInr,
           loyaltyPointsEarned: loyaltyCalc.pointsToEarn,
-          totalAmount: loyaltyCalc.finalPayable,
+          promoCode: promoEval?.valid ? promoEval.code : undefined,
+          discountAmount: promoDiscount > 0 ? promoDiscount : undefined,
+          totalAmount: finalPayableWithPromo,
           idempotencyKey,
         })
       );
@@ -988,6 +1245,9 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
       setUtrError('');
       setRedeemEnabled(false);
       setRequestedPoints(0);
+      setAppliedPromoCode('');
+      setPromoInput('');
+      setPromoFeedback(null);
       setIdempotencyKey(generateIdempotencyKey());
       setCheckoutOrderRef(
         `${primaryCartShop.slug.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'ORD'}-${String(Date.now()).slice(-4)}`
@@ -1096,7 +1356,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
     ? buildStoreUpiUri({
         upiId: activeCheckoutShop.upiId,
         storeName: activeCheckoutShop.name,
-        amount: loyaltyCalc.finalPayable,
+        amount: finalPayableWithPromo,
         orderCode: checkoutOrderRef,
       })
     : '';
@@ -1219,8 +1479,17 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
           </div>
         )}
 
-        {/* Dynamic Top Admin-Managed Banners */}
-        {topBanners.length > 0 && (
+        {/* Dynamic Real-Time Promotions Carousel (Banners, Ads, Offers & Promo Codes) */}
+        {storefrontPromotions.length > 0 && (
+          <PromotionsCarousel
+            promotions={storefrontPromotions}
+            themeColor={theme.primaryColor}
+            appliedPromoCode={promoEval?.valid ? promoEval.code : undefined}
+            onAction={handlePromotionAction}
+          />
+        )}
+        {/* Legacy fallback hidden when merged into PromotionsCarousel */}
+        {false && topBanners.length > 0 && (
           <div className="space-y-3" aria-label="Store announcements">
             {topBanners.map((banner) => {
               const hasSafeImg = isSafeHttpOrRelativeUrl(banner.imageUrl);
@@ -1492,9 +1761,9 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                     {offer.promoCode && (
                       <button
                         type="button"
-                        onClick={() => handleCopyPromoCode(offer.promoCode)}
+                        onClick={() => applyPromoCodeValue(offer.promoCode, true)}
                         className="inline-flex items-center gap-1 rounded-lg border border-orange-300 bg-white px-2.5 py-1.5 text-[11px] font-mono font-bold text-[#C2410C] hover:bg-orange-50 shrink-0 cursor-pointer"
-                        aria-label={`Copy promo code ${offer.promoCode}`}
+                        aria-label={`Apply promo code ${offer.promoCode}`}
                       >
                         {isCopied ? (
                           <>
@@ -1516,8 +1785,8 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
           </section>
         )}
 
-        {/* Dynamic Middle Promotional Banners */}
-        {middleBanners.length > 0 && (
+        {/* Legacy middleBanners merged into PromotionsCarousel */}
+        {false && middleBanners.length > 0 && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3" aria-label="Featured promotions">
             {middleBanners.map((banner) => {
               const hasSafeImg = isSafeHttpOrRelativeUrl(banner.imageUrl);
@@ -1677,7 +1946,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
         </section>
 
         {/* Product Catalog (Dynamic Grid or List Layout from active theme) */}
-        <section>
+        <section id="storefront-catalog">
           {filteredProducts.length === 0 ? (
             <div
               className={`border border-slate-200 ${cardRadiusClass} p-8 sm:p-12 text-center`}
@@ -1723,8 +1992,13 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                 const disabled = !variantInStock || !openStatus.isOpenNow;
                 return (
                   <article
+                    id={`product-${product.id}`}
                     key={product.id}
-                    className={`border border-slate-200 ${cardRadiusClass} p-3.5 transition-colors`}
+                    className={`border ${
+                      highlightedProductId === product.id
+                        ? 'border-emerald-600 ring-2 ring-emerald-500/40'
+                        : 'border-slate-200'
+                    } ${cardRadiusClass} p-3.5 transition-all`}
                     style={{ backgroundColor: theme.surfaceColor }}
                   >
                     <div className={`flex items-center gap-3.5 ${disabled ? 'opacity-75' : ''}`}>
@@ -1878,8 +2152,13 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                 const disabled = !variantInStock || !openStatus.isOpenNow;
                 return (
                   <article
+                    id={`product-${product.id}`}
                     key={product.id}
-                    className={`border border-slate-200 ${cardRadiusClass} overflow-hidden flex flex-col transition-transform duration-150 ${
+                    className={`border ${
+                      highlightedProductId === product.id
+                        ? 'border-emerald-600 ring-2 ring-emerald-500/40'
+                        : 'border-slate-200'
+                    } ${cardRadiusClass} overflow-hidden flex flex-col transition-all duration-150 ${
                       disabled && variantInStock ? 'opacity-70' : variantInStock ? 'hover:-translate-y-0.5' : ''
                     }`}
                     style={{ backgroundColor: theme.surfaceColor }}
@@ -2975,6 +3254,66 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                     </div>
                   )}
 
+                  {/* Promo Code Apply Box */}
+                  <div className="rounded-xl border border-dashed border-amber-300 bg-amber-50/60 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-900">
+                        <Tag className="w-3.5 h-3.5" aria-hidden="true" />
+                        Promo / Offer Code
+                      </span>
+                      {appliedPromoCode && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAppliedPromoCode('');
+                            setPromoInput('');
+                            setPromoFeedback(null);
+                          }}
+                          className="text-[11px] font-bold text-red-600 hover:underline cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={promoInput}
+                        onChange={(e) => setPromoInput(e.target.value.toUpperCase().replace(/\s+/g, ''))}
+                        placeholder="Enter code (e.g. SAVE20)"
+                        aria-label="Promo code"
+                        className="flex-1 min-w-0 rounded-lg border border-amber-200 bg-white px-3 py-1.5 text-xs font-mono font-bold uppercase focus:border-emerald-600 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => applyPromoCodeValue(promoInput)}
+                        className="rounded-lg bg-slate-900 text-white px-3 py-1.5 text-xs font-bold hover:bg-slate-800 cursor-pointer shrink-0"
+                      >
+                        Apply
+                      </button>
+                    </div>
+                    {promoEval && (
+                      <p
+                        className={`text-[11px] font-semibold ${
+                          promoEval.valid ? 'text-emerald-700' : 'text-amber-800'
+                        }`}
+                      >
+                        {promoEval.valid
+                          ? `Applied ${promoEval.code}: saving ${formatINR(promoEval.discountAmount)}!`
+                          : promoEval.reason}
+                      </p>
+                    )}
+                    {!promoEval && promoFeedback && (
+                      <p
+                        className={`text-[11px] font-semibold ${
+                          promoFeedback.type === 'ok' ? 'text-emerald-700' : 'text-red-600'
+                        }`}
+                      >
+                        {promoFeedback.text}
+                      </p>
+                    )}
+                  </div>
+
                   {/* Payment Method */}
                   <div className="space-y-2">
                     <div className="text-xs font-bold text-slate-800">Payment Method</div>
@@ -3142,9 +3481,15 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                         <dd className="font-mono tabular-nums">-{formatINR(loyaltyCalc.discountInr)}</dd>
                       </div>
                     )}
+                    {promoDiscount > 0 && promoEval?.code && (
+                      <div className="flex justify-between text-[#0C831F] font-semibold">
+                        <dt>Promo ({promoEval.code})</dt>
+                        <dd className="font-mono tabular-nums">-{formatINR(promoDiscount)}</dd>
+                      </div>
+                    )}
                     <div className="flex justify-between pt-2 border-t border-slate-100 font-bold text-base text-slate-900">
                       <dt>Total Payable</dt>
-                      <dd className="font-mono tabular-nums">{formatINR(loyaltyCalc.finalPayable)}</dd>
+                      <dd className="font-mono tabular-nums">{formatINR(finalPayableWithPromo)}</dd>
                     </div>
                     {loyaltyCalc.pointsToEarn > 0 && (
                       <div className="flex justify-between text-xs text-[#0C831F]">
@@ -3717,7 +4062,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                   ) : isMultiStore ? (
                     <>Place Combined Order · {formatINR(combinedGrandTotal)}</>
                   ) : (
-                    <>Place Order · {formatINR(loyaltyCalc.finalPayable)}</>
+                    <>Place Order · {formatINR(finalPayableWithPromo)}</>
                   )}
                 </button>
               </div>

@@ -42,6 +42,7 @@ import type {
   SubscriptionPayment,
   SubscriptionPlanRecord,
   SupportTicket,
+  TableQrRecord,
 } from '../types';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { subscribeToShopOrders } from '../services/api';
@@ -146,6 +147,9 @@ interface OwnerDashboardProps {
   onAcknowledgeNotice?: (noticeId: string) => void;
   referralSettings?: ReferralSettings;
   referrals?: ReferralRecord[];
+  tableQrCodes?: TableQrRecord[];
+  tableQrMigrationMissing?: boolean;
+  onTableQrCodesChange?: (next: TableQrRecord[]) => void;
 }
 
 const NAV_ITEMS: { id: DashboardTab; label: string; Icon: React.ElementType }[] = [
@@ -202,6 +206,9 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
   onAcknowledgeNotice,
   referralSettings = DEFAULT_REFERRAL_SETTINGS,
   referrals = [],
+  tableQrCodes = [],
+  tableQrMigrationMissing = false,
+  onTableQrCodesChange,
 }) => {
   const { settings: brandSettings, realtimeStatus: brandLiveStatus } = usePlatformSettings();
   const [ordersLiveStatus, setOrdersLiveStatus] = useState<RealtimeStatus>(() =>
@@ -904,7 +911,14 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
             />
           )}
           {activeTab === 'qr' && (
-            <QRGeneratorTab shop={activeShop} onUpdateShop={onUpdateShop} />
+            <QRGeneratorTab
+              shop={activeShop}
+              onUpdateShop={onUpdateShop}
+              tableQrCodes={tableQrCodes}
+              tableQrMigrationMissing={tableQrMigrationMissing}
+              onTableQrCodesChange={onTableQrCodesChange}
+              actorUserId={currentUser?.id}
+            />
           )}
           {activeTab === 'offers' && (
             <OffersTab
@@ -926,7 +940,11 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
             />
           )}
           {activeTab === 'settings' && (
-            <StoreSettingsTab shop={activeShop} onUpdateShop={onUpdateShop} />
+            <StoreSettingsTab
+              shop={activeShop}
+              onUpdateShop={onUpdateShop}
+              currentUser={currentUser}
+            />
           )}
           {activeTab === 'support' && (
             <SupportFeedbackTab

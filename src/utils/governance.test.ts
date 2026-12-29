@@ -8,12 +8,15 @@ import {
   buildResellerWhatsAppUrl,
   computeAgentPerformance,
   computeStoreRatingSummary,
+  evaluateSalesAgentAccess,
   filterNeedsAttentionStores,
   formatResellerEmailError,
   generateReferralCode,
   getOpenNoticesForStore,
+  getVisibleStoresForAgent,
   isStaleResendSecretError,
   isStorePubliclyAvailable,
+  mapResellerAuthError,
   sortShopsByLowestRating,
   validateAgentForm,
   validateBanReason,
@@ -235,4 +238,84 @@ test('buildResellerInviteMessage, WhatsApp URL, and mailto URL include portal de
   });
   assert.ok(mailto.startsWith('mailto:vsyadav67887%40gmail.com?subject='));
   assert.ok(mailto.includes('Duklo'));
+});
+
+test('evaluateSalesAgentAccess handles missing, banned, inactive, and active agents', () => {
+  assert.equal(evaluateSalesAgentAccess(null).allowed, false);
+  assert.ok(evaluateSalesAgentAccess(null).error?.includes('No sales agent account found'));
+
+  const baseAgent = {
+    id: 'agt-1',
+    name: 'Vikas Yadav',
+    email: 'vikas@example.com',
+    phone: '7700057018',
+    referralCode: 'SO-AGT-01',
+    passwordHash: '',
+    isActive: true,
+    isBanned: false,
+    banReason: '',
+    totalLeads: 0,
+    totalApproved: 0,
+    createdAt: '',
+  };
+  assert.equal(evaluateSalesAgentAccess(baseAgent).allowed, true);
+  assert.equal(
+    evaluateSalesAgentAccess({ ...baseAgent, isActive: false }).allowed,
+    false
+  );
+  const banned = evaluateSalesAgentAccess({
+    ...baseAgent,
+    isBanned: true,
+    banReason: 'Policy violation',
+  });
+  assert.equal(banned.allowed, false);
+  assert.ok(banned.error?.includes('Policy violation'));
+});
+
+test('mapResellerAuthError maps Supabase Auth errors into clear reseller messages', () => {
+  assert.ok(
+    mapResellerAuthError('Invalid login credentials').includes('Incorrect email or password')
+  );
+  assert.ok(
+    mapResellerAuthError('Email not confirmed').includes('confirm your email')
+  );
+  assert.ok(
+    mapResellerAuthError('Too many requests').includes('Too many login attempts')
+  );
+  assert.equal(mapResellerAuthError('Network timeout'), 'Network timeout');
+});
+
+test('getVisibleStoresForAgent enforces Single Sales Partner Visibility Rule', () => {
+  const agent1 = {
+    id: 'agt-1',
+    name: 'Sole Partner',
+    email: 'a1@test.com',
+    phone: '9876543210',
+    referralCode: 'SO-AGT-01',
+    passwordHash: '',
+    isActive: true,
+    isBanned: false,
+    banReason: '',
+    totalLeads: 0,
+    totalApproved: 0,
+    createdAt: '',
+  };
+  const agent2 = { ...agent1, id: 'agt-2', email: 'a2@test.com', referralCode: 'SO-AGT-02' };
+  const bannedAgent = { ...agent1, id: 'agt-3', email: 'a3@test.com', isBanned: true };
+
+  const shops = [
+    baseShop({ id: 's-admin', name: 'Admin Store' }),
+    baseShop({ id: 's-1', name: 'Agent 1 Store', onboardedByAgentId: 'agt-1' }),
+    baseShop({ id: 's-2', name: 'Agent 2 Store', onboardedByAgentId: 'agt-2' }),
+  ];
+
+  // Sole active partner (even if another agent is banned) sees ALL stores
+  const sole = getVisibleStoresForAgent(agent1, shops, [agent1, bannedAgent]);
+  assert.equal(sole.isSoleActivePartner, true);
+  assert.equal(sole.stores.length, 3);
+
+  // When >1 active partners exist, each sees only their assigned/onboarded stores
+  const multi = getVisibleStoresForAgent(agent1, shops, [agent1, agent2]);
+  assert.equal(multi.isSoleActivePartner, false);
+  assert.deepEqual(multi.stores.map((s) => s.id), ['s-1']);
 });

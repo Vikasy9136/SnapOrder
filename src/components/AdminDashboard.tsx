@@ -79,6 +79,7 @@ import type {
   SubscriptionPlanRecord,
   SupportTicket,
   SupportTicketStatus,
+  TableQrRecord,
 } from '../types';
 import { isSupabaseConfigured } from '../lib/supabase';
 import type { OnboardingEmailResult } from '../services/emailService';
@@ -214,6 +215,9 @@ interface AdminDashboardProps {
   qrMigrationMissing?: boolean;
   onQrCodesChange?: (next: QrCodeRecord[]) => void;
   onRefreshQrCodes?: () => Promise<void> | void;
+  tableQrCodes?: TableQrRecord[];
+  tableQrMigrationMissing?: boolean;
+  onTableQrCodesChange?: (next: TableQrRecord[]) => void;
   storeReviews?: StoreReview[];
   improvementNotices?: StoreImprovementNotice[];
   onCreateAgent?: (params: {
@@ -379,6 +383,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   qrMigrationMissing = false,
   onQrCodesChange,
   onRefreshQrCodes,
+  tableQrCodes = [],
+  tableQrMigrationMissing = false,
+  onTableQrCodesChange,
   storeReviews = [],
   improvementNotices = [],
   onCreateAgent,
@@ -1318,6 +1325,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               }
               onQrCodesChange={onQrCodesChange || (() => {})}
               onRefresh={onRefreshQrCodes}
+              tableQrCodes={tableQrCodes}
+              tableQrMigrationMissing={tableQrMigrationMissing}
+              onTableQrCodesChange={onTableQrCodesChange}
             />
           )}
 
@@ -1404,7 +1414,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             />
           )}
 
-          {adminTab === 'setup_guide' && <SetupGuideTab shops={shops} />}
+          {adminTab === 'setup_guide' && <SetupGuideTab shops={shops} isAdminView />}
 
           {adminTab === 'brand_settings' && <AdminBrandSettingsTab />}
 
@@ -1630,6 +1640,41 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </div>
                           </div>
                         </div>
+
+                        {/* Assign / Reassign Sales Partner */}
+                        {salesAgents.length > 0 && (
+                          <div className="pt-2.5 border-t border-slate-100 space-y-1">
+                            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                              Sales Partner
+                            </label>
+                            <SearchableSelect
+                              value={shop.onboardedByAgentId || ''}
+                              onChange={(nextAgentId) => {
+                                onUpdateShop({
+                                  ...shop,
+                                  onboardedByAgentId: nextAgentId || undefined,
+                                });
+                                const partnerName =
+                                  salesAgents.find((a) => a.id === nextAgentId)?.name || 'Unassigned';
+                                showToast({
+                                  title: 'Sales Partner Updated',
+                                  description: `${shop.name} assigned to ${partnerName}.`,
+                                  variant: 'success',
+                                });
+                              }}
+                              options={[
+                                { value: '', label: 'Unassigned' },
+                                ...salesAgents.map((a) => ({
+                                  value: a.id,
+                                  label: a.name,
+                                  subtitle: a.referralCode || a.email,
+                                })),
+                              ]}
+                              placeholder="Assign sales partner..."
+                              searchPlaceholder="Search partner..."
+                            />
+                          </div>
+                        )}
 
                         {/* Compact Secondary Admin Utilities */}
                         <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-slate-100">

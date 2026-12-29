@@ -9,7 +9,13 @@ import type {
 } from '../types';
 import { hashPassword } from '../utils/auth';
 import { normalizeEdgeFunctionSlug } from '../utils/edgeFunction';
-import { formatResellerEmailError, isStaleResendSecretError } from '../utils/governance';
+import {
+  evaluateSalesAgentAccess,
+  formatResellerEmailError,
+  isStaleResendSecretError,
+  mapResellerAuthError,
+} from '../utils/governance';
+import { cachePortalRoleHint, clearCachedPortalRoleState } from '../utils/pwaAuth';
 
 const AGENTS_KEY = 'snaporder_sales_agents_v1';
 const REVIEWS_KEY = 'snaporder_store_reviews_v1';
@@ -212,23 +218,134 @@ export async function updateSalesAgent(agent: SalesAgent, newPassword?: string):
   return updated;
 }
 
+const AGENT_SELECT_COLS =
+  'id, auth_user_id, name, email, phone, referral_code, password_hash, is_active, is_banned, ban_reason, total_leads, total_approved, created_at, updated_at';
+
+async function fetchAuthenticatedSalesAgentProfile(
+  authUserId: string,
+  email: string
+): Promise<{ agent: SalesAgent | null; error?: string }> {
+  if (!supabase) return { agent: null };
+  // 1. Primary lookup by auth_user_id (matches RLS policy: auth.uid() = auth_user_id)
+  const { data: byAuth, error: byAuthErr } = await supabase
+    .from('sales_agents')
+    .select(AGENT_SELECT_COLS)
+    .eq('auth_user_id', authUserId)
+    .maybeSingle();
+
+  if (byAuth) {
+    return { agent: mapAgentRow(byAuth as Row) };
+  }
+
+  // 2. Fallback lookup by email (for Super Admin testing or rows missing auth_user_id link)
+  if (email) {
+    const { data: byEmail, error: byEmailErr } = await supabase
+      .from('sales_agents')
+      .select(AGENT_SELECT_COLS)
+      .ilike('email', email)
+      .maybeSingle();
+    if (byEmail) {
+      return { agent: mapAgentRow(byEmail as Row) };
+    }
+    if (byEmailErr && byEmailErr.code !== 'PGRST116') {
+      return { agent: null, error: byEmailErr.message };
+    }
+  }
+
+  if (byAuthErr && byAuthErr.code !== 'PGRST116') {
+    return { agent: null, error: byAuthErr.message };
+  }
+  return { agent: null };
+}
+
+export async function restoreSalesAgentSession(): Promise<SalesAgent | null> {
+  if (!isSupabaseConfigured || !supabase) return null;
+  try {
+    const { data, error } = await supabase.auth.getSession();
+    const user = data?.session?.user;
+    if (error || !user) return null;
+    const role = String(user.app_metadata?.role || '').toLowerCase();
+    // Only auto-restore reseller sessions (or check linked row cleanly without affecting store owners)
+    if (role !== 'reseller' && role !== 'admin') return null;
+
+    const cleanEmail = String(user.email || '').trim().toLowerCase();
+    const { agent } = await fetchAuthenticatedSalesAgentProfile(user.id, cleanEmail);
+    if (!agent) return null;
+
+    const access = evaluateSalesAgentAccess(agent);
+    if (!access.allowed) {
+      if (role === 'reseller') {
+        await supabase.auth.signOut().catch(() => {});
+      }
+      return null;
+    }
+    return agent;
+  } catch {
+    return null;
+  }
+}
+
+export async function signOutSalesAgent(): Promise<void> {
+  clearCachedPortalRoleState();
+  if (!isSupabaseConfigured || !supabase) return;
+  try {
+    await supabase.auth.signOut();
+  } catch {
+    // ignore sign-out network errors
+  }
+}
+
 export async function authenticateSalesAgent(
   email: string,
   password: string,
   agents: SalesAgent[]
 ): Promise<{ agent?: SalesAgent; error?: string }> {
   const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !password) {
+    return { error: 'Enter both your email and password.' };
+  }
+
+  // Live Supabase mode: sign in via Supabase Auth first because `sales_agents` RLS blocks anon reads.
+  if (isSupabaseConfigured && supabase) {
+    const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
+      email: cleanEmail,
+      password,
+    });
+    if (authError || !authData?.user) {
+      return { error: mapResellerAuthError(authError?.message) };
+    }
+
+    const authUser = authData.user;
+    const role = String(authUser.app_metadata?.role || '').toLowerCase();
+    const { agent, error: profileErr } = await fetchAuthenticatedSalesAgentProfile(
+      authUser.id,
+      cleanEmail
+    );
+
+    if (profileErr && !agent) {
+      if (role === 'reseller') {
+        await supabase.auth.signOut().catch(() => {});
+      }
+      return { error: `Could not load sales agent profile: ${profileErr}` };
+    }
+
+    const access = evaluateSalesAgentAccess(agent);
+    if (!access.allowed || !agent) {
+      if (role === 'reseller') {
+        await supabase.auth.signOut().catch(() => {});
+      }
+      return { error: access.error || 'No sales agent account found for this email.' };
+    }
+
+    cachePortalRoleHint('reseller');
+    return { agent };
+  }
+
+  // Offline / local demo mode fallback
   const match = agents.find((a) => a.email.trim().toLowerCase() === cleanEmail);
-  if (!match) {
-    return { error: 'No sales agent account found for this email.' };
-  }
-  if (match.isBanned) {
-    return {
-      error: `Account suspended${match.banReason ? `: ${match.banReason}` : '. Contact Duklo Admin.'}`,
-    };
-  }
-  if (!match.isActive) {
-    return { error: 'This sales agent account is currently deactivated.' };
+  const access = evaluateSalesAgentAccess(match);
+  if (!access.allowed || !match) {
+    return { error: access.error || 'No sales agent account found for this email.' };
   }
   const ok = hashPassword(password) === match.passwordHash;
   if (!ok) {

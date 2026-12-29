@@ -8,6 +8,11 @@ import {
   isRateLimitAuthError,
   resolvePasswordResetRedirectUrl,
 } from '../utils/authRedirect';
+import {
+  cachePortalRoleHint,
+  clearCachedPortalRoleState,
+  normalizePortalRole,
+} from '../utils/pwaAuth';
 
 /**
  * Pure role & AuthUser resolver from a verified Supabase Auth user.
@@ -20,8 +25,14 @@ export function resolveSupabaseAuthUser(
   const appMeta = (sbUser.app_metadata || {}) as Record<string, unknown>;
   const userMeta = (sbUser.user_metadata || {}) as Record<string, unknown>;
 
-  const rawRole = typeof appMeta.role === 'string' ? appMeta.role.toLowerCase() : '';
-  const role: UserRole = rawRole === 'admin' ? 'admin' : 'owner';
+  const rawRole = typeof appMeta.role === 'string' ? appMeta.role : '';
+  const normalizedRole = normalizePortalRole(rawRole);
+  const role: UserRole =
+    normalizedRole === 'admin'
+      ? 'admin'
+      : normalizedRole === 'reseller'
+        ? 'reseller'
+        : 'owner';
 
   const ownedShop = shops.find((s) => s.ownerId && s.ownerId === sbUser.id);
   const metaShopSlug =
@@ -145,10 +156,12 @@ export async function signInWithSupabase(
     };
   }
 
+  cachePortalRoleHint(user.role);
   return { user };
 }
 
 export async function signOutFromSupabase(): Promise<void> {
+  clearCachedPortalRoleState();
   if (!isSupabaseConfigured || !supabase) return;
   await supabase.auth.signOut();
 }

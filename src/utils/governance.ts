@@ -80,6 +80,32 @@ export function computeAgentPerformance(agentId: string, shops: Shop[]): AgentPe
   return { total, pending, approved, rejected };
 }
 
+/**
+ * Single Sales Partner Visibility Rule:
+ * - When there is only 1 active (non-banned) Sales Partner, automatically show ALL stores
+ *   (including stores created directly by Admin) so the sole partner can manage/activate/support them.
+ * - When there are >1 active Sales Partners, show only stores assigned to or onboarded by that partner.
+ */
+export function getVisibleStoresForAgent(
+  agent: SalesAgent | null | undefined,
+  shops: Shop[],
+  allAgents: SalesAgent[]
+): { stores: Shop[]; isSoleActivePartner: boolean } {
+  if (!agent) return { stores: [], isSoleActivePartner: false };
+  const activePartners = allAgents.filter((a) => a.isActive && !a.isBanned);
+  const isSoleActivePartner =
+    activePartners.length === 1 && activePartners[0].id === agent.id;
+
+  if (isSoleActivePartner) {
+    return { stores: shops, isSoleActivePartner: true };
+  }
+
+  return {
+    stores: shops.filter((s) => s.onboardedByAgentId === agent.id),
+    isSoleActivePartner: false,
+  };
+}
+
 export function isStorePendingApproval(shop?: Shop | null): boolean {
   return shop?.approvalStatus === 'pending_approval';
 }
@@ -377,4 +403,48 @@ export function buildResellerMailtoUrl(params: {
   const body = buildResellerInviteMessage(params);
   const recipient = params.email.trim().toLowerCase();
   return `mailto:${encodeURIComponent(recipient)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
+export function evaluateSalesAgentAccess(
+  agent: SalesAgent | null | undefined
+): { allowed: boolean; error?: string } {
+  if (!agent) {
+    return {
+      allowed: false,
+      error:
+        'No sales agent account found for this email. Ask Super Admin to verify your account in Sales Team & Agents.',
+    };
+  }
+  if (agent.isBanned) {
+    return {
+      allowed: false,
+      error: `Account suspended${agent.banReason ? `: ${agent.banReason}` : '. Contact Duklo Admin.'}`,
+    };
+  }
+  if (!agent.isActive) {
+    return {
+      allowed: false,
+      error: 'This sales agent account is currently deactivated.',
+    };
+  }
+  return { allowed: true };
+}
+
+export function mapResellerAuthError(rawMessage?: string | null): string {
+  const clean = (rawMessage || '').trim();
+  const lower = clean.toLowerCase();
+  if (
+    lower.includes('invalid login credentials') ||
+    lower.includes('invalid_grant') ||
+    lower.includes('email or password')
+  ) {
+    return 'Incorrect email or password. Please double-check your login details.';
+  }
+  if (lower.includes('email not confirmed')) {
+    return 'Please confirm your email address first, or ask Super Admin to resend your welcome invite.';
+  }
+  if (lower.includes('rate limit') || lower.includes('too many requests')) {
+    return 'Too many login attempts. Please wait a minute and try again.';
+  }
+  return clean || 'Unable to sign in right now. Please try again.';
 }

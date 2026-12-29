@@ -500,7 +500,7 @@ export interface LoyaltyAccount {
   updatedAt: string;
 }
 
-export type UserRole = 'admin' | 'owner';
+export type UserRole = 'admin' | 'owner' | 'reseller';
 export type AuthMode = 'login' | 'forgot' | 'reset';
 
 export type StaffRole = 'chef' | 'waiter' | 'cashier' | 'manager';
@@ -730,6 +730,25 @@ export interface QrCodeRecord {
   assignedAt?: string | null;
   createdAt: string;
   updatedAt?: string;
+}
+
+export type TableQrType = 'pre_printed' | 'custom';
+export type TableQrStatus = 'unassigned' | 'active';
+export type TableQrAssignedRole = 'admin' | 'sales_partner' | 'owner';
+
+export interface TableQrRecord {
+  id: string;
+  qrCode: string;
+  storeId?: string | null;
+  storeSlug?: string;
+  storeName?: string;
+  tableNumber?: string | null;
+  qrType: TableQrType;
+  status: TableQrStatus;
+  assignedBy?: string | null;
+  assignedByRole?: TableQrAssignedRole | null;
+  activatedAt?: string | null;
+  createdAt: string;
 }
 
 export type DashboardTab =

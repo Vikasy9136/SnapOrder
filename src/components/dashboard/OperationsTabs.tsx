@@ -4,6 +4,7 @@ import { uploadMediaFile } from '../../lib/mediaUpload';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { ImageUploadCameraField } from '../ImageUploadCameraField';
 import type {
+  AuthUser,
   DayKey,
   DeliveryDistanceSlab,
   DeliveryPricingMode,
@@ -19,8 +20,11 @@ import type {
   QRLogoStyle,
   QRPatternStyle,
   Shop,
+  TableQrRecord,
 } from '../../types';
 import { PromotionsManagerSection } from '../PromotionsManagerSection';
+import { TableQrManager } from '../TableQrManager';
+import { PasskeySecurityCard } from '../PasskeySecurityCard';
 import { getDefaultQRDesign, resolveQRDesignForShop } from '../../utils/campaigns';
 import {
   buildOfferWhatsAppMessage,
@@ -543,7 +547,18 @@ export const DeliveryRulesTab: React.FC<{
 export const QRGeneratorTab: React.FC<{
   shop: Shop;
   onUpdateShop: (shop: Shop) => void;
-}> = ({ shop, onUpdateShop }) => {
+  tableQrCodes?: TableQrRecord[];
+  onTableQrCodesChange?: (next: TableQrRecord[]) => void;
+  tableQrMigrationMissing?: boolean;
+  actorUserId?: string | null;
+}> = ({
+  shop,
+  onUpdateShop,
+  tableQrCodes = [],
+  onTableQrCodesChange,
+  tableQrMigrationMissing = false,
+  actorUserId,
+}) => {
   const tableOrderingEnabled = resolveEnableTableOrdering(shop);
   const [tables, setTables] = useState(
     tableOrderingEnabled ? Math.max(1, shop.tableCount || 6) : 0
@@ -1293,6 +1308,21 @@ export const QRGeneratorTab: React.FC<{
           </>
         )}
       </div>
+
+      {/* Restaurant/Cafe ONLY: Custom Table QR Code Standees (never shown for Kirana/Retail) */}
+      {shop.businessType === 'restaurant' && (
+        <div className="no-print">
+          <TableQrManager
+            role="owner"
+            shops={[shop]}
+            lockedStore={shop}
+            records={tableQrCodes}
+            onRecordsChange={onTableQrCodesChange || (() => {})}
+            actorUserId={actorUserId}
+            migrationMissing={tableQrMigrationMissing}
+          />
+        </div>
+      )}
     </div>
   );
 };
@@ -1504,7 +1534,8 @@ export const OffersTab: React.FC<{
 export const StoreSettingsTab: React.FC<{
   shop: Shop;
   onUpdateShop: (shop: Shop) => void;
-}> = ({ shop, onUpdateShop }) => {
+  currentUser?: AuthUser | null;
+}> = ({ shop, onUpdateShop, currentUser }) => {
   const [name, setName] = useState(shop.name);
   const [tagline, setTagline] = useState(shop.tagline);
   const [themeColor, setThemeColor] = useState(shop.themeColor);
@@ -2297,6 +2328,15 @@ export const StoreSettingsTab: React.FC<{
           )}
         </div>
       </form>
+
+      {currentUser && (
+        <PasskeySecurityCard
+          userId={currentUser.id}
+          email={currentUser.email}
+          role="owner"
+          displayName={currentUser.name}
+        />
+      )}
     </div>
   );
 };

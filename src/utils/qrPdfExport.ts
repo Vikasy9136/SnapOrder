@@ -1,7 +1,8 @@
 import jsPDF from 'jspdf';
 import QRCode from 'qrcode';
-import type { QrCodeRecord } from '../types';
+import type { QrCodeRecord, TableQrRecord } from '../types';
 import { buildQrRedirectUrl } from './qrInventory';
+import { buildTableQrFilename, buildTableQrRedirectUrl } from './tableQr';
 import { getPlatformSettingsSnapshot } from '../contexts/PlatformSettingsContext';
 import { DEFAULT_APP_LOGO_URL } from './platformSettings';
 import {
@@ -597,6 +598,231 @@ export async function exportSimpleStoreQrPdf(params: ExportSimpleStoreQrParams):
     storeName: params.storeName,
     ext: 'pdf',
   });
+  doc.save(filename);
+  return filename;
+}
+
+export interface ExportTableQrBatchPdfParams {
+  items: TableQrRecord[];
+  mode: 'pre_printed' | 'custom';
+  layout?: QrSheetLayout;
+  theme?: QrStandeeTheme;
+  siteBaseUrl?: string;
+  restaurantNameOverride?: string;
+}
+
+/**
+ * Generates an A4 print-ready PDF for Restaurant Table QR Codes:
+ * - `pre_printed`: blank "TABLE NO." dashed write-in box + restaurant branding space + cut-marks
+ * - `custom`: pre-printed Restaurant Name + prominent Table Number badge
+ */
+export async function exportTableQrBatchPdf(
+  params: ExportTableQrBatchPdfParams
+): Promise<string> {
+  const { items, mode, layout = 'standee_9', theme = 'brand', siteBaseUrl } = params;
+  if (items.length === 0) {
+    throw new Error('No table QR codes selected to export.');
+  }
+
+  const brand = getPlatformSettingsSnapshot();
+  const appName = (brand.brandName || 'Duklo').trim();
+  const tagline = 'Dine-In Table QR Ordering';
+  const primaryHex = brand.primaryColor || '#FF6B00';
+  const secondaryHex = brand.secondaryColor || '#0C831F';
+  const isDarkMatte = mode === 'custom' && theme === 'dark_matte';
+  const [pr, pg, pb] = hexToRgb(primaryHex, [255, 107, 0]);
+  const [sr, sg, sb] = hexToRgb(secondaryHex, [12, 131, 31]);
+  const headerRgb: [number, number, number] = isDarkMatte ? [15, 23, 42] : [pr, pg, pb];
+  const bracketRgb: [number, number, number] = isDarkMatte ? [pr, pg, pb] : [sr, sg, sb];
+  const footerLines = buildStandeeFooterLines({
+    supportPhone: brand.supportPhone,
+    appName,
+  });
+
+  const appLogoPng = await loadImageAsPngDataUrl(brand.logoUrl || DEFAULT_APP_LOGO_URL);
+  const grid = getStandeeGridConfig(layout);
+  const s = layout === 'standee_4' ? 1.42 : layout === 'sticker_16' ? 0.74 : 1.0;
+
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+
+  for (let i = 0; i < items.length; i += 1) {
+    if (i > 0 && i % grid.perPage === 0) doc.addPage();
+    const pos = i % grid.perPage;
+    const col = pos % grid.cols;
+    const row = Math.floor(pos / grid.cols);
+    const x = grid.marginX + col * (grid.cardW + grid.gap);
+    const y = grid.marginY + row * (grid.cardH + grid.gap);
+    const cx = x + grid.cardW / 2;
+    const item = items[i];
+
+    // Cut guide dashed border
+    doc.setDrawColor(148, 163, 184);
+    doc.setLineWidth(0.2);
+    doc.setLineDashPattern([1.2, 1.2], 0);
+    doc.rect(x - 1.2, y - 1.2, grid.cardW + 2.4, grid.cardH + 2.4, 'S');
+    doc.setLineDashPattern([], 0);
+
+    // Card background
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(x, y, grid.cardW, grid.cardH, 3.0 * s, 3.0 * s, 'FD');
+
+    // Header band with Duklo logo
+    const headerH = 14.5 * s;
+    doc.setFillColor(headerRgb[0], headerRgb[1], headerRgb[2]);
+    doc.roundedRect(x, y, grid.cardW, headerH, 3.0 * s, 3.0 * s, 'F');
+    doc.rect(x, y + headerH - 3.0 * s, grid.cardW, 3.0 * s, 'F');
+
+    if (isDarkMatte) {
+      doc.setFillColor(pr, pg, pb);
+      doc.rect(x, y + headerH - 0.9 * s, grid.cardW, 0.9 * s, 'F');
+    }
+
+    if (appLogoPng) {
+      const logoSize = 8.4 * s;
+      const logoX = x + 3.8 * s;
+      const logoY = y + (headerH - logoSize) / 2;
+      doc.setFillColor(255, 255, 255);
+      doc.roundedRect(logoX - 0.6 * s, logoY - 0.6 * s, logoSize + 1.2 * s, logoSize + 1.2 * s, 1.5 * s, 1.5 * s, 'F');
+      doc.addImage(appLogoPng, 'PNG', logoX, logoY, logoSize, logoSize, undefined, 'FAST');
+
+      const textX = logoX + logoSize + 2.4 * s;
+      const maxW = grid.cardW - (textX - x) - 3.0 * s;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5 * s);
+      doc.setTextColor(255, 255, 255);
+      doc.text(truncateToFit(doc, appName, maxW), textX, y + 6.9 * s);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(4.4 * s);
+      doc.setTextColor(241, 245, 249);
+      doc.text(truncateToFit(doc, tagline, maxW), textX, y + 10.9 * s);
+    } else {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10.5 * s);
+      doc.setTextColor(255, 255, 255);
+      doc.text(truncateToFit(doc, appName, grid.cardW - 8 * s), cx, y + 7.2 * s, { align: 'center' });
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(4.5 * s);
+      doc.setTextColor(241, 245, 249);
+      doc.text(tagline, cx, y + 11.2 * s, { align: 'center' });
+    }
+
+    // Restaurant name / Table No. box
+    const boxX = x + 3.5 * s;
+    const boxW = grid.cardW - 7 * s;
+    const boxY = y + headerH + 2.4 * s;
+    const boxH = 12.2 * s;
+    const restaurantTitle = (params.restaurantNameOverride || item.storeName || '').trim();
+
+    if (mode === 'custom' && restaurantTitle) {
+      doc.setFillColor(248, 250, 252);
+      doc.setDrawColor(203, 213, 225);
+      doc.setLineWidth(0.35);
+      doc.roundedRect(boxX, boxY, boxW, boxH, 2.0 * s, 2.0 * s, 'FD');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.8 * s);
+      doc.setTextColor(15, 23, 42);
+      doc.text(truncateToFit(doc, restaurantTitle, boxW - 4 * s), cx, boxY + 4.8 * s, {
+        align: 'center',
+      });
+
+      const pillLabel = (item.tableNumber || 'TABLE').toUpperCase();
+      doc.setFillColor(pr, pg, pb);
+      const tPillW = Math.min(boxW - 6 * s, 28 * s);
+      const tPillH = 4.9 * s;
+      doc.roundedRect(cx - tPillW / 2, boxY + 6.1 * s, tPillW, tPillH, 2.4 * s, 2.4 * s, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(5.0 * s);
+      doc.setTextColor(255, 255, 255);
+      doc.text(truncateToFit(doc, pillLabel, tPillW - 3 * s), cx, boxY + 6.1 * s + 3.3 * s, {
+        align: 'center',
+      });
+    } else {
+      // Pre-printed blank write-in box for Restaurant Name + TABLE NO.
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(148, 163, 184);
+      doc.setLineWidth(0.3);
+      doc.setLineDashPattern([1.1, 0.9], 0);
+      doc.roundedRect(boxX, boxY, boxW, boxH, 2.0 * s, 2.0 * s, 'FD');
+      doc.setLineDashPattern([], 0);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(3.6 * s);
+      doc.setTextColor(100, 116, 139);
+      doc.text('RESTAURANT NAME', boxX + 2.2 * s, boxY + 3.0 * s);
+
+      doc.setDrawColor(203, 213, 225);
+      doc.setLineWidth(0.25);
+      doc.line(boxX + 2.0 * s, boxY + 6.8 * s, boxX + boxW - 2.0 * s, boxY + 6.8 * s);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(4.1 * s);
+      doc.setTextColor(pr, pg, pb);
+      doc.text('TABLE NO.:', boxX + 2.2 * s, boxY + 10.2 * s);
+    }
+
+    // Call-to-action header
+    const actionY = boxY + boxH + 4.4 * s;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2 * s);
+    doc.setTextColor(15, 23, 42);
+    doc.text('SCAN FOR DINE-IN MENU', cx, actionY, { align: 'center' });
+
+    // QR Code
+    const qrUrl = buildTableQrRedirectUrl(item.qrCode, siteBaseUrl);
+    const qrDataUrl = await QRCode.toDataURL(qrUrl, {
+      errorCorrectionLevel: 'H',
+      margin: 1,
+      width: 900,
+      color: { dark: '#0F172A', light: '#FFFFFF' },
+    });
+
+    const footerBlockH = (footerLines.phoneLine ? 7.8 : 5.5) * s;
+    const footerBottomY = y + grid.cardH - 2.0 * s;
+    const codePillH = 5.4 * s;
+    const codePillY = footerBottomY - footerBlockH - codePillH - 1.8 * s;
+    const qrTop = actionY + 2.5 * s;
+    const availQrH = Math.max(18, codePillY - qrTop - 2.2 * s);
+    const maxQrSize = Math.min(grid.cardW - 14 * s, availQrH);
+    const qrX = cx - maxQrSize / 2;
+    const qrY = qrTop + (availQrH - maxQrSize) / 2;
+    const pad = 1.6 * s;
+
+    doc.setFillColor(255, 255, 255);
+    doc.roundedRect(qrX - pad, qrY - pad, maxQrSize + pad * 2, maxQrSize + pad * 2, 2.0 * s, 2.0 * s, 'F');
+    drawCornerBrackets(doc, qrX - pad, qrY - pad, maxQrSize + pad * 2, maxQrSize + pad * 2, 4.2 * s, bracketRgb, 0.55 * Math.min(1.25, s));
+    doc.addImage(qrDataUrl, 'PNG', qrX, qrY, maxQrSize, maxQrSize, undefined, 'FAST');
+
+    // Case-sensitive 8-char ID badge
+    const badgeW = Math.min(grid.cardW - 12 * s, 30 * s);
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.25);
+    doc.roundedRect(cx - badgeW / 2, codePillY, badgeW, codePillH, 1.5 * s, 1.5 * s, 'FD');
+    doc.setFont('courier', 'bold');
+    doc.setFontSize(6.6 * s);
+    doc.setTextColor(15, 23, 42);
+    doc.text(item.qrCode, cx, codePillY + codePillH / 2 + 1.1 * s, { align: 'center' });
+
+    // Clean Footer (no dev credit)
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(3.9 * s);
+    doc.setTextColor(100, 116, 139);
+    if (footerLines.phoneLine) {
+      doc.text(truncateToFit(doc, footerLines.phoneLine, grid.cardW - 6 * s), cx, footerBottomY - 3.6 * s, { align: 'center' });
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(4.2 * s);
+    doc.setTextColor(71, 85, 105);
+    doc.text(truncateToFit(doc, footerLines.poweredByLine, grid.cardW - 6 * s), cx, footerBottomY - 1.1 * s, { align: 'center' });
+  }
+
+  const filename = buildTableQrFilename([
+    mode === 'pre_printed' ? 'preprinted-kit' : params.restaurantNameOverride || items[0]?.storeName || 'custom',
+    `${items.length}`,
+  ]);
   doc.save(filename);
   return filename;
 }

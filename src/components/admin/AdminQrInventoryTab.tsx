@@ -20,7 +20,8 @@ import {
   Unlink,
   X,
 } from 'lucide-react';
-import type { QrCodeRecord, QrCodeStatus, Shop } from '../../types';
+import type { QrCodeRecord, QrCodeStatus, Shop, TableQrRecord } from '../../types';
+import { TableQrManager } from '../TableQrManager';
 import {
   adminDeleteQrCode,
   adminUpdateQrCode,
@@ -60,6 +61,9 @@ interface AdminQrInventoryTabProps {
   siteBaseUrl?: string;
   onQrCodesChange: (next: QrCodeRecord[]) => void;
   onRefresh?: () => Promise<void> | void;
+  tableQrCodes?: TableQrRecord[];
+  tableQrMigrationMissing?: boolean;
+  onTableQrCodesChange?: (next: TableQrRecord[]) => void;
 }
 
 const ALLOWED_LOGO_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml']);
@@ -222,6 +226,9 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
   siteBaseUrl,
   onQrCodesChange,
   onRefresh,
+  tableQrCodes = [],
+  tableQrMigrationMissing = false,
+  onTableQrCodesChange,
 }) => {
   const { showToast } = useToast();
   const { settings: brandSettings } = usePlatformSettings();
@@ -1891,6 +1898,17 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
           </div>
         </div>
       )}
+
+      {/* Restaurant-Only Table QR Code Printing & Management */}
+      <TableQrManager
+        role="admin"
+        shops={shops}
+        records={tableQrCodes}
+        onRecordsChange={onTableQrCodesChange || (() => {})}
+        actorUserId={adminUserId}
+        siteBaseUrl={siteBaseUrl}
+        migrationMissing={tableQrMigrationMissing}
+      />
 
       {/* Admin Link QR to Store Modal (camera scanner — no QR dropdown) */}
       <AdminLinkQrModal

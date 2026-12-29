@@ -173,11 +173,20 @@ import {
 } from './services/referralService';
 import { DEFAULT_REFERRAL_SETTINGS, generateStoreReferralCode, normalizeReferralCode } from './utils/referrals';
 import { fetchQrCodes, mapQrRow } from './services/qrCodeService';
+import { fetchTableQrCodes, mapTableQrRow } from './services/tableQrService';
 import { useRealtimeTable } from './hooks/useRealtimeTable';
 import { aggregateRealtimeStatus, mergeRealtimeRecord } from './utils/realtime';
 import { triggerNewOrderPushAlert } from './services/pushService';
 import { generateTempPassword } from './utils/adminOnboarding';
 import { isStoreBanned, isStorePendingApproval, isStoreRejected } from './utils/governance';
+import {
+  cachePortalRoleHint,
+  clearCachedPortalRoleState,
+  evaluatePortalRouteGuard,
+  resolveDashboardRouteForRole,
+  shouldAutoRedirectOnStartup,
+} from './utils/pwaAuth';
+import { DukloStartupSplash } from './components/DukloStartupSplash';
 import type {
   NoticePriority,
   QrCodeRecord,
@@ -188,6 +197,7 @@ import type {
   SalesAgent,
   StoreImprovementNotice,
   StoreReview,
+  TableQrRecord,
 } from './types';
 import {
   hashPassword,
@@ -550,6 +560,8 @@ function AppContent() {
   const [salesAgents, setSalesAgents] = useState<SalesAgent[]>([]);
   const [qrCodes, setQrCodes] = useState<QrCodeRecord[]>([]);
   const [qrMigrationMissing, setQrMigrationMissing] = useState(false);
+  const [tableQrCodes, setTableQrCodes] = useState<TableQrRecord[]>([]);
+  const [tableQrMigrationMissing, setTableQrMigrationMissing] = useState(false);
   const [storeReviews, setStoreReviews] = useState<StoreReview[]>([]);
   const [improvementNotices, setImprovementNotices] = useState<StoreImprovementNotice[]>([]);
   const [referralSettings, setReferralSettings] = useState<ReferralSettings>(DEFAULT_REFERRAL_SETTINGS);
@@ -557,14 +569,25 @@ function AppContent() {
   const { showToast } = useToast();
 
   const shopsRef = useRef<Shop[]>(db.shops);
+  const routeRef = useRef<PortalRoute>(route);
+  const didStartupRedirectRef = useRef(false);
   useEffect(() => {
     shopsRef.current = db.shops;
   }, [db.shops]);
+  useEffect(() => {
+    routeRef.current = route;
+  }, [route]);
 
   const refreshQrCodes = useCallback(async () => {
     const res = await fetchQrCodes(shopsRef.current);
     setQrCodes(res.items);
     setQrMigrationMissing(res.migrationMissing);
+  }, []);
+
+  const refreshTableQrCodes = useCallback(async () => {
+    const res = await fetchTableQrCodes(shopsRef.current);
+    setTableQrCodes(res.items);
+    setTableQrMigrationMissing(res.migrationMissing);
   }, []);
 
   useEffect(() => {
@@ -620,6 +643,14 @@ function AppContent() {
     if (route.view !== 'admin' && route.view !== 'sales_portal') return;
     void refreshQrCodes();
   }, [refreshQrCodes, route.view, currentUser?.id]);
+
+  // Gate Table QR loading to Admin, Sales Portal, and Owner Dashboard routes
+  useEffect(() => {
+    if (route.view !== 'admin' && route.view !== 'sales_portal' && route.view !== 'dashboard') {
+      return;
+    }
+    void refreshTableQrCodes();
+  }, [refreshTableQrCodes, route.view, currentUser?.id]);
 
   // Real-time: stores (`shops`) across all views (preserves joined delivery/loyalty settings on UPDATE)
   const shopsLiveStatus = useRealtimeTable<Record<string, unknown>>({
@@ -737,6 +768,35 @@ function AppContent() {
     },
   });
 
+  // Real-time: restaurant Table QR codes across Admin, Sales Partner, and Restaurant Owner dashboards
+  const tableQrRealtimeEnabled =
+    route.view === 'admin' || route.view === 'sales_portal' || route.view === 'dashboard';
+  const tableQrCodesLiveStatus = useRealtimeTable<Record<string, unknown>>({
+    table: 'table_qr_codes',
+    enabled: tableQrRealtimeEnabled,
+    channelKey: 'app-table-qr-codes',
+    onInsert: (row) => {
+      const shopsById = new Map(shopsRef.current.map((s) => [s.id, s]));
+      const mapped = mapTableQrRow(row, shopsById);
+      if (!mapped.id) return;
+      setTableQrCodes((prev) => mergeRealtimeRecord(prev, 'INSERT', mapped));
+    },
+    onUpdate: (row) => {
+      const shopsById = new Map(shopsRef.current.map((s) => [s.id, s]));
+      const mapped = mapTableQrRow(row, shopsById);
+      if (!mapped.id) return;
+      setTableQrCodes((prev) => mergeRealtimeRecord(prev, 'UPDATE', mapped));
+    },
+    onDelete: (oldRow) => {
+      const oldId = typeof oldRow.id === 'string' ? oldRow.id : '';
+      if (!oldId) return;
+      setTableQrCodes((prev) => mergeRealtimeRecord(prev, 'DELETE', null, oldId));
+    },
+    onReconnect: () => {
+      void refreshTableQrCodes();
+    },
+  });
+
   // Real-time: referrals tracking for Admin & Store Owner dashboards
   const referralsRealtimeEnabled = route.view === 'admin' || route.view === 'dashboard';
   const referralsLiveStatus = useRealtimeTable<Record<string, unknown>>({
@@ -794,6 +854,7 @@ function AppContent() {
     shopsLiveStatus,
     refSettingsLiveStatus,
     ...(qrRealtimeEnabled ? [qrCodesLiveStatus] : []),
+    ...(tableQrRealtimeEnabled ? [tableQrCodesLiveStatus] : []),
     ...(referralsRealtimeEnabled ? [referralsLiveStatus] : []),
     ...(agentsRealtimeEnabled ? [agentsLiveStatus] : []),
   ]);
@@ -868,6 +929,24 @@ function AppContent() {
         const sbUser = await getCurrentSupabaseUser(snapshot.shops);
         if (active && sbUser) {
           setCurrentUser(sbUser);
+          cachePortalRoleHint(sbUser.role);
+          // Persistent PWA startup auto-login redirect (runs once on boot, skips QR scans & recovery links)
+          if (
+            !didStartupRedirectRef.current &&
+            !initialAuthCallback.isRecovery &&
+            !initialAuthCallback.errorMessage &&
+            shouldAutoRedirectOnStartup(routeRef.current)
+          ) {
+            didStartupRedirectRef.current = true;
+            const targetRoute = resolveDashboardRouteForRole(sbUser.role, sbUser.shopSlug);
+            const targetPath = routeToPath(targetRoute);
+            if (`${window.location.pathname}${window.location.search}` !== targetPath) {
+              window.history.replaceState({}, '', targetPath);
+            }
+            setRoute(targetRoute);
+          }
+        } else if (active) {
+          clearCachedPortalRoleState();
         }
       } catch (err) {
         if (!active) return;
@@ -1120,43 +1199,43 @@ function AppContent() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Clean URL redirect when an unauthenticated user or mismatched owner opens /:shopSlug/dashboard
+  // Strict role-based route guards for Admin (/mai-hi-hun), Sales Partner (/sales), and Store Dashboard (/:slug/dashboard)
   useEffect(() => {
-    if (isHydrating || route.view !== 'dashboard') return;
-    const requestedSlug = route.shopSlug || db.shops[0]?.slug;
-    const activeShop = db.shops.find((s) => s.slug === requestedSlug);
-    if (!activeShop) return;
-    // Strict RBAC: Super Admin stays in Admin Panel and never drops into the Store Owner order dashboard
-    if (currentUser?.role === 'admin') {
-      const adminStoresRoute: PortalRoute = { view: 'admin', tab: 'stores' };
-      const adminPath = routeToPath(adminStoresRoute);
-      if (`${window.location.pathname}${window.location.search}` !== adminPath) {
-        window.history.replaceState({}, '', adminPath);
-      }
-      setRoute(adminStoresRoute);
-      showToast({
-        title: 'Use Admin Manage Store',
-        description: 'Super Admins manage stores, offers, banners, and themes inside the Admin Panel.',
-        variant: 'info',
-      });
+    if (isHydrating) return;
+    if (route.view !== 'admin' && route.view !== 'sales_portal' && route.view !== 'dashboard') {
       return;
     }
-    const canAccess =
-      currentUser?.role === 'owner' &&
-      (currentUser.shopSlug === activeShop.slug ||
-        Boolean(activeShop.ownerId && activeShop.ownerId === currentUser.id));
-    if (!canAccess) {
-      const nextLoginRoute: PortalRoute = {
-        view: 'owner_login',
-        shopSlug: activeShop.slug,
-        upgradePlanId: route.upgradePlanId,
-        billing: route.billing,
-      };
-      const loginPath = routeToPath(nextLoginRoute);
-      if (`${window.location.pathname}${window.location.search}` !== loginPath) {
-        window.history.replaceState({}, '', loginPath);
+
+    const activeShop =
+      route.view === 'dashboard'
+        ? db.shops.find((s) => s.slug === (route.shopSlug || db.shops[0]?.slug))
+        : undefined;
+    if (route.view === 'dashboard' && !activeShop) return;
+
+    const guard = evaluatePortalRouteGuard({
+      route,
+      role: currentUser?.role || null,
+      ownerShopSlug: currentUser?.shopSlug || null,
+      targetShopOwnerMatches: Boolean(
+        activeShop?.ownerId && currentUser?.id && activeShop.ownerId === currentUser.id
+      ),
+    });
+
+    if (!guard.allowed && guard.redirectTo) {
+      // Allow unauthenticated users on /mai-hi-hun to view the dedicated AdminLoginGate inline
+      if (route.view === 'admin' && !currentUser) return;
+      const nextPath = routeToPath(guard.redirectTo);
+      if (`${window.location.pathname}${window.location.search}` !== nextPath) {
+        window.history.replaceState({}, '', nextPath);
       }
-      setRoute(nextLoginRoute);
+      setRoute(guard.redirectTo);
+      if (currentUser && guard.reason) {
+        showToast({
+          title: 'Access restricted',
+          description: guard.reason,
+          variant: 'info',
+        });
+      }
     }
   }, [isHydrating, route, db.shops, currentUser, showToast]);
 
@@ -1177,23 +1256,22 @@ function AppContent() {
   ) => {
     if (nextUsers) setUsers(nextUsers);
     setCurrentUser(user);
-    if (user.role === 'admin') {
-      navigate({ view: 'admin' });
-    } else {
-      navigate({
-        view: 'dashboard',
-        shopSlug: user.shopSlug || 'sharma-kirana',
-        tab: 'orders',
-      });
-    }
+    cachePortalRoleHint(user.role);
+    navigate(resolveDashboardRouteForRole(user.role, user.shopSlug));
   };
 
   const handleSignOut = () => {
+    clearCachedPortalRoleState();
+    const wasSales = currentUser?.role === 'reseller' || route.view === 'sales_portal';
     if (isSupabaseConfigured) {
       void signOutFromSupabase();
     }
     setCurrentUser(null);
-    navigate({ view: 'landing' });
+    if (wasSales) {
+      navigate({ view: 'sales_portal' });
+    } else {
+      navigate({ view: 'auth', mode: 'login' });
+    }
   };
 
   const handleAssignShopOwner = useCallback(
@@ -3292,15 +3370,7 @@ function AppContent() {
 
   if (isHydrating && isSupabaseConfigured) {
     if (route.view === 'storefront') return <StorefrontSkeleton />;
-    if (
-      route.view === 'admin' ||
-      route.view === 'dashboard' ||
-      route.view === 'staff_login' ||
-      route.view === 'chef_kds' ||
-      route.view === 'waiter_panel'
-    ) {
-      return <DashboardSkeleton label="Connecting to Supabase..." />;
-    }
+    return <DukloStartupSplash label="Checking your Duklo session..." />;
   }
 
   return (
@@ -3333,6 +3403,9 @@ function AppContent() {
           shops={db.shops}
           qrCodes={qrCodes}
           onQrCodesChange={setQrCodes}
+          tableQrCodes={tableQrCodes}
+          tableQrMigrationMissing={tableQrMigrationMissing}
+          onTableQrCodesChange={setTableQrCodes}
           subscriptionPlans={db.subscriptionPlans}
           onSubmitStoreForApproval={handleSubmitStoreForApproval}
           onResubmitStore={handleResubmitStore}
@@ -3433,6 +3506,9 @@ function AppContent() {
             qrMigrationMissing={qrMigrationMissing}
             onQrCodesChange={setQrCodes}
             onRefreshQrCodes={refreshQrCodes}
+            tableQrCodes={tableQrCodes}
+            tableQrMigrationMissing={tableQrMigrationMissing}
+            onTableQrCodesChange={setTableQrCodes}
             storeReviews={storeReviews}
             improvementNotices={improvementNotices}
             onCreateAgent={handleCreateAgent}
@@ -3602,6 +3678,9 @@ function AppContent() {
             onAcknowledgeNotice={handleAcknowledgeNotice}
             referralSettings={referralSettings}
             referrals={referrals.filter((r) => r.referrerStoreId === activeShop.id)}
+            tableQrCodes={tableQrCodes}
+            tableQrMigrationMissing={tableQrMigrationMissing}
+            onTableQrCodesChange={setTableQrCodes}
           />
         );
       })()}

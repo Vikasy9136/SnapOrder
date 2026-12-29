@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  Fingerprint,
   Keyboard,
   Link2,
   Loader2,
@@ -17,6 +18,7 @@ import {
   Presentation,
   QrCode,
   RefreshCw,
+  ShieldCheck,
   Store,
   UtensilsCrossed,
   X,
@@ -30,11 +32,19 @@ import type {
   Shop,
   SubscriptionPlan,
   SubscriptionPlanRecord,
+  TableQrRecord,
 } from '../types';
-import { authenticateSalesAgent } from '../services/governanceService';
+import {
+  authenticateSalesAgent,
+  restoreSalesAgentSession,
+  signOutSalesAgent,
+} from '../services/governanceService';
 import { activatePreprintedQr, resolveQrCode, type ResolveQrResult } from '../services/qrCodeService';
 import { extractQrCodeFromScan, normalizeQrCode } from '../utils/qrInventory';
 import { QrScannerModal } from './QrScannerModal';
+import { TableQrManager } from './TableQrManager';
+import { PasskeySecurityCard } from './PasskeySecurityCard';
+import { isPasskeySupported, promptPasskeyQuickSignIn } from '../utils/passkey';
 import { getDefaultThemeForBusinessType } from '../data/themes';
 import {
   formatFullShopAddress,
@@ -44,7 +54,7 @@ import {
   validateAdminNewStoreForm,
 } from '../utils/adminOnboarding';
 import { normalizeSlug } from '../utils/commerce';
-import { computeAgentPerformance } from '../utils/governance';
+import { computeAgentPerformance, getVisibleStoresForAgent } from '../utils/governance';
 import { SetupGuideTab } from './admin/SetupGuideTab';
 import { SnapOrderLogo } from './SnapOrderLogo';
 import { ImageUploadCameraField } from './ImageUploadCameraField';
@@ -56,6 +66,9 @@ interface SalesAgentPortalProps {
   shops: Shop[];
   qrCodes?: QrCodeRecord[];
   onQrCodesChange?: (next: QrCodeRecord[]) => void;
+  tableQrCodes?: TableQrRecord[];
+  tableQrMigrationMissing?: boolean;
+  onTableQrCodesChange?: (next: TableQrRecord[]) => void;
   subscriptionPlans: SubscriptionPlanRecord[];
   onSubmitStoreForApproval: (shop: Shop, agent: SalesAgent) => Promise<{ ok: boolean; error?: string }>;
   onResubmitStore: (shop: Shop) => Promise<void>;
@@ -63,13 +76,16 @@ interface SalesAgentPortalProps {
   realtimeStatus?: RealtimeStatus;
 }
 
-type PortalTab = 'pitch' | 'submit' | 'leads' | 'guide';
+type PortalTab = 'pitch' | 'submit' | 'leads' | 'table_qrs' | 'guide' | 'security';
 
 export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
   agents,
   shops,
   qrCodes = [],
   onQrCodesChange,
+  tableQrCodes = [],
+  tableQrMigrationMissing = false,
+  onTableQrCodesChange,
   subscriptionPlans,
   onSubmitStoreForApproval,
   onResubmitStore,
@@ -82,6 +98,25 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
   const [loggingIn, setLoggingIn] = useState(false);
+  const [passkeySupported, setPasskeySupported] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+
+  useEffect(() => {
+    setPasskeySupported(isPasskeySupported());
+  }, []);
+
+  // Restore an existing authenticated reseller session after reload
+  useEffect(() => {
+    let cancelled = false;
+    void restoreSalesAgentSession().then((restored) => {
+      if (!cancelled && restored) {
+        setActiveAgent(restored);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const [tab, setTab] = useState<PortalTab>('pitch');
 
@@ -162,9 +197,12 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
     [shops]
   );
 
-  const myShops = useMemo(
-    () => (activeAgent ? shops.filter((s) => s.onboardedByAgentId === activeAgent.id) : []),
-    [shops, activeAgent]
+  const { stores: myShops, isSoleActivePartner } = useMemo(
+    () =>
+      activeAgent
+        ? getVisibleStoresForAgent(activeAgent, shops, agents)
+        : { stores: [], isSoleActivePartner: false },
+    [shops, activeAgent, agents]
   );
 
   const perf = useMemo(
@@ -444,6 +482,25 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
             >
               {loggingIn ? 'Signing in...' : 'Sign In to /sales'}
             </button>
+
+            {passkeySupported && (
+              <button
+                type="button"
+                disabled={passkeyBusy}
+                onClick={async () => {
+                  setLoginError('');
+                  setPasskeyBusy(true);
+                  const res = await promptPasskeyQuickSignIn(loginEmail);
+                  setPasskeyBusy(false);
+                  if (res.verifiedEmail) setLoginEmail(res.verifiedEmail);
+                  if (!res.ok) setLoginError(res.message);
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 py-2.5 text-xs font-bold text-slate-800 disabled:opacity-60 cursor-pointer"
+              >
+                <Fingerprint className="w-4 h-4 text-[#FF6B00]" aria-hidden="true" />
+                {passkeyBusy ? 'Checking Passkey...' : 'Sign in with Passkey'}
+              </button>
+            )}
           </form>
 
           <button
@@ -486,7 +543,12 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setActiveAgent(null)}
+              onClick={() => {
+                setActiveAgent(null);
+                setLoginPassword('');
+                setLoginError('');
+                void signOutSalesAgent();
+              }}
               className="inline-flex items-center gap-1 rounded-lg bg-slate-900 text-white px-3 py-1.5 text-xs font-bold cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
@@ -524,8 +586,14 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
           {[
             { id: 'pitch' as const, label: 'Pitch & Demos', Icon: Presentation },
             { id: 'submit' as const, label: 'Submit New Store', Icon: Plus },
-            { id: 'leads' as const, label: `My Stores (${myShops.length})`, Icon: Store },
+            {
+              id: 'leads' as const,
+              label: isSoleActivePartner ? `All Stores (${myShops.length})` : `My Stores (${myShops.length})`,
+              Icon: Store,
+            },
+            { id: 'table_qrs' as const, label: 'Table QRs', Icon: QrCode },
             { id: 'guide' as const, label: 'Setup & Printer Guide', Icon: BookOpen },
+            { id: 'security' as const, label: 'Security', Icon: ShieldCheck },
           ].map(({ id, label, Icon }) => (
             <button
               key={id}
@@ -884,9 +952,17 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
           </form>
         )}
 
-        {/* Tab: My Submitted Stores */}
+        {/* Tab: My / All Visible Stores */}
         {tab === 'leads' && (
           <div className="space-y-3">
+            {isSoleActivePartner && (
+              <div className="rounded-xl border border-emerald-200 bg-[#ECFDF5] px-4 py-2.5 text-xs text-[#065F46] flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-[#0C831F] shrink-0" aria-hidden="true" />
+                <span>
+                  <strong>All Stores (Sole Active Partner):</strong> Showing every store in Duklo (including Admin-added stores) so you can support and activate QRs seamlessly.
+                </span>
+              </div>
+            )}
             {myShops.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center space-y-2">
                 <Store className="w-9 h-9 text-slate-300 mx-auto" />
@@ -1008,8 +1084,30 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
           </div>
         )}
 
-        {/* Tab: Setup Guide */}
-        {tab === 'guide' && <SetupGuideTab shops={myShops} compact />}
+        {/* Tab: Restaurant Table QR Codes */}
+        {tab === 'table_qrs' && (
+          <TableQrManager
+            role="sales_partner"
+            shops={myShops}
+            records={tableQrCodes}
+            onRecordsChange={onTableQrCodesChange || (() => {})}
+            actorUserId={activeAgent.authUserId || activeAgent.id}
+            migrationMissing={tableQrMigrationMissing}
+          />
+        )}
+
+        {/* Tab: Setup Guide (strictly non-admin: hides SMTP / Edge Function secrets) */}
+        {tab === 'guide' && <SetupGuideTab shops={myShops} compact isAdminView={false} />}
+
+        {/* Tab: Security (Passkey Biometric Setup) */}
+        {tab === 'security' && (
+          <PasskeySecurityCard
+            userId={activeAgent.authUserId || activeAgent.id}
+            email={activeAgent.email}
+            role="reseller"
+            displayName={activeAgent.name}
+          />
+        )}
       </main>
 
       {/* One-Time Pre-Printed QR Activation Modal */}

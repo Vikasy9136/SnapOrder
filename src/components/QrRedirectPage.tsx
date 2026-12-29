@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Briefcase, Home, Loader2, QrCode } from 'lucide-react';
 import type { PortalRoute, Shop } from '../types';
 import { resolveQrCode, type ResolveQrResult } from '../services/qrCodeService';
+import { resolveTableQrCode } from '../services/tableQrService';
 import { SnapOrderLogo } from './SnapOrderLogo';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 
@@ -19,18 +20,55 @@ export const QrRedirectPage: React.FC<QrRedirectPageProps> = ({ code, shops, onN
   useEffect(() => {
     let cancelled = false;
     setState('loading');
-    void resolveQrCode(code, shops).then((res) => {
+    void (async () => {
+      const storeRes = await resolveQrCode(code, shops);
       if (cancelled) return;
-      setResult(res);
-      setState('resolved');
-      if (res.status === 'active' && res.storeSlug) {
+      if (storeRes.found) {
+        setResult(storeRes);
+        setState('resolved');
+        if (storeRes.status === 'active' && storeRes.storeSlug) {
+          onNavigate({
+            view: 'storefront',
+            shopSlug: storeRes.storeSlug,
+            tableNumber: storeRes.tableNumber || undefined,
+          });
+        }
+        return;
+      }
+
+      // Check Restaurant-specific Table QR codes
+      const tableRes = await resolveTableQrCode(code, shops);
+      if (cancelled) return;
+      if (tableRes.status === 'active' && tableRes.storeSlug) {
+        setResult({
+          found: true,
+          code: tableRes.qrCode,
+          status: 'active',
+          storeSlug: tableRes.storeSlug,
+          storeName: tableRes.storeName,
+          tableNumber: tableRes.tableNumber,
+        });
+        setState('resolved');
         onNavigate({
           view: 'storefront',
-          shopSlug: res.storeSlug,
-          tableNumber: res.tableNumber || undefined,
+          shopSlug: tableRes.storeSlug,
+          tableNumber: tableRes.tableNumber || undefined,
         });
+        return;
       }
-    });
+      if (tableRes.status === 'unassigned') {
+        setResult({
+          found: true,
+          code: tableRes.qrCode,
+          status: 'unassigned',
+        });
+        setState('resolved');
+        return;
+      }
+
+      setResult(storeRes);
+      setState('resolved');
+    })();
     return () => {
       cancelled = true;
     };

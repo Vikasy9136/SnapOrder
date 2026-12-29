@@ -16,6 +16,7 @@ import {
 } from '../../services/authService';
 import type { AuthUser } from '../../types';
 import { deleteAdminUser, upsertAdminUser } from '../../utils/auth';
+import { PasskeySecurityCard } from '../PasskeySecurityCard';
 
 interface AdminAccountsTabProps {
   users: AuthUser[];
@@ -325,6 +326,13 @@ export const AdminAccountsTab: React.FC<AdminAccountsTabProps> = ({
           </div>
         </div>
       </section>
+
+      <PasskeySecurityCard
+        userId={currentUser.id}
+        email={currentUser.email}
+        role="admin"
+        displayName={currentUser.name}
+      />
 
       {/* Other Super Administrators */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">

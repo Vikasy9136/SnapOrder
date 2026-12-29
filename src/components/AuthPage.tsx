@@ -4,12 +4,14 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  Fingerprint,
   KeyRound,
   Lock,
   Mail,
   ShieldCheck,
   Store,
 } from 'lucide-react';
+import { isPasskeySupported, promptPasskeyQuickSignIn } from '../utils/passkey';
 import type { AuthMode, AuthUser, PortalRoute, Shop } from '../types';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
@@ -66,7 +68,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [successMsg, setSuccessMsg] = useState('');
   const [privacyAccepted, setPrivacyAccepted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [passkeySupported, setPasskeySupported] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
   const { remainingSeconds, isCoolingDown, startCooldown } = useResetCooldown();
+
+  useEffect(() => {
+    setPasskeySupported(isPasskeySupported());
+  }, []);
 
   useEffect(() => {
     const nextMode: AuthMode =
@@ -426,6 +434,32 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     >
                       {submitting ? 'Signing In...' : 'Sign In'}
                     </button>
+
+                    {passkeySupported && (
+                      <button
+                        type="button"
+                        disabled={passkeyBusy}
+                        onClick={async () => {
+                          setError('');
+                          setSuccessMsg('');
+                          setPasskeyBusy(true);
+                          const res = await promptPasskeyQuickSignIn(email);
+                          setPasskeyBusy(false);
+                          if (res.verifiedEmail) {
+                            setEmail(res.verifiedEmail);
+                          }
+                          if (res.ok) {
+                            setSuccessMsg(res.message);
+                          } else {
+                            setError(res.message);
+                          }
+                        }}
+                        className="w-full inline-flex items-center justify-center gap-2 rounded-full border border-slate-300 bg-white hover:bg-slate-50 py-2.5 text-sm font-bold text-slate-800 disabled:opacity-60 transition-colors cursor-pointer"
+                      >
+                        <Fingerprint className="w-4 h-4 text-[#FF6B00]" aria-hidden="true" />
+                        {passkeyBusy ? 'Checking Passkey...' : 'Sign in with Passkey'}
+                      </button>
+                    )}
 
                     <p className="text-xs text-[#6B7280] pt-3 border-t border-[#F3F4F6] leading-relaxed">
                       Need a store login? Reach out via{' '}

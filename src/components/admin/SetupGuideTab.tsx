@@ -35,6 +35,8 @@ interface SetupGuideTabProps {
   preselectedShopName?: string;
   preselectedPhone?: string;
   compact?: boolean;
+  /** Strictly true only inside the Super Admin Console (/mai-hi-hun). */
+  isAdminView?: boolean;
 }
 
 const CATEGORY_TABS: {
@@ -55,6 +57,7 @@ export const SetupGuideTab: React.FC<SetupGuideTabProps> = ({
   preselectedShopName = '',
   preselectedPhone = '',
   compact = false,
+  isAdminView = false,
 }) => {
   const [category, setCategory] = useState<SetupGuideCategory>(initialCategory);
   const [selectedSlug, setSelectedSlug] = useState<string>(preselectedShopSlug);
@@ -454,68 +457,70 @@ export const SetupGuideTab: React.FC<SetupGuideTabProps> = ({
         </div>
       </section>
 
-      {/* Supabase Auth + Email Secrets Deployment Checklist */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3 shadow-xs">
-        <div className="space-y-0.5">
-          <h3 className="text-sm font-bold text-[#111827]">
-            Supabase Auth + Email Secrets (Admin Onboarding Function)
-          </h3>
-          <p className="text-xs text-slate-600">
-            Run these commands once in your terminal to activate live Supabase Auth account creation and branded Gmail SMTP Welcome Emails when adding stores or sales agents (no RESEND_API_KEY needed).
-          </p>
-        </div>
-
-        <div className="space-y-2.5">
-          <div className="rounded-xl bg-[#111827] border border-slate-800 p-3 flex flex-wrap items-start justify-between gap-2">
-            <code className="font-mono text-[11px] sm:text-xs text-emerald-400 break-all leading-relaxed flex-1">
-              supabase secrets set SMTP_HOST=smtp.gmail.com SMTP_PORT=465 SMTP_USER=vikashometv91@gmail.com SMTP_PASS=your_16_char_app_password SITE_URL=https://snaporder.ai.studio
-            </code>
-            <button
-              type="button"
-              onClick={() =>
-                void copyValue(
-                  'supabase secrets set SMTP_HOST=smtp.gmail.com SMTP_PORT=465 SMTP_USER=vikashometv91@gmail.com SMTP_PASS=your_16_char_app_password SITE_URL=https://snaporder.ai.studio',
-                  'smtp-secrets'
-                )
-              }
-              className="inline-flex items-center gap-1 rounded-lg bg-[#0C831F] hover:bg-[#096c19] text-white px-2.5 py-1.5 text-[11px] font-bold shrink-0 cursor-pointer"
-            >
-              {copiedKey === 'smtp-secrets' ? (
-                <Check className="w-3.5 h-3.5" aria-hidden="true" />
-              ) : (
-                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-              )}
-              {copiedKey === 'smtp-secrets' ? 'Copied' : 'Copy'}
-            </button>
+      {/* Supabase Auth + Email Secrets Deployment Checklist (Super Admin ONLY) */}
+      {isAdminView && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3 shadow-xs">
+          <div className="space-y-0.5">
+            <h3 className="text-sm font-bold text-[#111827]">
+              Supabase Auth + Email Secrets (Admin Onboarding Function)
+            </h3>
+            <p className="text-xs text-slate-600">
+              Run these commands once in your terminal to activate live Supabase Auth account creation and branded Gmail SMTP Welcome Emails when adding stores or sales agents (no RESEND_API_KEY needed).
+            </p>
           </div>
 
-          <div className="rounded-xl bg-slate-900 border border-slate-800 p-3 flex flex-wrap items-center justify-between gap-2">
-            <code className="font-mono text-[11px] sm:text-xs text-slate-100 break-all">
-              supabase functions deploy admin-create-store admin-update-store-email send-order-receipt-email {CREATE_RESELLER_FN}
-            </code>
-            <button
-              type="button"
-              onClick={() =>
-                void copyValue(
-                  `supabase functions deploy admin-create-store admin-update-store-email send-order-receipt-email ${CREATE_RESELLER_FN}`,
-                  'deploy-fn'
-                )
-              }
-              className="inline-flex items-center gap-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 px-2.5 py-1.5 text-[11px] font-bold shrink-0 cursor-pointer"
-            >
-              {copiedKey === 'deploy-fn' ? (
-                <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
-              ) : (
-                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-              )}
-              {copiedKey === 'deploy-fn' ? 'Copied' : 'Copy'}
-            </button>
+          <div className="space-y-2.5">
+            <div className="rounded-xl bg-[#111827] border border-slate-800 p-3 flex flex-wrap items-start justify-between gap-2">
+              <code className="font-mono text-[11px] sm:text-xs text-emerald-400 break-all leading-relaxed flex-1">
+                supabase secrets set SMTP_HOST=smtp.gmail.com SMTP_PORT=465 SMTP_USER=vikashometv91@gmail.com SMTP_PASS=your_16_char_app_password SITE_URL=https://snaporder.ai.studio
+              </code>
+              <button
+                type="button"
+                onClick={() =>
+                  void copyValue(
+                    'supabase secrets set SMTP_HOST=smtp.gmail.com SMTP_PORT=465 SMTP_USER=vikashometv91@gmail.com SMTP_PASS=your_16_char_app_password SITE_URL=https://snaporder.ai.studio',
+                    'smtp-secrets'
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-lg bg-[#0C831F] hover:bg-[#096c19] text-white px-2.5 py-1.5 text-[11px] font-bold shrink-0 cursor-pointer"
+              >
+                {copiedKey === 'smtp-secrets' ? (
+                  <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                {copiedKey === 'smtp-secrets' ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-slate-900 border border-slate-800 p-3 flex flex-wrap items-center justify-between gap-2">
+              <code className="font-mono text-[11px] sm:text-xs text-slate-100 break-all">
+                supabase functions deploy admin-create-store admin-update-store-email send-order-receipt-email {CREATE_RESELLER_FN}
+              </code>
+              <button
+                type="button"
+                onClick={() =>
+                  void copyValue(
+                    `supabase functions deploy admin-create-store admin-update-store-email send-order-receipt-email ${CREATE_RESELLER_FN}`,
+                    'deploy-fn'
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 px-2.5 py-1.5 text-[11px] font-bold shrink-0 cursor-pointer"
+              >
+                {copiedKey === 'deploy-fn' ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                {copiedKey === 'deploy-fn' ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              If your Supabase Dashboard uses editor slugs, paste <code className="font-mono text-slate-700">supabase/functions/create-reseller/index.ts</code> into <code className="font-mono text-slate-700">{CREATE_RESELLER_FN}</code> and redeploy so reseller welcome emails use Gmail SMTP instead of <code className="font-mono text-slate-700">RESEND_API_KEY</code>.
+            </p>
           </div>
-          <p className="text-[11px] text-slate-500 leading-relaxed">
-            If your Supabase Dashboard uses editor slugs, paste <code className="font-mono text-slate-700">supabase/functions/create-reseller/index.ts</code> into <code className="font-mono text-slate-700">{CREATE_RESELLER_FN}</code> and redeploy so reseller welcome emails use Gmail SMTP instead of <code className="font-mono text-slate-700">RESEND_API_KEY</code>.
-          </p>
-        </div>
-      </section>
+        </section>
+      )}
     </div>
   );
 };

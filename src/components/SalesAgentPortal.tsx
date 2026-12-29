@@ -42,7 +42,8 @@ import {
 import { activatePreprintedQr, resolveQrCode, type ResolveQrResult } from '../services/qrCodeService';
 import { extractQrCodeFromScan, normalizeQrCode } from '../utils/qrInventory';
 import { QrScannerModal } from './QrScannerModal';
-import { TableQrManager } from './TableQrManager';
+import { GpsLocationDetector } from './GpsLocationDetector';
+import { SellerStoreDetailsModal } from './SellerStoreDetailsModal';
 import { PasskeySecurityCard } from './PasskeySecurityCard';
 import { isPasskeySupported, promptPasskeyQuickSignIn } from '../utils/passkey';
 import { getDefaultThemeForBusinessType } from '../data/themes';
@@ -72,11 +73,12 @@ interface SalesAgentPortalProps {
   subscriptionPlans: SubscriptionPlanRecord[];
   onSubmitStoreForApproval: (shop: Shop, agent: SalesAgent) => Promise<{ ok: boolean; error?: string }>;
   onResubmitStore: (shop: Shop) => Promise<void>;
+  onUpdateShop?: (shop: Shop) => void;
   onNavigate: (route: PortalRoute) => void;
   realtimeStatus?: RealtimeStatus;
 }
 
-type PortalTab = 'pitch' | 'submit' | 'leads' | 'table_qrs' | 'guide' | 'security';
+type PortalTab = 'pitch' | 'submit' | 'leads' | 'guide' | 'security';
 
 export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
   agents,
@@ -89,6 +91,7 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
   subscriptionPlans,
   onSubmitStoreForApproval,
   onResubmitStore,
+  onUpdateShop,
   onNavigate,
   realtimeStatus = 'live',
 }) => {
@@ -133,6 +136,9 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
   const [area, setArea] = useState('');
   const [city, setCity] = useState('');
   const [pincode, setPincode] = useState('');
+  const [latitude, setLatitude] = useState<number | undefined>(undefined);
+  const [longitude, setLongitude] = useState<number | undefined>(undefined);
+  const [detailShopId, setDetailShopId] = useState<string | null>(null);
   const [upiId, setUpiId] = useState('');
   const [logoUrl, setLogoUrl] = useState('');
   const [bannerUrl, setBannerUrl] = useState('');
@@ -295,6 +301,8 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
       area: area.trim(),
       city: city.trim(),
       pincode: normalizePincode(pincode),
+      latitude,
+      longitude,
       isOpen: false,
       status: 'paused',
       plan,
@@ -372,6 +380,8 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
       setArea('');
       setCity('');
       setPincode('');
+      setLatitude(undefined);
+      setLongitude(undefined);
       setUpiId('');
       setLogoUrl('');
       setBannerUrl('');
@@ -591,7 +601,6 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
               label: isSoleActivePartner ? `All Stores (${myShops.length})` : `My Stores (${myShops.length})`,
               Icon: Store,
             },
-            { id: 'table_qrs' as const, label: 'Table QRs', Icon: QrCode },
             { id: 'guide' as const, label: 'Setup & Printer Guide', Icon: BookOpen },
             { id: 'security' as const, label: 'Security', Icon: ShieldCheck },
           ].map(({ id, label, Icon }) => (
@@ -815,8 +824,22 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
                 />
               </div>
               <div className="sm:col-span-2">
+                <GpsLocationDetector
+                  latitude={latitude}
+                  longitude={longitude}
+                  onDetected={(res) => {
+                    if (typeof res.latitude === 'number') setLatitude(res.latitude);
+                    if (typeof res.longitude === 'number') setLongitude(res.longitude);
+                    if (res.fullAddress) setStreet(res.fullAddress);
+                    if (res.area) setArea(res.area);
+                    if (res.city) setCity(res.city);
+                    if (res.pincode) setPincode(res.pincode);
+                  }}
+                />
+              </div>
+              <div className="sm:col-span-2">
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Street / Shop No. *
+                  Full Address / Street &amp; Landmark *
                 </label>
                 <input
                   type="text"
@@ -984,13 +1007,25 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
                 return (
                   <article
                     key={shop.id}
-                    className="rounded-2xl border border-slate-200 bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setDetailShopId(shop.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setDetailShopId(shop.id);
+                      }
+                    }}
+                    className="rounded-2xl border border-slate-200 hover:border-[#FF6B00] hover:shadow-sm transition-all bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer text-left"
                   >
                     <div className="min-w-0 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="text-sm sm:text-base font-bold text-[#111827] truncate">
                           {shop.name}
                         </h3>
+                        <span className="inline-flex items-center rounded-full bg-slate-100 text-slate-700 px-2 py-0.5 text-[10px] font-bold">
+                          {shop.businessType === 'restaurant' ? 'Restaurant / Cafe' : 'Retail / Kirana'}
+                        </span>
                         {status === 'pending_approval' && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-900 px-2.5 py-0.5 text-[11px] font-bold">
                             <Clock className="w-3 h-3" /> Pending Admin Approval
@@ -1010,6 +1045,11 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
                       <div className="text-xs font-mono text-slate-500">
                         /{shop.slug} · {shop.ownerEmail} · {shop.phoneWhatsApp}
                       </div>
+                      {shop.address && (
+                        <div className="text-xs text-slate-600 truncate">
+                          {shop.address}
+                        </div>
+                      )}
 
                       {/* Linked Pre-Printed QR Badges (strictly locked for Resellers) */}
                       {linkedQrs.length > 0 && (
@@ -1040,7 +1080,17 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <div
+                      className="flex flex-wrap items-center gap-2 shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setDetailShopId(shop.id)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white px-3 py-1.5 text-xs font-bold cursor-pointer"
+                      >
+                        View Details
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
@@ -1055,7 +1105,7 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
                         className="inline-flex items-center gap-1 rounded-lg border border-[#FED7AA] bg-[#FFF5EB] hover:bg-orange-100 text-[#C2410C] px-3 py-1.5 text-xs font-bold cursor-pointer"
                       >
                         <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        {linkedQrs.length > 0 ? 'Activate Another QR' : 'Activate Pre-Printed QR'}
+                        {linkedQrs.length > 0 ? 'Activate Another QR' : 'Link QR'}
                       </button>
                       {status === 'approved' && (
                         <button
@@ -1084,17 +1134,7 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
           </div>
         )}
 
-        {/* Tab: Restaurant Table QR Codes */}
-        {tab === 'table_qrs' && (
-          <TableQrManager
-            role="sales_partner"
-            shops={myShops}
-            records={tableQrCodes}
-            onRecordsChange={onTableQrCodesChange || (() => {})}
-            actorUserId={activeAgent.authUserId || activeAgent.id}
-            migrationMissing={tableQrMigrationMissing}
-          />
-        )}
+        {/* Global Table QR tab intentionally removed — Table QRs live strictly inside Restaurant Store Details */}
 
         {/* Tab: Setup Guide (strictly non-admin: hides SMTP / Edge Function secrets) */}
         {tab === 'guide' && <SetupGuideTab shops={myShops} compact isAdminView={false} />}
@@ -1300,6 +1340,27 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
           </form>
         </div>
       )}
+
+      <SellerStoreDetailsModal
+        shop={myShops.find((s) => s.id === detailShopId) || null}
+        qrCodes={qrCodes}
+        tableQrCodes={tableQrCodes}
+        tableQrMigrationMissing={tableQrMigrationMissing}
+        actorUserId={activeAgent.authUserId || activeAgent.id}
+        onTableQrCodesChange={onTableQrCodesChange}
+        onClose={() => setDetailShopId(null)}
+        onOpenActivateQr={(targetShop) => {
+          setQrModalShop(targetShop);
+          setQrInputCode('');
+          setQrManualOpen(false);
+          setQrInputTable('');
+          setQrModalError('');
+          setQrModalLocked(false);
+          setQrResolved(null);
+        }}
+        onSaveStoreDetails={onUpdateShop}
+        onViewLive={(targetShop) => onNavigate({ view: 'storefront', shopSlug: targetShop.slug })}
+      />
 
       <QrScannerModal
         open={scannerTarget !== null}

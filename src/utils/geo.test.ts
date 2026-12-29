@@ -3,13 +3,16 @@ import test from 'node:test';
 import type { Product, Shop } from '../types';
 import {
   buildGoogleMapsNavigationUrl,
+  buildGoogleMapsUrl,
   doesShopDeliverToLocation,
   filterShopsByLocationRadius,
   findNearbyMatchingProducts,
   formatDistanceLabel,
+  formatGeolocationError,
   getDistanceKm,
   isValidIndianPincode,
   normalizeProductName,
+  parseNominatimReversePayload,
   sortShopsByDistance,
 } from './geo';
 
@@ -177,4 +180,38 @@ test('buildGoogleMapsNavigationUrl prefers GPS coordinates and falls back to enc
   assert.equal(buildGoogleMapsNavigationUrl({ lat: 999, lng: 12 }), null);
 });
 
+test('buildGoogleMapsUrl builds safe View on Map links with coords or address fallback', () => {
+  assert.equal(
+    buildGoogleMapsUrl(12.971599, 77.594566, 'MG Road'),
+    'https://www.google.com/maps?q=12.971599%2C77.594566'
+  );
+  assert.equal(
+    buildGoogleMapsUrl(undefined, undefined, 'Shop 12, Indiranagar'),
+    'https://www.google.com/maps/search/?api=1&query=Shop%2012%2C%20Indiranagar'
+  );
+  assert.equal(buildGoogleMapsUrl(undefined, undefined, '  '), null);
+});
 
+test('formatGeolocationError returns helpful user-facing messages for all error codes', () => {
+  assert.match(formatGeolocationError({ code: 1 }), /permission denied/i);
+  assert.match(formatGeolocationError({ code: 2 }), /signal unavailable/i);
+  assert.match(formatGeolocationError({ code: 3 }), /timed out/i);
+  assert.match(formatGeolocationError(null), /could not detect/i);
+});
+
+test('parseNominatimReversePayload extracts fullAddress, area, city, and valid Indian pincode', () => {
+  const parsed = parseNominatimReversePayload({
+    display_name: '12, 100 Feet Road, Indiranagar, Bengaluru, Karnataka, 560038, India',
+    address: {
+      house_number: '12',
+      road: '100 Feet Road',
+      suburb: 'Indiranagar',
+      city: 'Bengaluru',
+      postcode: '560038',
+    },
+  });
+  assert.equal(parsed?.fullAddress, '12, 100 Feet Road');
+  assert.equal(parsed?.area, 'Indiranagar');
+  assert.equal(parsed?.city, 'Bengaluru');
+  assert.equal(parsed?.pincode, '560038');
+});

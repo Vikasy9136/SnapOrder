@@ -3414,6 +3414,7 @@ function AppContent() {
           subscriptionPlans={db.subscriptionPlans}
           onSubmitStoreForApproval={handleSubmitStoreForApproval}
           onResubmitStore={handleResubmitStore}
+          onUpdateShop={handleUpdateShop}
           onNavigate={navigate}
           realtimeStatus={globalRealtimeStatus}
         />

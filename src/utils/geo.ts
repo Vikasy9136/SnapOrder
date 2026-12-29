@@ -207,46 +207,183 @@ export function filterShopsByLocationRadius<T extends ShopWithDistance>(
 }
 
 /**
- * Free zero-key OpenStreetMap Nominatim reverse lookup to turn GPS coords into Area/City.
- * Fails silently with null if offline or rate-limited.
+ * Builds a clean, safe Google Maps URL from coordinates or an address fallback.
+ */
+export function buildGoogleMapsUrl(
+  lat?: number,
+  lng?: number,
+  fallbackAddress?: string
+): string | null {
+  if (hasValidCoords(lat, lng)) {
+    return `https://www.google.com/maps?q=${encodeURIComponent(`${lat!.toFixed(6)},${lng!.toFixed(6)}`)}`;
+  }
+  const cleanAddr = (fallbackAddress || '').trim();
+  if (cleanAddr) {
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(cleanAddr)}`;
+  }
+  return null;
+}
+
+/**
+ * Formats browser Geolocation API errors into clear, helpful messages.
+ */
+export function formatGeolocationError(err?: { code?: number; message?: string } | null): string {
+  if (!err) return 'Could not detect location. Please try again or enter address manually.';
+  if (err.code === 1) {
+    return 'Location permission denied. Please allow location access in your browser settings and tap Re-detect Location.';
+  }
+  if (err.code === 2) {
+    return 'GPS signal unavailable. Move near a window or outdoors and try again, or enter the address manually.';
+  }
+  if (err.code === 3) {
+    return 'Location detection timed out due to a weak GPS signal. Please try again or enter the address manually.';
+  }
+  return err.message || 'Could not detect location. Please enter the address manually.';
+}
+
+export interface ReverseGeocodeResult {
+  fullAddress?: string;
+  area?: string;
+  city?: string;
+  pincode?: string;
+}
+
+/**
+ * Pure parser turning a Nominatim reverse-geocode JSON response into editable store address fields.
+ */
+export function parseNominatimReversePayload(data: {
+  display_name?: string;
+  address?: Record<string, string | undefined>;
+} | null | undefined): ReverseGeocodeResult | null {
+  const addr = data?.address;
+  if (!addr && !data?.display_name) return null;
+
+  const streetParts = [
+    addr?.house_number,
+    addr?.building,
+    addr?.shop || addr?.amenity,
+    addr?.road,
+    addr?.neighbourhood || addr?.quarter,
+  ]
+    .map((p) => (p || '').trim())
+    .filter(Boolean);
+
+  const dedupedStreet: string[] = [];
+  for (const part of streetParts) {
+    if (!dedupedStreet.some((existing) => existing.toLowerCase() === part.toLowerCase())) {
+      dedupedStreet.push(part);
+    }
+  }
+
+  const area =
+    addr?.suburb ||
+    addr?.neighbourhood ||
+    addr?.quarter ||
+    addr?.residential ||
+    addr?.village ||
+    addr?.town ||
+    addr?.road;
+  const city = addr?.city || addr?.town || addr?.state_district || addr?.county;
+  const rawPin = (addr?.postcode || '').replace(/\D/g, '').slice(0, 6);
+
+  const fullAddress =
+    dedupedStreet.join(', ') ||
+    (data?.display_name || '')
+      .split(',')
+      .slice(0, 3)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join(', ') ||
+    undefined;
+
+  return {
+    fullAddress,
+    area: area || undefined,
+    city: city && city !== area ? city : city || undefined,
+    pincode: isValidIndianPincode(rawPin) ? rawPin : undefined,
+  };
+}
+
+/**
+ * Free zero-key OpenStreetMap Nominatim reverse lookup to turn GPS coords into
+ * Full Address, Area/Locality, City, and Pincode. Fails cleanly with null if offline/rate-limited.
  */
 export async function reverseGeocodeCoords(
   lat: number,
   lng: number
-): Promise<{ area?: string; city?: string; pincode?: string } | null> {
+): Promise<ReverseGeocodeResult | null> {
   if (!hasValidCoords(lat, lng) || typeof fetch !== 'function') return null;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
+  const timer = setTimeout(() => controller.abort(), 8000);
   try {
     const res = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(String(lat))}&lon=${encodeURIComponent(String(lng))}&zoom=16&addressdetails=1`,
+      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${encodeURIComponent(String(lat))}&lon=${encodeURIComponent(String(lng))}&addressdetails=1`,
       { signal: controller.signal, headers: { Accept: 'application/json' } }
     );
     if (!res.ok) return null;
     const data = (await res.json()) as {
+      display_name?: string;
       address?: Record<string, string | undefined>;
     };
-    const addr = data?.address;
-    if (!addr) return null;
-    const area =
-      addr.suburb ||
-      addr.neighbourhood ||
-      addr.quarter ||
-      addr.road ||
-      addr.village ||
-      addr.town;
-    const city = addr.city || addr.state_district || addr.county || addr.town;
-    const rawPin = (addr.postcode || '').replace(/\D/g, '').slice(0, 6);
-    return {
-      area: area || undefined,
-      city: city && city !== area ? city : undefined,
-      pincode: isValidIndianPincode(rawPin) ? rawPin : undefined,
-    };
+    return parseNominatimReversePayload(data);
   } catch {
     return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+export interface DetectLocationResult {
+  ok: boolean;
+  latitude?: number;
+  longitude?: number;
+  fullAddress?: string;
+  area?: string;
+  city?: string;
+  pincode?: string;
+  geocodeFailed?: boolean;
+  error?: string;
+}
+
+/**
+ * Captures high-accuracy GPS coordinates via browser Geolocation API and reverse-geocodes
+ * them via OpenStreetMap Nominatim into editable store address fields.
+ */
+export function detectAndReverseGeocodeLocation(): Promise<DetectLocationResult> {
+  return new Promise((resolve) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      resolve({
+        ok: false,
+        error: 'GPS location is not supported on this browser. Please enter the address manually.',
+      });
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        void reverseGeocodeCoords(lat, lng).then((geo) => {
+          resolve({
+            ok: true,
+            latitude: lat,
+            longitude: lng,
+            fullAddress: geo?.fullAddress,
+            area: geo?.area,
+            city: geo?.city,
+            pincode: geo?.pincode,
+            geocodeFailed: !geo,
+          });
+        });
+      },
+      (err) => {
+        resolve({
+          ok: false,
+          error: formatGeolocationError(err),
+        });
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+  });
 }
 
 /**

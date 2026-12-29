@@ -25,6 +25,7 @@ import type {
 import { PromotionsManagerSection } from '../PromotionsManagerSection';
 import { TableQrManager } from '../TableQrManager';
 import { PasskeySecurityCard } from '../PasskeySecurityCard';
+import { GpsLocationDetector } from '../GpsLocationDetector';
 import { getDefaultQRDesign, resolveQRDesignForShop } from '../../utils/campaigns';
 import {
   buildOfferWhatsAppMessage,
@@ -38,6 +39,7 @@ import {
 } from '../../utils/commerce';
 import {
   DEFAULT_DELIVERY_RADIUS_KM,
+  detectAndReverseGeocodeLocation,
   isValidIndianPincode,
 } from '../../utils/geo';
 import {
@@ -1636,30 +1638,28 @@ export const StoreSettingsTab: React.FC<{
     });
   };
 
-  const handleUseCurrentGps = () => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+  const handleUseCurrentGps = async () => {
+    setGpsStatus('loading');
+    setGpsMessage('Detecting accurate GPS location & fetching readable address...');
+    const res = await detectAndReverseGeocodeLocation();
+    if (!res.ok) {
       setGpsStatus('error');
-      setGpsMessage('GPS geolocation is not supported on this browser.');
+      setGpsMessage(
+        res.error || 'Location permission denied. Enter Latitude/Longitude or Area/Pincode manually.'
+      );
       return;
     }
-    setGpsStatus('loading');
-    setGpsMessage('Detecting store coordinates...');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = Number(pos.coords.latitude.toFixed(6));
-        const lng = Number(pos.coords.longitude.toFixed(6));
-        setLatitudeInput(String(lat));
-        setLongitudeInput(String(lng));
-        setGpsStatus('ok');
-        setGpsMessage(`GPS captured: ${lat}, ${lng}. Click Save Store Settings to apply.`);
-      },
-      (err) => {
-        setGpsStatus('error');
-        setGpsMessage(
-          err.message || 'Location permission denied. Enter Latitude/Longitude or Area/Pincode manually.'
-        );
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
+    if (typeof res.latitude === 'number') setLatitudeInput(String(res.latitude));
+    if (typeof res.longitude === 'number') setLongitudeInput(String(res.longitude));
+    if (res.fullAddress) setAddress(res.fullAddress);
+    if (res.area) setArea(res.area);
+    if (res.city) setCity(res.city);
+    if (res.pincode) setPincode(res.pincode);
+    setGpsStatus('ok');
+    setGpsMessage(
+      res.geocodeFailed
+        ? `GPS captured (${res.latitude}, ${res.longitude}), address lookup unavailable — edit address fields below and click Save Store Settings.`
+        : 'GPS Captured & address auto-filled! You can edit shop number, landmark, area, city, or pincode below without losing coordinates. Click Save Store Settings to apply.'
     );
   };
 
@@ -2008,41 +2008,25 @@ export const StoreSettingsTab: React.FC<{
 
         {/* Store Location & GPS Card (Powers Smart Nearby Marketplace) */}
         <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-4 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <div className="flex items-start gap-2">
-              <MapPin className="w-4 h-4 text-[#FF6B00] mt-0.5 shrink-0" aria-hidden="true" />
-              <div>
-                <h3 className="text-sm font-bold text-[#111827]">Store Location &amp; GPS</h3>
-                <p className="text-xs text-slate-500">
-                  Helps nearby customers discover your store and see out-of-stock alternatives in their radius.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleUseCurrentGps}
-              disabled={gpsStatus === 'loading'}
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#111827] px-3 py-2 text-xs font-semibold text-white hover:bg-[#FF6B00] transition-colors shrink-0 cursor-pointer disabled:opacity-60"
-            >
-              {gpsStatus === 'loading' ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-              ) : (
-                <LocateFixed className="w-3.5 h-3.5" aria-hidden="true" />
-              )}
-              Use Current GPS Location
-            </button>
-          </div>
-
-          {gpsMessage && (
-            <div
-              className={`rounded-lg border px-3 py-2 text-xs font-medium ${
-                gpsStatus === 'ok'
-                  ? 'bg-[#ECFDF5] border-emerald-200 text-[#065F46]'
-                  : gpsStatus === 'error'
-                    ? 'bg-red-50 border-red-200 text-red-700'
-                    : 'bg-white border-slate-200 text-slate-600'
-              }`}
-            >
+          <GpsLocationDetector
+            compact
+            title="Store Location & GPS"
+            description="Helps nearby customers discover your store. All address fields remain editable after auto-fill."
+            latitude={latitudeInput.trim() ? Number(latitudeInput.trim()) : undefined}
+            longitude={longitudeInput.trim() ? Number(longitudeInput.trim()) : undefined}
+            onDetected={(res) => {
+              if (typeof res.latitude === 'number') setLatitudeInput(String(res.latitude));
+              if (typeof res.longitude === 'number') setLongitudeInput(String(res.longitude));
+              if (res.fullAddress) setAddress(res.fullAddress);
+              if (res.area) setArea(res.area);
+              if (res.city) setCity(res.city);
+              if (res.pincode) setPincode(res.pincode);
+              setGpsStatus('ok');
+              setGpsMessage('');
+            }}
+          />
+          {gpsStatus === 'error' && gpsMessage && (
+            <div className="rounded-lg border px-3 py-2 text-xs font-medium bg-red-50 border-red-200 text-red-700">
               {gpsMessage}
             </div>
           )}

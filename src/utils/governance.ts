@@ -303,3 +303,78 @@ export function buildApprovalWhatsAppUrl(params: {
   lines.push('', 'Welcome to Duklo!');
   return buildWaMeUrl(params.phone, lines.join('\n'));
 }
+
+export function isStaleResendSecretError(errorMsg?: string | null): boolean {
+  if (!errorMsg) return false;
+  const text = errorMsg.toLowerCase();
+  if (text.includes('no resend_api_key needed')) return false;
+  return text.includes('resend_api_key') && (text.includes('missing') || text.includes('secret'));
+}
+
+export function formatResellerEmailError(
+  errorMsg?: string | null,
+  functionSlug = 'clever-function'
+): string {
+  const clean = (errorMsg || '').trim();
+  if (isStaleResendSecretError(clean)) {
+    return `Deployed "${functionSlug}" Edge Function is outdated (still asking for RESEND_API_KEY). Redeploy supabase/functions/create-reseller/index.ts to "${functionSlug}" to send via your existing Gmail SMTP secrets (SMTP_USER / SMTP_PASS) — or use WhatsApp/Copy Invite below.`;
+  }
+  return (
+    clean ||
+    'Verify SMTP_USER and SMTP_PASS (Gmail SMTP) secrets in Supabase Edge Functions, then try again.'
+  );
+}
+
+export function buildResellerInviteMessage(params: {
+  name: string;
+  email: string;
+  referralCode?: string;
+  portalUrl?: string;
+  tempPassword?: string;
+}): string {
+  const origin =
+    typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.ai.studio';
+  const portalUrl = (params.portalUrl || `${origin}/sales`).trim();
+  const lines = [
+    `Welcome to Duklo, ${params.name.trim() || 'Partner'}!`,
+    '',
+    `Your Reseller / Sales Partner Portal account is ready.`,
+    `Portal Login: ${portalUrl}`,
+    `Registered Email: ${params.email.trim().toLowerCase()}`,
+  ];
+  if (params.referralCode?.trim()) {
+    lines.push(`Partner Code: ${params.referralCode.trim().toUpperCase()}`);
+  }
+  if (params.tempPassword?.trim()) {
+    lines.push(`Temporary Password: ${params.tempPassword.trim()}`);
+    lines.push('(Please change your password after your first login.)');
+  } else {
+    lines.push(`Use your password or tap "Forgot Password" on the login page to set a new one.`);
+  }
+  lines.push('', 'Team Duklo');
+  return lines.join('\n');
+}
+
+export function buildResellerWhatsAppUrl(params: {
+  phone: string;
+  name: string;
+  email: string;
+  referralCode?: string;
+  portalUrl?: string;
+  tempPassword?: string;
+}): string {
+  return buildWaMeUrl(params.phone, buildResellerInviteMessage(params));
+}
+
+export function buildResellerMailtoUrl(params: {
+  name: string;
+  email: string;
+  referralCode?: string;
+  portalUrl?: string;
+  tempPassword?: string;
+}): string {
+  const subject = 'Welcome to Duklo — Your Reseller Portal Login';
+  const body = buildResellerInviteMessage(params);
+  const recipient = params.email.trim().toLowerCase();
+  return `mailto:${encodeURIComponent(recipient)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}

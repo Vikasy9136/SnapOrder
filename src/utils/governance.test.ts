@@ -3,11 +3,16 @@ import test from 'node:test';
 import type { Shop, StoreImprovementNotice, StoreReview } from '../types';
 import {
   buildApprovalWhatsAppUrl,
+  buildResellerInviteMessage,
+  buildResellerMailtoUrl,
+  buildResellerWhatsAppUrl,
   computeAgentPerformance,
   computeStoreRatingSummary,
   filterNeedsAttentionStores,
+  formatResellerEmailError,
   generateReferralCode,
   getOpenNoticesForStore,
+  isStaleResendSecretError,
   isStorePubliclyAvailable,
   sortShopsByLowestRating,
   validateAgentForm,
@@ -169,4 +174,65 @@ test('buildApprovalWhatsAppUrl produces valid wa.me link with slug and login url
   assert.ok(decoded.includes('spicy-bite'));
   assert.ok(decoded.includes('Snap@123'));
   assert.ok(decoded.includes('APPROVED'));
+});
+
+test('isStaleResendSecretError detects outdated RESEND_API_KEY Edge Function error only', () => {
+  assert.equal(
+    isStaleResendSecretError('Missing Supabase Edge Function secret: RESEND_API_KEY.'),
+    true
+  );
+  assert.equal(
+    isStaleResendSecretError(
+      'Missing Supabase Edge Function secret(s): SMTP_USER, SMTP_PASS. Configure Gmail SMTP secrets (no RESEND_API_KEY needed).'
+    ),
+    false
+  );
+  assert.equal(isStaleResendSecretError('SMTP AUTH PASS failed'), false);
+  assert.equal(isStaleResendSecretError(undefined), false);
+});
+
+test('formatResellerEmailError translates stale RESEND_API_KEY error to clear redeploy guidance', () => {
+  const msg = formatResellerEmailError(
+    'Missing Supabase Edge Function secret: RESEND_API_KEY.',
+    'clever-function'
+  );
+  assert.ok(msg.includes('clever-function'));
+  assert.ok(msg.includes('SMTP_USER / SMTP_PASS'));
+  assert.ok(msg.includes('create-reseller'));
+
+  assert.equal(
+    formatResellerEmailError('SMTP AUTH failed', 'clever-function'),
+    'SMTP AUTH failed'
+  );
+});
+
+test('buildResellerInviteMessage, WhatsApp URL, and mailto URL include portal details', () => {
+  const text = buildResellerInviteMessage({
+    name: 'Vikas Yadav',
+    email: 'vsyadav67887@gmail.com',
+    referralCode: 'so-agt-01',
+    portalUrl: 'https://snaporder.ai.studio/sales',
+  });
+  assert.ok(text.includes('Vikas Yadav'));
+  assert.ok(text.includes('SO-AGT-01'));
+  assert.ok(text.includes('https://snaporder.ai.studio/sales'));
+  assert.ok(text.includes('Forgot Password'));
+
+  const wa = buildResellerWhatsAppUrl({
+    phone: '7700057018',
+    name: 'Vikas Yadav',
+    email: 'vsyadav67887@gmail.com',
+    referralCode: 'SO-AGT-01',
+    portalUrl: 'https://snaporder.ai.studio/sales',
+  });
+  assert.ok(wa.startsWith('https://wa.me/917700057018?text='));
+
+  const mailto = buildResellerMailtoUrl({
+    name: 'Vikas Yadav',
+    email: 'vsyadav67887@gmail.com',
+    referralCode: 'SO-AGT-01',
+    portalUrl: 'https://snaporder.ai.studio/sales',
+  });
+  assert.ok(mailto.startsWith('mailto:vsyadav67887%40gmail.com?subject='));
+  assert.ok(mailto.includes('Duklo'));
 });

@@ -55,7 +55,7 @@ export async function sendOnboardingWelcomeEmail(params: {
       sent: false,
       mode: 'preview',
       rendered,
-      note: 'Welcome email preview ready (connect Supabase + Resend to send live).',
+      note: 'Welcome email preview ready (configure Supabase Gmail SMTP secrets to send live).',
     };
   }
 
@@ -119,7 +119,7 @@ async function invokeSendEmail(params: {
       sent: false,
       mode: 'preview',
       rendered: params.rendered,
-      note: 'Preview ready (connect Supabase + Resend to send live).',
+      note: 'Preview ready (configure Supabase Gmail SMTP secrets to send live).',
     };
   }
   try {

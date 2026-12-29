@@ -9,6 +9,7 @@ import type {
 } from '../types';
 import { hashPassword } from '../utils/auth';
 import { normalizeEdgeFunctionSlug } from '../utils/edgeFunction';
+import { formatResellerEmailError, isStaleResendSecretError } from '../utils/governance';
 
 const AGENTS_KEY = 'snaporder_sales_agents_v1';
 const REVIEWS_KEY = 'snaporder_store_reviews_v1';
@@ -241,11 +242,12 @@ export interface CreateResellerResult {
   agent?: SalesAgent;
   emailSent: boolean;
   emailError?: string;
+  staleResendError?: boolean;
   error?: string;
   mode: 'edge_function' | 'fallback';
 }
 
-const CREATE_RESELLER_FN = normalizeEdgeFunctionSlug(
+export const CREATE_RESELLER_FN = normalizeEdgeFunctionSlug(
   (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_CREATE_RESELLER_FN,
   'clever-function'
 );
@@ -307,11 +309,16 @@ export async function invokeCreateReseller(params: {
       const existing = readJson<SalesAgent[]>(AGENTS_KEY, []).filter((a) => a.id !== saved.id);
       writeJson(AGENTS_KEY, [saved, ...existing]);
 
+      const rawEmailError = payload.email_error ? String(payload.email_error) : undefined;
+      const staleResend = isStaleResendSecretError(rawEmailError);
       return {
         success: true,
         agent: saved,
         emailSent: Boolean(payload.email_sent),
-        emailError: payload.email_error ? String(payload.email_error) : undefined,
+        emailError: rawEmailError
+          ? formatResellerEmailError(rawEmailError, CREATE_RESELLER_FN)
+          : undefined,
+        staleResendError: staleResend || undefined,
         mode: 'edge_function',
       };
     } catch (err) {
@@ -338,6 +345,7 @@ export async function invokeResendResellerEmail(agent: SalesAgent): Promise<{
   success: boolean;
   emailSent: boolean;
   emailError?: string;
+  staleResendError?: boolean;
 }> {
   if (!isSupabaseConfigured || !supabase) {
     return {
@@ -361,23 +369,32 @@ export async function invokeResendResellerEmail(agent: SalesAgent): Promise<{
     });
     if (error) {
       const serverMsg = await extractEdgeErrorMessage(error);
+      const rawErr = serverMsg || error.message || `Could not invoke ${CREATE_RESELLER_FN} function.`;
       return {
         success: false,
         emailSent: false,
-        emailError: serverMsg || error.message || 'Could not invoke create-reseller function.',
+        emailError: formatResellerEmailError(rawErr, CREATE_RESELLER_FN),
+        staleResendError: isStaleResendSecretError(rawErr) || undefined,
       };
     }
     const payload = (data || {}) as Record<string, unknown>;
+    const rawEmailError = payload.email_error ? String(payload.email_error) : undefined;
+    const staleResend = isStaleResendSecretError(rawEmailError);
     return {
       success: Boolean(payload.success),
       emailSent: Boolean(payload.email_sent),
-      emailError: payload.email_error ? String(payload.email_error) : undefined,
+      emailError: rawEmailError
+        ? formatResellerEmailError(rawEmailError, CREATE_RESELLER_FN)
+        : undefined,
+      staleResendError: staleResend || undefined,
     };
   } catch (err) {
+    const rawErr = err instanceof Error ? err.message : 'Resend request failed.';
     return {
       success: false,
       emailSent: false,
-      emailError: err instanceof Error ? err.message : 'Resend request failed.',
+      emailError: formatResellerEmailError(rawErr, CREATE_RESELLER_FN),
+      staleResendError: isStaleResendSecretError(rawErr) || undefined,
     };
   }
 }

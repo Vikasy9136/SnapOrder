@@ -14,6 +14,8 @@
 //   - SUPPORT_EMAIL               (Defaults to SMTP_USER)
 //   - SITE_URL                    (Public app origin, e.g. https://duklo.in)
 //   - ALLOWED_ORIGINS             (Comma-separated extra CORS origins)
+//   - RESEND_API_KEY              (Optional fallback only if SMTP_USER/SMTP_PASS are unset)
+//   - RESEND_FROM_EMAIL           (Optional verified sender for Resend fallback)
 //
 // SECURITY:
 //   - Caller MUST present a valid authenticated Super Admin JWT (app_metadata.role === 'admin').
@@ -439,6 +441,94 @@ async function sendMailViaSmtp(params: {
   }
 }
 
+async function sendMailViaResendFallback(params: {
+  apiKey: string;
+  fromEmail: string;
+  fromName: string;
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+}): Promise<{ sent: boolean; error?: string }> {
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${params.apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: `${sanitizeHeaderValue(params.fromName)} <${sanitizeHeaderValue(params.fromEmail)}>`,
+        to: [sanitizeHeaderValue(params.to)],
+        subject: sanitizeHeaderValue(params.subject),
+        html: params.html,
+        text: params.text,
+      }),
+    });
+    if (!res.ok) {
+      const errText = (await res.text()).slice(0, 220);
+      return { sent: false, error: `Resend fallback failed (${res.status}): ${errText}` };
+    }
+    return { sent: true };
+  } catch (err) {
+    return {
+      sent: false,
+      error: err instanceof Error ? err.message : 'Resend fallback delivery failed.',
+    };
+  }
+}
+
+async function sendResellerWelcomeMail(params: {
+  smtpHost: string;
+  smtpPort: number;
+  smtpUser: string;
+  smtpPass: string;
+  resendApiKey: string;
+  resendFromEmail: string;
+  fromName: string;
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+}): Promise<{ sent: boolean; provider: 'smtp' | 'resend' | 'none'; error?: string }> {
+  if (params.smtpUser && params.smtpPass) {
+    const smtpRes = await sendMailViaSmtp({
+      host: params.smtpHost,
+      port: params.smtpPort,
+      user: params.smtpUser,
+      pass: params.smtpPass,
+      fromName: params.fromName,
+      to: params.to,
+      subject: params.subject,
+      html: params.html,
+      text: params.text,
+    });
+    return { sent: smtpRes.sent, provider: 'smtp', error: smtpRes.error };
+  }
+
+  if (params.resendApiKey) {
+    const resendRes = await sendMailViaResendFallback({
+      apiKey: params.resendApiKey,
+      fromEmail: params.resendFromEmail,
+      fromName: params.fromName,
+      to: params.to,
+      subject: params.subject,
+      html: params.html,
+      text: params.text,
+    });
+    return { sent: resendRes.sent, provider: 'resend', error: resendRes.error };
+  }
+
+  const missing: string[] = [];
+  if (!params.smtpUser) missing.push('SMTP_USER');
+  if (!params.smtpPass) missing.push('SMTP_PASS');
+  return {
+    sent: false,
+    provider: 'none',
+    error: `Missing Supabase Edge Function secret(s): ${missing.join(', ')}. Configure Gmail SMTP secrets (no RESEND_API_KEY needed).`,
+  };
+}
+
 Deno.serve(async (req: Request) => {
   const siteUrl = safeUrl((Deno.env.get('SITE_URL') || '').trim(), 'https://snaporder.ai.studio');
   const reqOrigin = (req.headers.get('Origin') || '').trim();
@@ -474,6 +564,11 @@ Deno.serve(async (req: Request) => {
     const smtpPort = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 465;
     const smtpUser = (Deno.env.get('SMTP_USER') || '').trim();
     const smtpPass = (Deno.env.get('SMTP_PASS') || '').replace(/\s+/g, '');
+    const smtpUserConfigured = smtpUser.length > 0;
+    const smtpPassConfigured = smtpPass.length > 0;
+    const resendApiKey = (Deno.env.get('RESEND_API_KEY') || '').trim();
+    const resendFromEmail =
+      (Deno.env.get('RESEND_FROM_EMAIL') || '').trim() || 'onboarding@resend.dev';
 
     if (!supabaseUrl || !serviceRoleKey) {
       return jsonResponse(
@@ -556,7 +651,11 @@ Deno.serve(async (req: Request) => {
     };
 
     const mode = body.mode || 'create';
-    const effectiveSiteUrl = safeUrl(body.origin, siteUrl);
+    const requestedOrigin = safeUrl(body.origin, '');
+    const effectiveSiteUrl =
+      requestedOrigin && isOriginAllowed(requestedOrigin, allowedOrigins)
+        ? requestedOrigin
+        : siteUrl;
     const loginUrl = `${effectiveSiteUrl}/sales`;
 
     if (mode === 'resend_invite') {
@@ -621,11 +720,13 @@ Deno.serve(async (req: Request) => {
         resetLink,
       });
 
-      const mailRes = await sendMailViaSmtp({
-        host: smtpHost,
-        port: smtpPort,
-        user: smtpUser,
-        pass: smtpPass,
+      const mailRes = await sendResellerWelcomeMail({
+        smtpHost,
+        smtpPort,
+        smtpUser,
+        smtpPass,
+        resendApiKey,
+        resendFromEmail,
         fromName: brandName,
         to: email,
         subject: rendered.subject,
@@ -637,6 +738,9 @@ Deno.serve(async (req: Request) => {
         {
           success: true,
           email_sent: mailRes.sent,
+          email_provider: mailRes.provider,
+          smtpUserConfigured,
+          smtpPassConfigured,
           ...(mailRes.error ? { email_error: mailRes.error } : {}),
         },
         200,
@@ -745,11 +849,13 @@ Deno.serve(async (req: Request) => {
       tempPassword: password,
     });
 
-    const mailRes = await sendMailViaSmtp({
-      host: smtpHost,
-      port: smtpPort,
-      user: smtpUser,
-      pass: smtpPass,
+    const mailRes = await sendResellerWelcomeMail({
+      smtpHost,
+      smtpPort,
+      smtpUser,
+      smtpPass,
+      resendApiKey,
+      resendFromEmail,
       fromName: brandName,
       to: email,
       subject: rendered.subject,
@@ -763,6 +869,9 @@ Deno.serve(async (req: Request) => {
         reseller: insertedAgent,
         auth_user_id: authUserId,
         email_sent: mailRes.sent,
+        email_provider: mailRes.provider,
+        smtpUserConfigured,
+        smtpPassConfigured,
         ...(mailRes.error ? { email_error: mailRes.error } : {}),
       },
       200,

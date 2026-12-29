@@ -225,7 +225,9 @@ interface AdminDashboardProps {
   }) => Promise<SalesAgent>;
   onUpdateAgent?: (agent: SalesAgent, newPassword?: string) => Promise<SalesAgent>;
   onDeleteAgent?: (agent: SalesAgent) => Promise<void>;
-  onResendInviteEmail?: (agent: SalesAgent) => Promise<void>;
+  onResendInviteEmail?: (
+    agent: SalesAgent
+  ) => Promise<{ emailSent?: boolean; emailError?: string; staleResendError?: boolean } | void>;
   referralSettings?: ReferralSettings;
   referrals?: ReferralRecord[];
   onSaveReferralSettings?: (next: ReferralSettings) => Promise<{ ok: boolean; error?: string }>;

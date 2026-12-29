@@ -1558,7 +1558,9 @@ function AppContent() {
     return created;
   };
 
-  const handleResendAgentInviteEmail = async (agent: SalesAgent): Promise<void> => {
+  const handleResendAgentInviteEmail = async (
+    agent: SalesAgent
+  ): Promise<{ emailSent: boolean; emailError?: string; staleResendError?: boolean }> => {
     const res = await invokeResendResellerEmail(agent);
     if (res.emailSent) {
       showToast({
@@ -1575,6 +1577,11 @@ function AppContent() {
         variant: 'warning',
       });
     }
+    return {
+      emailSent: res.emailSent,
+      emailError: res.emailError,
+      staleResendError: res.staleResendError,
+    };
   };
 
   const handleDeleteAgent = async (agent: SalesAgent): Promise<void> => {

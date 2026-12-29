@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Ban,
   Check,
   CheckCircle2,
   Copy,
   Loader2,
   Mail,
+  MessageCircle,
   Pencil,
   Plus,
   ShieldCheck,
@@ -16,11 +18,20 @@ import {
 } from 'lucide-react';
 import type { SalesAgent, Shop } from '../../types';
 import {
+  buildResellerInviteMessage,
+  buildResellerMailtoUrl,
+  buildResellerWhatsAppUrl,
   computeAgentPerformance,
   generateReferralCode,
   validateAgentForm,
   validateBanReason,
 } from '../../utils/governance';
+
+interface ResendInviteResult {
+  emailSent?: boolean;
+  emailError?: string;
+  staleResendError?: boolean;
+}
 
 interface AdminSalesAgentsTabProps {
   agents: SalesAgent[];
@@ -34,7 +45,7 @@ interface AdminSalesAgentsTabProps {
   }) => Promise<SalesAgent>;
   onUpdateAgent: (agent: SalesAgent, newPassword?: string) => Promise<SalesAgent>;
   onDeleteAgent?: (agent: SalesAgent) => Promise<void>;
-  onResendInviteEmail?: (agent: SalesAgent) => Promise<void>;
+  onResendInviteEmail?: (agent: SalesAgent) => Promise<ResendInviteResult | void>;
 }
 
 export const AdminSalesAgentsTab: React.FC<AdminSalesAgentsTabProps> = ({
@@ -62,6 +73,9 @@ export const AdminSalesAgentsTab: React.FC<AdminSalesAgentsTabProps> = ({
   const [deleteTarget, setDeleteTarget] = useState<SalesAgent | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [resendingId, setResendingId] = useState<string | null>(null);
+  const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
+  const [copiedDeployCmd, setCopiedDeployCmd] = useState(false);
+  const [staleEmailBanner, setStaleEmailBanner] = useState<string | null>(null);
 
   const portalUrl = useMemo(() => {
     const origin =
@@ -146,6 +160,34 @@ export const AdminSalesAgentsTab: React.FC<AdminSalesAgentsTabProps> = ({
     }
   };
 
+  const handleCopyAgentInvite = async (agent: SalesAgent) => {
+    try {
+      const msg = buildResellerInviteMessage({
+        name: agent.name,
+        email: agent.email,
+        referralCode: agent.referralCode,
+        portalUrl,
+      });
+      await navigator.clipboard.writeText(msg);
+      setCopiedInviteId(agent.id);
+      window.setTimeout(() => setCopiedInviteId(null), 1800);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleCopyDeployCmd = async () => {
+    try {
+      await navigator.clipboard.writeText(
+        'supabase functions deploy create-reseller'
+      );
+      setCopiedDeployCmd(true);
+      window.setTimeout(() => setCopiedDeployCmd(false), 1800);
+    } catch {
+      // ignore
+    }
+  };
+
   const handleConfirmBan = async () => {
     if (!banTarget) return;
     const check = validateBanReason(banReason);
@@ -209,6 +251,53 @@ export const AdminSalesAgentsTab: React.FC<AdminSalesAgentsTabProps> = ({
           {copiedUrl ? 'Copied URL!' : 'Copy Login URL'}
         </button>
       </div>
+
+      {/* Inline Redeploy Notice when deployed Edge Function still asks for RESEND_API_KEY */}
+      {staleEmailBanner && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-amber-300 bg-amber-50 p-4 space-y-2.5"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="space-y-1 min-w-0">
+                <div className="text-sm font-bold text-amber-950">
+                  Update required on your live Supabase Edge Function
+                </div>
+                <p className="text-xs text-amber-900 leading-relaxed">
+                  {staleEmailBanner}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStaleEmailBanner(null)}
+              aria-label="Dismiss email setup notice"
+              className="p-1 rounded-lg text-amber-700 hover:bg-amber-100 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+            <code className="text-[11px] font-mono text-emerald-400 break-all">
+              Paste updated supabase/functions/create-reseller/index.ts into Supabase → Edge Functions → clever-function
+            </code>
+            <button
+              type="button"
+              onClick={() => void handleCopyDeployCmd()}
+              className="inline-flex items-center gap-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white px-2.5 py-1 text-[11px] font-bold shrink-0 cursor-pointer"
+            >
+              {copiedDeployCmd ? (
+                <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              {copiedDeployCmd ? 'Copied CLI' : 'Copy CLI Cmd'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Agent Cards */}
       {agents.length === 0 ? (
@@ -354,7 +443,15 @@ export const AdminSalesAgentsTab: React.FC<AdminSalesAgentsTabProps> = ({
                       disabled={resendingId === agent.id}
                       onClick={() => {
                         setResendingId(agent.id);
-                        void onResendInviteEmail(agent).finally(() => setResendingId(null));
+                        void onResendInviteEmail(agent)
+                          .then((res) => {
+                            if (res && res.staleResendError && res.emailError) {
+                              setStaleEmailBanner(res.emailError);
+                            } else if (res && res.emailSent) {
+                              setStaleEmailBanner(null);
+                            }
+                          })
+                          .finally(() => setResendingId(null));
                       }}
                       className="inline-flex items-center gap-1 rounded-lg border border-orange-200 bg-[#FFF5EB] hover:bg-orange-100 text-[#C2410C] px-3 py-1.5 text-xs font-bold disabled:opacity-60 cursor-pointer"
                     >
@@ -366,6 +463,45 @@ export const AdminSalesAgentsTab: React.FC<AdminSalesAgentsTabProps> = ({
                       {resendingId === agent.id ? 'Sending...' : 'Resend Welcome Email'}
                     </button>
                   )}
+                  <a
+                    href={buildResellerWhatsAppUrl({
+                      phone: agent.phone,
+                      name: agent.name,
+                      email: agent.email,
+                      referralCode: agent.referralCode,
+                      portalUrl,
+                    })}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-[#ECFDF5] hover:bg-emerald-100 text-[#065F46] px-3 py-1.5 text-xs font-bold"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                    WhatsApp Invite
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyAgentInvite(agent)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                  >
+                    {copiedInviteId === agent.id ? (
+                      <Check className="w-3.5 h-3.5 text-[#0C831F]" aria-hidden="true" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                    {copiedInviteId === agent.id ? 'Copied Invite' : 'Copy Invite'}
+                  </button>
+                  <a
+                    href={buildResellerMailtoUrl({
+                      name: agent.name,
+                      email: agent.email,
+                      referralCode: agent.referralCode,
+                      portalUrl,
+                    })}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 px-3 py-1.5 text-xs font-semibold"
+                  >
+                    <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+                    Email App
+                  </a>
                   {onDeleteAgent && (
                     <button
                       type="button"

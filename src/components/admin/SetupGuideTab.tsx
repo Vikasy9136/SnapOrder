@@ -460,7 +460,7 @@ export const SetupGuideTab: React.FC<SetupGuideTabProps> = ({
             Supabase Auth + Email Secrets (Admin Onboarding Function)
           </h3>
           <p className="text-xs text-slate-600">
-            Run these commands once in your terminal to activate live Supabase Auth account creation and branded Gmail SMTP Welcome Emails when adding or approving stores.
+            Run these commands once in your terminal to activate live Supabase Auth account creation and branded Gmail SMTP Welcome Emails when adding stores or sales agents (no RESEND_API_KEY needed).
           </p>
         </div>
 
@@ -490,13 +490,13 @@ export const SetupGuideTab: React.FC<SetupGuideTabProps> = ({
 
           <div className="rounded-xl bg-slate-900 border border-slate-800 p-3 flex flex-wrap items-center justify-between gap-2">
             <code className="font-mono text-[11px] sm:text-xs text-slate-100 break-all">
-              supabase functions deploy admin-create-store admin-update-store-email send-order-receipt-email
+              supabase functions deploy admin-create-store admin-update-store-email send-order-receipt-email create-reseller
             </code>
             <button
               type="button"
               onClick={() =>
                 void copyValue(
-                  'supabase functions deploy admin-create-store admin-update-store-email send-order-receipt-email',
+                  'supabase functions deploy admin-create-store admin-update-store-email send-order-receipt-email create-reseller',
                   'deploy-fn'
                 )
               }
@@ -510,6 +510,9 @@ export const SetupGuideTab: React.FC<SetupGuideTabProps> = ({
               {copiedKey === 'deploy-fn' ? 'Copied' : 'Copy'}
             </button>
           </div>
+          <p className="text-[11px] text-slate-500 leading-relaxed">
+            If your Supabase Dashboard uses editor slugs, paste <code className="font-mono text-slate-700">supabase/functions/create-reseller/index.ts</code> into <code className="font-mono text-slate-700">clever-function</code> and redeploy so reseller welcome emails use Gmail SMTP instead of <code className="font-mono text-slate-700">RESEND_API_KEY</code>.
+          </p>
         </div>
       </section>
     </div>

@@ -17,16 +17,19 @@ import {
   LayoutDashboard,
   LayoutGrid,
   LifeBuoy,
+  Link2,
   List,
   Loader2,
   LogOut,
   Mail,
+  MapPin,
   Megaphone,
   Menu,
   MessageCircle,
   Palette,
   Pause,
   Pencil,
+  Phone,
   Play,
   Plus,
   QrCode,
@@ -39,6 +42,7 @@ import {
   Star,
   Store,
   Trash2,
+  Unlink,
   Users,
   X,
 } from 'lucide-react';
@@ -117,6 +121,17 @@ import { AdminBrandSettingsTab } from './admin/AdminBrandSettingsTab';
 import { AdminManageStorePanel } from './admin/AdminManageStorePanel';
 import { SetupGuideDrawer, SetupGuideTab } from './admin/SetupGuideTab';
 import { UpdateStoreEmailModal } from './admin/UpdateStoreEmailModal';
+import { AdminLinkQrModal, AdminQrUnlinkConfirmModal } from './admin/AdminQrLinkModal';
+import { adminUpdateQrCode } from '../services/qrCodeService';
+import {
+  buildActiveQrByStoreMap,
+  filterAdminStoreCards,
+  formatStoreLocationSummary,
+  formatStoreSubscriptionSummary,
+  getStoreCategoryBadgeLabel,
+  getStoreDisplayStatus,
+  type AdminStoreQuickFilter,
+} from '../utils/adminStores';
 import { useToast } from './Toast';
 import { validateBanReason } from '../utils/governance';
 import { DEFAULT_REFERRAL_SETTINGS } from '../utils/referrals';
@@ -387,8 +402,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     [managedShopId, shops]
   );
   const [searchQuery, setSearchQuery] = useState('');
-  const [typeFilter, setTypeFilter] = useState<'all' | BusinessType>('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'paused'>('all');
+  const [storeQuickFilter, setStoreQuickFilter] = useState<AdminStoreQuickFilter>('all');
+  const [qrLinkTargetShopId, setQrLinkTargetShopId] = useState<string | null>(null);
+  const [qrUnlinkTarget, setQrUnlinkTarget] = useState<QrCodeRecord | null>(null);
+  const [qrUnlinkBusy, setQrUnlinkBusy] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -476,21 +493,74 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return map;
   }, [orders]);
 
-  const filteredShops = useMemo(() => {
-    return shops.filter((s) => {
-      if (typeFilter !== 'all' && s.businessType !== typeFilter) return false;
-      if (statusFilter !== 'all' && s.status !== statusFilter) return false;
-      if (!searchQuery.trim()) return true;
-      const q = searchQuery.toLowerCase();
-      const ownerEmail = ownerBySlug.get(s.slug)?.email.toLowerCase() || '';
-      return (
-        s.name.toLowerCase().includes(q) ||
-        s.slug.toLowerCase().includes(q) ||
-        s.address.toLowerCase().includes(q) ||
-        ownerEmail.includes(q)
+  const activeQrByStore = useMemo(() => buildActiveQrByStoreMap(qrCodes), [qrCodes]);
+
+  const filteredShops = useMemo(
+    () =>
+      filterAdminStoreCards(shops, {
+        query: searchQuery,
+        filter: storeQuickFilter,
+        activeQrByStore,
+        ownerBySlug,
+      }),
+    [shops, searchQuery, storeQuickFilter, activeQrByStore, ownerBySlug]
+  );
+
+  const storeFilterCounts = useMemo(() => {
+    let active = 0;
+    let noQr = 0;
+    let restaurant = 0;
+    let kirana = 0;
+    for (const s of shops) {
+      if (getStoreDisplayStatus(s).key === 'active') active += 1;
+      if (!activeQrByStore.has(s.id)) noQr += 1;
+      if (s.businessType === 'restaurant') restaurant += 1;
+      else kirana += 1;
+    }
+    return { all: shops.length, active, no_qr: noQr, restaurant, kirana };
+  }, [shops, activeQrByStore]);
+
+  const handleStoreCardQrLinked = (qr: QrCodeRecord, wasReassign: boolean) => {
+    if (onQrCodesChange) {
+      const exists = qrCodes.some((q) => q.id === qr.id || q.code === qr.code);
+      onQrCodesChange(
+        exists ? qrCodes.map((q) => (q.id === qr.id || q.code === qr.code ? qr : q)) : [qr, ...qrCodes]
       );
+    }
+    void onRefreshQrCodes?.();
+    showToast({
+      title: wasReassign ? `${qr.code} reassigned` : `${qr.code} linked`,
+      description: qr.storeName ? `Assigned to ${qr.storeName}.` : undefined,
+      variant: 'success',
     });
-  }, [shops, searchQuery, typeFilter, statusFilter, ownerBySlug]);
+  };
+
+  const handleConfirmStoreCardQrUnlink = async () => {
+    if (!qrUnlinkTarget) return;
+    setQrUnlinkBusy(true);
+    try {
+      const res = await adminUpdateQrCode({
+        record: qrUnlinkTarget,
+        storeId: null,
+        status: 'unassigned',
+        tableNumber: null,
+        adminUserId: currentUser.id || null,
+        shops,
+      });
+      if (!res.ok || !res.qr) {
+        showToast({ title: 'Could not unlink QR', description: res.error, variant: 'error' });
+        return;
+      }
+      if (onQrCodesChange) {
+        onQrCodesChange(qrCodes.map((q) => (q.id === res.qr!.id ? res.qr! : q)));
+      }
+      void onRefreshQrCodes?.();
+      showToast({ title: `${qrUnlinkTarget.code} unlinked`, description: 'QR code is now ready to reuse.', variant: 'success' });
+      setQrUnlinkTarget(null);
+    } finally {
+      setQrUnlinkBusy(false);
+    }
+  };
 
   const activeStores = shops.filter((s) => s.status === 'active').length;
   const activeCampaignCount = campaigns.filter((c) => c.isActive).length;
@@ -1381,171 +1451,204 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <h2 className="text-xl sm:text-2xl font-bold text-slate-900 font-display">
                     Stores &amp; Tenants
                   </h2>
-                  <p className="text-sm text-slate-500 mt-0.5">
-                    {activeStores} active · {shops.length - activeStores} paused · assign plans, owner logins, and status.
+                  <p className="text-sm text-slate-500 mt-0.5 tabular-nums">
+                    {activeStores} active · {shops.length - activeStores} inactive · {storeFilterCounts.no_qr} without QR linked
                   </p>
                 </div>
               </div>
 
-              {/* Filters */}
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              {/* Clean Search & Quick Filter Bar */}
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div className="relative flex-1 max-w-md">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
                   <label htmlFor="admin-shop-search" className="sr-only">
-                    Search shops by name, slug, or owner email
+                    Search stores by name, phone, or QR ID
                   </label>
                   <input
                     id="admin-shop-search"
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search store name, slug, or owner email..."
-                    className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-[#FF6B00]"
+                    placeholder="Search store name, phone, or QR ID..."
+                    className="w-full pl-9 pr-8 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-[#FF6B00]"
                   />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Clear store search"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
-                    {(['all', 'retail', 'restaurant'] as const).map((t) => (
+
+                <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Store quick filters">
+                  {(
+                    [
+                      { id: 'all', label: 'All' },
+                      { id: 'active', label: 'Active' },
+                      { id: 'no_qr', label: 'No QR' },
+                      { id: 'restaurant', label: 'Restaurant' },
+                      { id: 'kirana', label: 'Kirana' },
+                    ] as const
+                  ).map((chip) => {
+                    const isSelected = storeQuickFilter === chip.id;
+                    return (
                       <button
-                        key={t}
+                        key={chip.id}
                         type="button"
-                        onClick={() => setTypeFilter(t)}
-                        className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                          typeFilter === t
-                            ? 'bg-white text-slate-900 shadow-sm'
-                            : 'text-slate-600 hover:text-slate-900'
+                        role="tab"
+                        aria-selected={isSelected}
+                        onClick={() => setStoreQuickFilter(chip.id)}
+                        className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+                          isSelected
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                         }`}
                       >
-                        {t === 'all' ? 'All Types' : t === 'retail' ? 'Retail' : 'Restaurants'}
+                        {chip.label} ({storeFilterCounts[chip.id]})
                       </button>
-                    ))}
-                  </div>
-                  <select
-                    aria-label="Filter stores by status"
-                    value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'paused')}
-                    className="text-xs font-semibold bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-800 cursor-pointer focus:outline-none focus:border-[#FF6B00]"
-                  >
-                    <option value="all">All Status</option>
-                    <option value="active">Active Only</option>
-                    <option value="paused">Paused Only</option>
-                  </select>
+                    );
+                  })}
                 </div>
               </div>
 
-              {/* Tenant Directory — Mobile Cards + Desktop Table */}
-              <div className="saas-card overflow-hidden">
-                {/* Mobile Card View */}
-                <div className="md:hidden divide-y divide-slate-100">
-                  {filteredShops.length === 0 ? (
-                    <div className="py-10 px-4 text-center text-sm text-slate-500">
-                      No stores match your filter. Add a new store to get started.
-                    </div>
-                  ) : (
-                    filteredShops.map((shop) => {
-                      const stats = orderCountByShop.get(shop.id) || { count: 0, revenue: 0 };
-                      const owner = ownerBySlug.get(shop.slug);
-                      const statusClass = shop.isBanned
+              {/* Responsive Card Grid Layout */}
+              {filteredShops.length === 0 ? (
+                <div className="rounded-2xl border border-slate-200 bg-white py-14 px-6 text-center space-y-2">
+                  <Store className="w-8 h-8 text-slate-300 mx-auto" aria-hidden="true" />
+                  <p className="text-sm font-semibold text-slate-800">
+                    No stores match your filter
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Try clearing your search or switching filter tabs, or add a new store.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {filteredShops.map((shop) => {
+                    const stats = orderCountByShop.get(shop.id) || { count: 0, revenue: 0 };
+                    const owner = ownerBySlug.get(shop.slug);
+                    const linkedQrs = activeQrByStore.get(shop.id) || [];
+                    const primaryQr = linkedQrs[0] || null;
+                    const categoryLabel = getStoreCategoryBadgeLabel(shop);
+                    const statusInfo = getStoreDisplayStatus(shop);
+                    const subSummary = formatStoreSubscriptionSummary(shop);
+                    const locationSummary = formatStoreLocationSummary(shop);
+
+                    const statusBadgeClass =
+                      statusInfo.key === 'active'
+                        ? 'bg-[#ECFDF5] text-[#065F46] border-emerald-200'
+                        : statusInfo.key === 'pending'
+                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                        : statusInfo.key === 'banned' || statusInfo.key === 'rejected'
                         ? 'bg-red-50 text-red-700 border-red-200'
-                        : shop.approvalStatus === 'pending_approval'
-                          ? 'bg-amber-100 text-amber-900 border-amber-300'
-                          : shop.approvalStatus === 'rejected'
-                            ? 'bg-red-50 text-red-700 border-red-200'
-                            : shop.status === 'active'
-                              ? 'bg-[#ECFDF5] text-[#065F46] border-emerald-200'
-                              : 'bg-amber-50 text-amber-800 border-amber-200';
-                      const statusLabel = shop.isBanned
-                        ? 'Banned'
-                        : shop.approvalStatus === 'pending_approval'
-                          ? 'Pending'
-                          : shop.approvalStatus === 'rejected'
-                            ? 'Rejected'
-                            : shop.status === 'active'
-                              ? 'Active'
-                              : 'Paused';
-                      return (
-                        <div key={shop.id} className="p-4 space-y-3">
-                          <div className="flex items-start justify-between gap-2.5">
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <StoreAvatar
-                                shop={shop}
-                                sizeClass="w-10 h-10"
-                                roundedClass="rounded-lg"
-                                textClass="text-xs"
-                              />
-                              <div className="min-w-0">
-                                <div className="font-semibold text-sm text-slate-900 truncate">
-                                  {shop.name}
-                                </div>
-                                <div className="text-[11px] font-mono text-slate-500 truncate">
-                                  /{shop.slug} · <span className="capitalize font-sans">{shop.businessType}</span>
-                                </div>
-                                <div className="text-[11px] text-slate-500 truncate">
-                                  {owner ? owner.email : 'No owner login'}
-                                </div>
+                        : 'bg-slate-100 text-slate-600 border-slate-200';
+
+                    return (
+                      <article
+                        key={shop.id}
+                        className="rounded-2xl bg-white border border-slate-200 hover:border-slate-300 transition-colors p-4 flex flex-col gap-3.5"
+                      >
+                        {/* Header: Logo, Store Name, Category, Status Pill */}
+                        <div className="flex items-start justify-between gap-2.5">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <StoreAvatar
+                              shop={shop}
+                              sizeClass="w-11 h-11"
+                              roundedClass="rounded-xl"
+                              textClass="text-sm"
+                            />
+                            <div className="min-w-0">
+                              <h3 className="text-sm font-bold text-slate-900 truncate">
+                                {shop.name}
+                              </h3>
+                              <div className="flex items-center gap-1.5 text-xs text-slate-500 mt-0.5 truncate">
+                                <span className="font-medium text-slate-700">{categoryLabel}</span>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono truncate">/{shop.slug}</span>
                               </div>
                             </div>
-                            <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border shrink-0 ${statusClass}`}
-                            >
-                              {statusLabel}
+                          </div>
+                          <span
+                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap shrink-0 ${statusBadgeClass}`}
+                          >
+                            {statusInfo.label}
+                          </span>
+                        </div>
+
+                        {/* Owner, Phone, City/Address */}
+                        <div className="space-y-1.5 text-xs text-slate-600">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate font-medium text-slate-800">
+                              {owner?.name || shop.ownerEmail || 'Owner not linked'}
+                            </span>
+                            <span className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-600 shrink-0">
+                              <Phone className="w-3 h-3 text-slate-400" aria-hidden="true" />
+                              {shop.phoneWhatsApp || shop.ownerPhone || '—'}
                             </span>
                           </div>
+                          <div className="flex items-center gap-1.5 text-[11px] text-slate-500 truncate">
+                            <MapPin className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
+                            <span className="truncate">{locationSummary}</span>
+                          </div>
+                        </div>
 
-                          <div className="grid grid-cols-3 gap-2 rounded-lg bg-slate-50 border border-slate-100 p-2.5 text-xs">
-                            <div className="min-w-0">
-                              <div className="text-[10px] font-semibold text-slate-400 uppercase">Orders</div>
-                              <div className="font-mono font-bold tabular-nums text-slate-900 mt-0.5">
-                                {stats.count}
+                        {/* Quick Stats Strip (flat hairline divider, zero nested cards) */}
+                        <div className="grid grid-cols-3 gap-2 pt-3 border-t border-slate-100 text-xs">
+                          <div className="min-w-0">
+                            <div className="text-[11px] text-slate-500">Linked QR</div>
+                            {primaryQr ? (
+                              <div className="font-mono font-bold text-[#065F46] truncate mt-0.5" title={linkedQrs.map((q) => q.code).join(', ')}>
+                                {primaryQr.code}
+                                {linkedQrs.length > 1 ? ` +${linkedQrs.length - 1}` : ''}
                               </div>
-                            </div>
-                            <div className="min-w-0">
-                              <div className="text-[10px] font-semibold text-slate-400 uppercase">Revenue</div>
-                              <div className="font-mono font-bold tabular-nums text-slate-900 mt-0.5 truncate">
-                                {formatINR(stats.revenue)}
+                            ) : (
+                              <div className="text-[11px] font-semibold text-amber-700 mt-0.5 truncate">
+                                No QR Linked
                               </div>
-                            </div>
-                            <div className="min-w-0">
-                              <label className="text-[10px] font-semibold text-slate-400 uppercase block" htmlFor={`m-plan-${shop.id}`}>
-                                Plan
-                              </label>
-                              <select
-                                id={`m-plan-${shop.id}`}
-                                value={shop.plan}
-                                onChange={(e) => handlePlanChange(shop, e.target.value as SubscriptionPlan)}
-                                className="mt-0.5 w-full text-[11px] font-semibold bg-white border border-slate-200 rounded-md px-1.5 py-1 text-slate-800 focus:outline-none focus:border-[#FF6B00] cursor-pointer"
-                              >
-                                <option value="trial">Trial</option>
-                                <option value="monthly">Monthly</option>
-                                <option value="yearly">Yearly</option>
-                              </select>
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[11px] text-slate-500">Orders</div>
+                            <div className="font-mono font-bold tabular-nums text-slate-900 mt-0.5">
+                              {stats.count}
                             </div>
                           </div>
-
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setManagedShopId(shop.id)}
-                              className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                          <div className="min-w-0">
+                            <div className="text-[11px] text-slate-500">Plan</div>
+                            <div
+                              className={`text-[11px] font-semibold truncate mt-0.5 ${
+                                subSummary.isExpired ? 'text-red-600' : 'text-slate-900'
+                              }`}
                             >
-                              <Store className="w-3.5 h-3.5" aria-hidden="true" />
-                              Manage
-                            </button>
+                              {subSummary.label}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Compact Secondary Admin Utilities */}
+                        <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-slate-100">
+                          <div className="flex items-center gap-1">
                             <button
                               type="button"
                               onClick={() => onNavigate({ view: 'storefront', shopSlug: shop.slug })}
-                              className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 cursor-pointer"
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
                               aria-label={`Open ${shop.name} storefront`}
+                              title="Open Storefront"
                             >
-                              <ExternalLink className="w-3.5 h-3.5" />
+                              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
                             <button
                               type="button"
                               onClick={() => openEditModal(shop)}
-                              className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 cursor-pointer"
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
                               aria-label={`Edit ${shop.name}`}
+                              title="Edit Store"
                             >
-                              <Pencil className="w-3.5 h-3.5" />
+                              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
                             <button
                               type="button"
@@ -1555,27 +1658,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   currentEmail: owner?.email || shop.ownerEmail || '',
                                 })
                               }
-                              className="inline-flex items-center justify-center rounded-md border border-[#FED7AA] bg-[#FFF5EB] p-1.5 text-[#FF6B00] cursor-pointer"
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-[#FF6B00] hover:bg-[#FFF5EB] cursor-pointer"
                               aria-label={`Edit email for ${shop.name}`}
+                              title="Update Owner Email"
                             >
-                              <Mail className="w-3.5 h-3.5" />
+                              <Mail className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
                             <button
                               type="button"
                               onClick={() =>
                                 setGuideDrawer({
                                   open: true,
-                                  category:
-                                    shop.businessType === 'restaurant' ? 'restaurant' : 'retail',
+                                  category: shop.businessType === 'restaurant' ? 'restaurant' : 'retail',
                                   shopSlug: shop.slug,
                                   shopName: shop.name,
                                   phone: shop.phoneWhatsApp || '',
                                 })
                               }
-                              className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 cursor-pointer"
-                              aria-label={`View setup and printer steps for ${shop.name}`}
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-[#FF6B00] hover:bg-[#FFF5EB] cursor-pointer"
+                              aria-label={`View setup guide for ${shop.name}`}
+                              title="Setup & Printer Steps"
                             >
-                              <BookOpen className="w-3.5 h-3.5" />
+                              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
                             <button
                               type="button"
@@ -1589,11 +1693,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   setResendingWelcomeId(null);
                                 }
                               }}
-                              className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 cursor-pointer disabled:opacity-50"
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-[#0C831F] hover:bg-emerald-50 cursor-pointer disabled:opacity-50"
                               aria-label={`Resend welcome email for ${shop.name}`}
+                              title="Resend Welcome Email"
                             >
-                              <Send className="w-3.5 h-3.5" />
+                              <Send className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
+                          </div>
+
+                          <div className="flex items-center gap-1">
                             {shop.isBanned ? (
                               <button
                                 type="button"
@@ -1605,9 +1713,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     status: 'active',
                                   })
                                 }
-                                className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-[#ECFDF5] px-2 py-1.5 text-[11px] font-bold text-[#0C831F] cursor-pointer"
+                                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-[#0C831F] hover:bg-emerald-50 cursor-pointer"
                               >
-                                <ShieldCheck className="w-3.5 h-3.5" />
                                 Unban
                               </button>
                             ) : (
@@ -1618,282 +1725,75 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   setBanStoreReason(shop.banReason || '');
                                   setBanStoreError('');
                                 }}
-                                className="inline-flex items-center justify-center rounded-md border border-red-200 bg-red-50 p-1.5 text-red-700 cursor-pointer"
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-red-700 hover:bg-red-50 cursor-pointer"
                                 aria-label={`Ban ${shop.name}`}
+                                title="Ban / Suspend Store"
                               >
-                                <Ban className="w-3.5 h-3.5" />
+                                <Ban className="w-3.5 h-3.5" aria-hidden="true" />
                               </button>
                             )}
                             <button
                               type="button"
                               onClick={() => toggleStatus(shop)}
-                              className={`inline-flex items-center justify-center rounded-md border px-2 py-1.5 text-xs font-semibold cursor-pointer ${
-                                shop.status === 'active'
-                                  ? 'border-amber-200 bg-amber-50 text-amber-800'
-                                  : 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                              }`}
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
                               aria-label={`${shop.status === 'active' ? 'Pause' : 'Activate'} ${shop.name}`}
+                              title={shop.status === 'active' ? 'Pause Store' : 'Activate Store'}
                             >
                               {shop.status === 'active' ? (
-                                <Pause className="w-3.5 h-3.5" />
+                                <Pause className="w-3.5 h-3.5" aria-hidden="true" />
                               ) : (
-                                <Play className="w-3.5 h-3.5" />
+                                <Play className="w-3.5 h-3.5" aria-hidden="true" />
                               )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(shop.id)}
-                              className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-500 hover:text-red-700 hover:border-red-200 cursor-pointer"
-                              aria-label={`Delete Store ${shop.name}`}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </div>
                         </div>
-                      );
-                    })
-                  )}
-                </div>
 
-                {/* Desktop Table View */}
-                <div className="hidden md:block overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                        <th className="py-3 px-4">Store &amp; Owner Login</th>
-                        <th className="py-3 px-4">Type</th>
-                        <th className="py-3 px-4">Plan</th>
-                        <th className="py-3 px-4 text-right">Orders</th>
-                        <th className="py-3 px-4 text-right">Revenue</th>
-                        <th className="py-3 px-4">Status</th>
-                        <th className="py-3 px-4 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-sm">
-                      {filteredShops.length === 0 ? (
-                        <tr>
-                          <td colSpan={7} className="py-12 text-center text-slate-500">
-                            No stores match your filter. Add a new store to get started.
-                          </td>
-                        </tr>
-                      ) : (
-                        filteredShops.map((shop) => {
-                          const stats = orderCountByShop.get(shop.id) || { count: 0, revenue: 0 };
-                          const owner = ownerBySlug.get(shop.slug);
-                          return (
-                            <tr key={shop.id} className="hover:bg-slate-50/70 transition-colors">
-                              <td className="py-3.5 px-4">
-                                <div className="flex items-center gap-3">
-                                  <StoreAvatar
-                                    shop={shop}
-                                    sizeClass="w-9 h-9"
-                                    roundedClass="rounded-lg"
-                                    textClass="text-xs"
-                                  />
-                                  <div className="min-w-0">
-                                    <div className="font-semibold text-slate-900 truncate">{shop.name}</div>
-                                    <div className="text-xs font-mono text-slate-500 truncate">
-                                      /{shop.slug} · {owner ? owner.email : 'No owner login'}
-                                    </div>
-                                  </div>
-                                </div>
-                              </td>
-                              <td className="py-3.5 px-4 text-slate-700 capitalize whitespace-nowrap">
-                                {shop.businessType}
-                              </td>
-                              <td className="py-3.5 px-4">
-                                <label className="sr-only" htmlFor={`plan-${shop.id}`}>
-                                  Subscription plan for {shop.name}
-                                </label>
-                                <select
-                                  id={`plan-${shop.id}`}
-                                  value={shop.plan}
-                                  onChange={(e) => handlePlanChange(shop, e.target.value as SubscriptionPlan)}
-                                  className="text-xs font-semibold bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-800 focus:outline-none focus:border-[#FF6B00] cursor-pointer"
-                                >
-                                  <option value="trial">Trial (₹0)</option>
-                                  <option value="monthly">Monthly (₹499)</option>
-                                  <option value="yearly">Yearly (₹399/mo)</option>
-                                </select>
-                              </td>
-                              <td className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-800">
-                                {stats.count}
-                              </td>
-                              <td className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-900 font-medium">
-                                {formatINR(stats.revenue)}
-                              </td>
-                              <td className="py-3.5 px-4 whitespace-nowrap">
-                                <span
-                                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
-                                    shop.isBanned
-                                      ? 'bg-red-50 text-red-700 border-red-200'
-                                      : shop.approvalStatus === 'pending_approval'
-                                        ? 'bg-amber-100 text-amber-900 border-amber-300'
-                                        : shop.approvalStatus === 'rejected'
-                                          ? 'bg-red-50 text-red-700 border-red-200'
-                                          : shop.status === 'active'
-                                            ? 'bg-[#ECFDF5] text-[#065F46] border-emerald-200'
-                                            : 'bg-amber-50 text-amber-800 border-amber-200'
-                                  }`}
-                                >
-                                  {shop.isBanned
-                                    ? 'Banned'
-                                    : shop.approvalStatus === 'pending_approval'
-                                      ? 'Pending'
-                                      : shop.approvalStatus === 'rejected'
-                                        ? 'Rejected'
-                                        : shop.status === 'active'
-                                          ? 'Active'
-                                          : 'Paused'}
-                                </span>
-                              </td>
-                              <td className="py-3.5 px-4">
-                                <div className="flex items-center justify-end gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => setManagedShopId(shop.id)}
-                                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
-                                    title={`Manage ${shop.name}`}
-                                  >
-                                    <Store className="w-3.5 h-3.5" aria-hidden="true" />
-                                    Manage
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => onNavigate({ view: 'storefront', shopSlug: shop.slug })}
-                                    className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-50 cursor-pointer"
-                                    aria-label={`Open ${shop.name} storefront`}
-                                  >
-                                    <ExternalLink className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => openEditModal(shop)}
-                                    className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-50 cursor-pointer"
-                                    aria-label={`Edit ${shop.name}`}
-                                    title={`Edit ${shop.name}`}
-                                  >
-                                    <Pencil className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setEmailModalTarget({
-                                        shop,
-                                        currentEmail: owner?.email || shop.ownerEmail || '',
-                                      })
-                                    }
-                                    className="inline-flex items-center justify-center rounded-md border border-[#FED7AA] bg-[#FFF5EB] p-1.5 text-[#FF6B00] hover:bg-[#FFEDD5] cursor-pointer"
-                                    aria-label={`Edit email for ${shop.name}`}
-                                    title="Edit Email / Update Credentials"
-                                  >
-                                    <Mail className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setGuideDrawer({
-                                        open: true,
-                                        category:
-                                          shop.businessType === 'restaurant'
-                                            ? 'restaurant'
-                                            : 'retail',
-                                        shopSlug: shop.slug,
-                                        shopName: shop.name,
-                                        phone: shop.phoneWhatsApp || '',
-                                      })
-                                    }
-                                    className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 hover:text-[#FF6B00] hover:border-[#FED7AA] hover:bg-[#FFF5EB] cursor-pointer"
-                                    aria-label={`View setup and printer steps for ${shop.name}`}
-                                    title="View Setup & Printer Steps"
-                                  >
-                                    <BookOpen className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={resendingWelcomeId === shop.id}
-                                    onClick={async () => {
-                                      if (!onResendWelcomeEmail) return;
-                                      setResendingWelcomeId(shop.id);
-                                      try {
-                                        await onResendWelcomeEmail(shop);
-                                      } finally {
-                                        setResendingWelcomeId(null);
-                                      }
-                                    }}
-                                    className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 hover:text-[#0C831F] hover:border-emerald-200 hover:bg-emerald-50 cursor-pointer disabled:opacity-50"
-                                    aria-label={`Resend welcome email for ${shop.name}`}
-                                    title="Resend Welcome Email"
-                                  >
-                                    <Send className="w-3.5 h-3.5" />
-                                  </button>
-                                  {shop.isBanned ? (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        onUpdateShop({
-                                          ...shop,
-                                          isBanned: false,
-                                          banReason: '',
-                                          status: 'active',
-                                        })
-                                      }
-                                      className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-[#ECFDF5] px-2 py-1.5 text-[11px] font-bold text-[#0C831F] hover:bg-emerald-100 cursor-pointer"
-                                      title="Unban Store"
-                                    >
-                                      <ShieldCheck className="w-3.5 h-3.5" />
-                                      Unban
-                                    </button>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setBanStoreTarget(shop);
-                                        setBanStoreReason(shop.banReason || '');
-                                        setBanStoreError('');
-                                      }}
-                                      className="inline-flex items-center justify-center rounded-md border border-red-200 bg-red-50 p-1.5 text-red-700 hover:bg-red-100 cursor-pointer"
-                                      aria-label={`Ban ${shop.name}`}
-                                      title="Ban / Suspend Store"
-                                    >
-                                      <Ban className="w-3.5 h-3.5" />
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleStatus(shop)}
-                                    className={`inline-flex items-center justify-center rounded-md border px-2 py-1.5 text-xs font-semibold cursor-pointer ${
-                                      shop.status === 'active'
-                                        ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                                        : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                                    }`}
-                                    aria-label={`${shop.status === 'active' ? 'Pause' : 'Activate'} ${shop.name}`}
-                                  >
-                                    {shop.status === 'active' ? (
-                                      <Pause className="w-3.5 h-3.5" />
-                                    ) : (
-                                      <Play className="w-3.5 h-3.5" />
-                                    )}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDeleteId(shop.id)}
-                                    className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-500 hover:text-red-700 hover:border-red-200 hover:bg-red-50 cursor-pointer"
-                                    aria-label={`Delete Store ${shop.name}`}
-                                    title={`Delete Store ${shop.name}`}
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
+                        {/* Card Footer: Required 3 Primary Actions */}
+                        <div className="flex flex-wrap items-center gap-2 pt-2.5 border-t border-slate-100 mt-auto">
+                          <button
+                            type="button"
+                            onClick={() => setManagedShopId(shop.id)}
+                            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 px-3 py-2 text-xs font-semibold text-white whitespace-nowrap cursor-pointer transition-colors"
+                          >
+                            <Store className="w-3.5 h-3.5" aria-hidden="true" />
+                            View / Manage
+                          </button>
+                          {primaryQr ? (
+                            <button
+                              type="button"
+                              onClick={() => setQrUnlinkTarget(primaryQr)}
+                              className="inline-flex items-center justify-center gap-1 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 px-2.5 py-2 text-xs font-semibold text-amber-800 whitespace-nowrap cursor-pointer transition-colors"
+                              title={`Unlink QR ${primaryQr.code}`}
+                            >
+                              <Unlink className="w-3.5 h-3.5" aria-hidden="true" />
+                              Unlink QR
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setQrLinkTargetShopId(shop.id)}
+                              className="inline-flex items-center justify-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-2 text-xs font-semibold text-[#065F46] whitespace-nowrap cursor-pointer transition-colors"
+                            >
+                              <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              Link QR
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(shop.id)}
+                            aria-label={`Delete Store ${shop.name}`}
+                            title="Delete Store"
+                            className="inline-flex items-center justify-center gap-1 rounded-lg border border-red-200 bg-white hover:bg-red-50 px-2.5 py-2 text-xs font-semibold text-red-700 whitespace-nowrap cursor-pointer transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span className="sr-only sm:not-sr-only">Delete</span>
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
                 </div>
-              </div>
+              )}
             </div>
           )}
         </main>
@@ -3131,6 +3031,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
         );
       })()}
+      <AdminLinkQrModal
+        open={Boolean(qrLinkTargetShopId)}
+        initialStoreId={qrLinkTargetShopId || ''}
+        qrCodes={qrCodes}
+        shops={shops}
+        adminUserId={currentUser.id}
+        onClose={() => setQrLinkTargetShopId(null)}
+        onLinked={handleStoreCardQrLinked}
+      />
+
+      <AdminQrUnlinkConfirmModal
+        record={qrUnlinkTarget}
+        busy={qrUnlinkBusy}
+        onCancel={() => setQrUnlinkTarget(null)}
+        onConfirm={() => void handleConfirmStoreCardQrUnlink()}
+      />
     </div>
   );
 };

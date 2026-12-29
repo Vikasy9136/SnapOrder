@@ -24,6 +24,7 @@ import { SearchableSelect, type SearchableSelectOption } from '../SearchableSele
 interface AdminLinkQrModalProps {
   open: boolean;
   initialCode?: string;
+  initialStoreId?: string;
   qrCodes: QrCodeRecord[];
   shops: Shop[];
   adminUserId?: string | null;
@@ -34,6 +35,7 @@ interface AdminLinkQrModalProps {
 export const AdminLinkQrModal: React.FC<AdminLinkQrModalProps> = ({
   open,
   initialCode = '',
+  initialStoreId = '',
   qrCodes,
   shops,
   adminUserId,
@@ -55,14 +57,14 @@ export const AdminLinkQrModal: React.FC<AdminLinkQrModalProps> = ({
     if (!open) return;
     setQrInput(initialCode);
     setManualEntryOpen(false);
-    setSelectedStoreId(shops[0]?.id || '');
+    setSelectedStoreId(initialStoreId || shops[0]?.id || '');
     setTableNumber('');
     setConfirmReassign(false);
     setResolvedStatus(null);
     setValidating(false);
     setError(null);
     setScannerOpen(false);
-  }, [open, initialCode, shops]);
+  }, [open, initialCode, initialStoreId, shops]);
 
   const normalizedInput = useMemo(
     () => extractQrCodeFromScan(qrInput) || normalizeQrCode(qrInput),

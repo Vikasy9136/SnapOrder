@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  buildSimpleQrFilename,
   buildStandeeFooterLines,
   buildStandeePdfFilename,
   formatStandeeMiniFooter,
@@ -60,4 +61,15 @@ test('isSafeStandeeLogoUrl allows only https, http, relative paths, and image ba
   assert.equal(isSafeStandeeLogoUrl('javascript:alert(1)'), false);
   assert.equal(isSafeStandeeLogoUrl('//evil.example/x.png'), false);
   assert.equal(isSafeStandeeLogoUrl(''), false);
+});
+
+test('buildSimpleQrFilename sanitizes store slug and supports png/pdf', () => {
+  assert.equal(
+    buildSimpleQrFilename({ appName: 'Duklo', storeSlug: 'deep-dairy-farm', ext: 'png' }),
+    'duklo-deep-dairy-farm-qr.png'
+  );
+  assert.equal(
+    buildSimpleQrFilename({ appName: 'Duklo', storeName: 'Royal Tandoor & Cafe!', ext: 'pdf' }),
+    'duklo-royal-tandoor-cafe-qr.pdf'
+  );
 });

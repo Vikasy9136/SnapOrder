@@ -5,6 +5,7 @@ import { buildQrRedirectUrl } from './qrInventory';
 import { getPlatformSettingsSnapshot } from '../contexts/PlatformSettingsContext';
 import { DEFAULT_APP_LOGO_URL } from './platformSettings';
 import {
+  buildSimpleQrFilename,
   buildStandeeFooterLines,
   buildStandeePdfFilename,
   getStandeeGridConfig,
@@ -150,6 +151,10 @@ export interface ExportQrBatchPdfParams {
   theme?: QrStandeeTheme;
   customStoreName?: string;
   customStoreLogoUrl?: string | null;
+  /** Optional direct URL override (e.g. storefront link for custom single standees with no bulk QR record). */
+  qrUrlOverride?: string;
+  /** Optional clean badge text below the QR instead of an 8-char inventory code. */
+  badgeTextOverride?: string;
 }
 
 /**
@@ -177,6 +182,8 @@ export async function exportQrBatchPdf(params: ExportQrBatchPdfParams): Promise<
     theme = 'brand',
     customStoreName = '',
     customStoreLogoUrl = null,
+    qrUrlOverride,
+    badgeTextOverride,
   } = params;
 
   if (items.length === 0) {
@@ -364,7 +371,7 @@ export async function exportQrBatchPdf(params: ExportQrBatchPdfParams): Promise<
     doc.text(STANDEE_ACTION_BADGE, cx, subBadgeY + subBadgeH / 2 + 0.65 * s, { align: 'center' });
 
     // 6) Centered High-Contrast QR Code (900×900 PNG = 300+ DPI equivalent) + sleek corner brackets
-    const qrUrl = buildQrRedirectUrl(item.code, siteBaseUrl);
+    const qrUrl = qrUrlOverride?.trim() || buildQrRedirectUrl(item.code, siteBaseUrl);
     const qrDataUrl = await QRCode.toDataURL(qrUrl, {
       errorCorrectionLevel: 'H',
       margin: 1,
@@ -412,7 +419,8 @@ export async function exportQrBatchPdf(params: ExportQrBatchPdfParams): Promise<
     doc.addImage(qrDataUrl, 'PNG', qrX, qrY, maxQrSize, maxQrSize, undefined, 'FAST');
 
     // 7) Prominent pill badge below QR showing ONLY the clean 8-char alphanumeric ID (no prefix, no batch)
-    const pillW = Math.min(grid.cardW - 12 * s, 31 * s);
+    const pillLabel = (badgeTextOverride?.trim() || item.code).slice(0, 18);
+    const pillW = Math.min(grid.cardW - 10 * s, Math.max(31 * s, (pillLabel.length * 2.5 + 8) * s));
     const pillX = cx - pillW / 2;
     doc.setFillColor(248, 250, 252);
     doc.setDrawColor(headerRgb[0], headerRgb[1], headerRgb[2]);
@@ -420,9 +428,9 @@ export async function exportQrBatchPdf(params: ExportQrBatchPdfParams): Promise<
     doc.roundedRect(pillX, pillY, pillW, pillH, pillH / 2, pillH / 2, 'FD');
 
     doc.setFont('courier', 'bold');
-    doc.setFontSize(8.8 * s);
+    doc.setFontSize((badgeTextOverride ? 6.6 : 8.8) * s);
     doc.setTextColor(15, 23, 42);
-    doc.text(item.code, cx, pillY + pillH / 2 + 1.15 * s, { align: 'center' });
+    doc.text(pillLabel, cx, pillY + pillH / 2 + 1.15 * s, { align: 'center' });
 
     // 8) Accepted Payments Row
     doc.setFont('helvetica', 'bold');
@@ -463,3 +471,133 @@ export async function exportQrBatchPdf(params: ExportQrBatchPdfParams): Promise<
   doc.save(filename);
   return filename;
 }
+
+export interface ExportSimpleStoreQrParams {
+  storeName: string;
+  storeSlug: string;
+  url: string;
+}
+
+/**
+ * Downloads a crisp high-resolution square PNG of a simple store QR code (Section A).
+ */
+export async function exportSimpleStoreQrPng(params: ExportSimpleStoreQrParams): Promise<string> {
+  const brand = getPlatformSettingsSnapshot();
+  const appName = (brand.brandName || 'Duklo').trim();
+  const qrDataUrl = await QRCode.toDataURL(params.url, {
+    errorCorrectionLevel: 'H',
+    margin: 2,
+    width: 1024,
+    color: { dark: '#0F172A', light: '#FFFFFF' },
+  });
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 1080;
+  canvas.height = 1280;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Could not initialize canvas.');
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Subtle outer frame
+  ctx.strokeStyle = '#E2E8F0';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(24, 24, canvas.width - 48, canvas.height - 48);
+
+  // Store name
+  ctx.fillStyle = '#0F172A';
+  ctx.font = '700 44px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  const cleanName = params.storeName.trim().slice(0, 36) || 'Store QR Code';
+  ctx.fillText(cleanName, canvas.width / 2, 72);
+
+  ctx.fillStyle = '#64748B';
+  ctx.font = '500 24px ui-monospace, monospace';
+  ctx.fillText(`/${params.storeSlug}`, canvas.width / 2, 132);
+
+  // Crisp square QR image
+  const qrImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Failed to render QR PNG.'));
+    img.src = qrDataUrl;
+  });
+  const qrDraw = 860;
+  ctx.drawImage(qrImg, (canvas.width - qrDraw) / 2, 200, qrDraw, qrDraw);
+
+  ctx.fillStyle = '#0F172A';
+  ctx.font = '700 28px system-ui, -apple-system, sans-serif';
+  ctx.fillText('SCAN TO ORDER', canvas.width / 2, 1094);
+
+  ctx.fillStyle = '#64748B';
+  ctx.font = '500 22px system-ui, -apple-system, sans-serif';
+  ctx.fillText(`Powered by ${appName}`, canvas.width / 2, 1170);
+
+  const filename = buildSimpleQrFilename({
+    appName,
+    storeSlug: params.storeSlug,
+    storeName: params.storeName,
+    ext: 'png',
+  });
+  const a = document.createElement('a');
+  a.href = canvas.toDataURL('image/png');
+  a.download = filename;
+  a.click();
+  return filename;
+}
+
+/**
+ * Downloads a lightweight single-page printable PDF for a simple store QR code (Section A).
+ */
+export async function exportSimpleStoreQrPdf(params: ExportSimpleStoreQrParams): Promise<string> {
+  const brand = getPlatformSettingsSnapshot();
+  const appName = (brand.brandName || 'Duklo').trim();
+  const qrDataUrl = await QRCode.toDataURL(params.url, {
+    errorCorrectionLevel: 'H',
+    margin: 2,
+    width: 1024,
+    color: { dark: '#0F172A', light: '#FFFFFF' },
+  });
+
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+  const cx = 105;
+
+  doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.5);
+  doc.roundedRect(25, 30, 160, 215, 6, 6, 'S');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(22);
+  doc.setTextColor(15, 23, 42);
+  doc.text(truncateToFit(doc, params.storeName.trim() || 'Store QR Code', 140), cx, 55, { align: 'center' });
+
+  doc.setFont('courier', 'normal');
+  doc.setFontSize(11);
+  doc.setTextColor(100, 116, 139);
+  doc.text(truncateToFit(doc, params.url, 140), cx, 65, { align: 'center' });
+
+  const qrSize = 128;
+  doc.addImage(qrDataUrl, 'PNG', cx - qrSize / 2, 78, qrSize, qrSize, undefined, 'FAST');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15);
+  doc.setTextColor(15, 23, 42);
+  doc.text('SCAN TO ORDER', cx, 220, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(10);
+  doc.setTextColor(100, 116, 139);
+  doc.text(`Powered by ${appName}`, cx, 232, { align: 'center' });
+
+  const filename = buildSimpleQrFilename({
+    appName,
+    storeSlug: params.storeSlug,
+    storeName: params.storeName,
+    ext: 'pdf',
+  });
+  doc.save(filename);
+  return filename;
+}
+

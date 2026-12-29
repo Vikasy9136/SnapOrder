@@ -130,6 +130,26 @@ export function buildStandeePdfFilename(params: {
 }
 
 /**
+ * Builds a clean filename for Section A (Normal / Common basic store QR code).
+ */
+export function buildSimpleQrFilename(params: {
+  appName?: string;
+  storeSlug?: string | null;
+  storeName?: string | null;
+  ext: 'png' | 'pdf';
+}): string {
+  const slug = (raw: string) =>
+    raw
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 32);
+  const brand = slug(params.appName || 'duklo') || 'duklo';
+  const target = slug(params.storeSlug || params.storeName || 'store') || 'store';
+  return `${brand}-${target}-qr.${params.ext}`;
+}
+
+/**
  * Validates that a logo source is a safe http(s) URL, relative asset path, or raster/svg image data URL.
  */
 export function isSafeStandeeLogoUrl(raw?: string | null): boolean {

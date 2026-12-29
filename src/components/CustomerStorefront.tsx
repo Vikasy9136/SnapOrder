@@ -1391,8 +1391,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
         shopSlug: primaryCartShop.slug,
         groupOrderId: order.orderCode,
         phone: cleanPhone,
-        tableNumber:
-          tableOrderingEnabled && isTableLocked ? activeTableFromQr : order.tableNumber,
+        tableNumber: order.fulfillmentType === 'dine_in' ? order.tableNumber : undefined,
       });
     } catch (err) {
       console.error('[CustomerStorefront] Order placement failed:', err);
@@ -4166,9 +4165,9 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                         shopSlug: shop.slug,
                         phone: confirmedOrder.customerPhone,
                         tableNumber:
-                          tableOrderingEnabled && isTableLocked
-                            ? activeTableFromQr
-                            : confirmedOrder.tableNumber,
+                          confirmedOrder.fulfillmentType === 'dine_in'
+                            ? confirmedOrder.tableNumber
+                            : undefined,
                       });
                     }}
                     className="w-full rounded-xl border border-[#FED7AA] bg-[#FFF5EB] px-4 py-2.5 text-sm font-bold text-[#C2410C] hover:bg-[#ffedd5] cursor-pointer"

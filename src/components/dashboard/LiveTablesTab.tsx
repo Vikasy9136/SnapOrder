@@ -160,7 +160,7 @@ export const LiveTablesTab: React.FC<LiveTablesTabProps> = ({
     // Also include any table that has an active dine-in order even if not in tableCount
     for (const ord of orders) {
       if (ord.shopId !== shop.id) continue;
-      if (ord.fulfillmentType !== 'dine_in' && !ord.tableNumber) continue;
+      if (ord.fulfillmentType !== 'dine_in') continue;
       if (ord.status === 'cancelled') continue;
       const key = normalizeTableKey(ord.tableNumber);
       if (key && !map.has(key)) {

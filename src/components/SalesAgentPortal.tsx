@@ -1049,16 +1049,28 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
                       className="group rounded-2xl border border-slate-200 hover:border-[#FF6B00] hover:shadow-md transition-all bg-white overflow-hidden flex flex-col cursor-pointer text-left"
                     >
                       {/* Wide top banner cover strip (strictly bannerUrl only) */}
-                      <div className="relative w-full h-24 rounded-t-xl bg-gradient-to-br from-slate-100 via-orange-50/50 to-slate-100 overflow-hidden shrink-0">
+                      <div
+                        className={`relative z-0 w-full rounded-t-xl overflow-hidden shrink-0 ${
+                          safeBanner
+                            ? 'h-28 sm:h-32 bg-slate-100'
+                            : 'h-12 bg-gradient-to-r from-slate-50 via-orange-50/40 to-slate-50 border-b border-slate-100'
+                        }`}
+                      >
                         {safeBanner && (
-                          <img
-                            src={safeBanner}
-                            alt={`${shop.name} banner`}
-                            referrerPolicy="no-referrer"
-                            className="w-full h-24 object-cover rounded-t-xl group-hover:scale-[1.03] transition-transform duration-300"
-                          />
+                          <>
+                            <img
+                              src={safeBanner}
+                              alt={`${shop.name} banner`}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover object-center group-hover:scale-[1.03] transition-transform duration-300"
+                            />
+                            <div
+                              className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/20 to-transparent"
+                              aria-hidden="true"
+                            />
+                          </>
                         )}
-                        <div className="absolute top-2 right-2 flex items-center gap-1">
+                        <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1">
                           {status === 'pending_approval' && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-amber-100/95 text-amber-900 border border-amber-200 px-2 py-0.5 text-[10px] font-bold shadow-xs">
                               <Clock className="w-2.5 h-2.5" aria-hidden="true" /> Pending
@@ -1082,16 +1094,24 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
                         </div>
                       </div>
 
-                      <div className="p-4 pt-0 flex-1 flex flex-col">
-                        {/* Store Logo Avatar overlapping cover */}
-                        <div className="flex items-end justify-between gap-2 -mt-7 mb-2.5">
-                          <div className="w-14 h-14 rounded-xl border-2 border-white bg-slate-900 text-white shadow-sm overflow-hidden flex items-center justify-center shrink-0">
+                      <div className="relative z-10 p-4 pt-0 flex-1 flex flex-col">
+                        {/* Store Logo Avatar overlapping cover cleanly above banner stacking layer */}
+                        <div
+                          className={`relative z-10 flex items-end justify-between gap-2 mb-2.5 ${
+                            safeBanner ? '-mt-7' : 'pt-3'
+                          }`}
+                        >
+                          <div
+                            className={`w-14 h-14 rounded-xl border-2 border-white ring-1 ring-slate-200/80 shadow-md overflow-hidden flex items-center justify-center shrink-0 ${
+                              safeLogo ? 'bg-white' : 'bg-slate-900 text-white'
+                            }`}
+                          >
                             {safeLogo ? (
                               <img
                                 src={safeLogo}
                                 alt={`${shop.name} logo`}
                                 referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover rounded-xl bg-white"
+                                className="w-full h-full object-contain p-1 bg-white"
                               />
                             ) : (
                               <span className="text-base font-extrabold tracking-tight">

@@ -2,7 +2,14 @@ import { createClient } from '@supabase/supabase-js';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { mapOrderRow } from './api';
 import { updateTableSession } from './tableQrService';
-import type { Order, StoreStaff, TableQrRecord, WaiterRequest, WaiterRequestStatus } from '../types';
+import type {
+  FulfillmentType,
+  Order,
+  StoreStaff,
+  TableQrRecord,
+  WaiterRequest,
+  WaiterRequestStatus,
+} from '../types';
 import { pickFairWaiter } from '../utils/waiterAssignment';
 import {
   computeNextWaiterQueuePosition,
@@ -309,6 +316,7 @@ export function subscribeToStoreStaff(
  */
 export async function autoAssignWaiterOnTableOrder(params: {
   storeId: string;
+  fulfillmentType: FulfillmentType;
   tableNumber: string;
   orderId: string;
   localTables: TableQrRecord[];
@@ -317,6 +325,13 @@ export async function autoAssignWaiterOnTableOrder(params: {
   updatedTables: TableQrRecord[];
   isRushUnassigned: boolean;
 }> {
+  if (params.fulfillmentType !== 'dine_in' || !params.tableNumber.trim()) {
+    return {
+      assignedWaiter: null,
+      updatedTables: params.localTables,
+      isRushUnassigned: false,
+    };
+  }
   try {
     const staff = await fetchStoreStaff(params.storeId);
     const chosen = pickFairWaiter({

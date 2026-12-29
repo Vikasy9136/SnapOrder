@@ -499,7 +499,7 @@ export function mapOrderRow(row: Row): Order {
       row.delivery_lng !== null && row.delivery_lng !== undefined && Number.isFinite(Number(row.delivery_lng))
         ? Number(row.delivery_lng)
         : undefined,
-    tableNumber: row.table_number ? String(row.table_number) : undefined,
+    tableNumber: fulfillmentType === 'dine_in' && row.table_number ? String(row.table_number) : undefined,
     fulfillmentType,
     paymentMethod,
     paymentStatus,
@@ -1072,7 +1072,7 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
     customer_name: input.customerName.trim(),
     customer_phone: normPhone,
     customer_address: input.customerAddress.trim(),
-    table_number: input.tableNumber || null,
+    table_number: input.fulfillmentType === 'dine_in' ? (input.tableNumber?.trim() || null) : null,
     fulfillment_type: input.fulfillmentType,
     payment_method: input.paymentMethod,
     payment_status: paymentStatus,
@@ -1243,7 +1243,8 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
         customerAddress: input.customerAddress.trim(),
         deliveryLat: hasDeliveryCoords ? input.deliveryLat : undefined,
         deliveryLng: hasDeliveryCoords ? input.deliveryLng : undefined,
-        tableNumber: input.tableNumber,
+        tableNumber:
+          input.fulfillmentType === 'dine_in' ? (input.tableNumber?.trim() || undefined) : undefined,
         fulfillmentType: input.fulfillmentType,
         paymentMethod: input.paymentMethod,
         paymentStatus,

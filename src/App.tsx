@@ -2968,7 +2968,8 @@ function AppContent() {
           customerAddress: payload.customerAddress,
           deliveryLat: payload.deliveryLat,
           deliveryLng: payload.deliveryLng,
-          tableNumber: payload.tableNumber,
+          tableNumber:
+            payload.fulfillmentType === 'dine_in' ? payload.tableNumber?.trim() || undefined : undefined,
           fulfillmentType: payload.fulfillmentType,
           paymentMethod: payload.paymentMethod,
           utrNumber: payload.utrNumber,
@@ -3002,15 +3003,18 @@ function AppContent() {
         orderCode: savedOrder.orderCode,
       });
 
-      // Smart Fair Waiter Auto-Assignment for Restaurant Dine-In Table QR Orders (non-blocking rush fallback)
+      // Smart Fair Waiter Auto-Assignment strictly for Restaurant Dine-In Table QR Orders (non-blocking rush fallback)
+      const dineInTableNumber =
+        payload.fulfillmentType === 'dine_in' ? payload.tableNumber?.trim() || '' : '';
       if (
         shop.businessType === 'restaurant' &&
-        (payload.fulfillmentType === 'dine_in' || Boolean(payload.tableNumber)) &&
-        payload.tableNumber
+        payload.fulfillmentType === 'dine_in' &&
+        Boolean(dineInTableNumber)
       ) {
         void autoAssignWaiterOnTableOrder({
           storeId: shop.id,
-          tableNumber: payload.tableNumber,
+          fulfillmentType: payload.fulfillmentType,
+          tableNumber: dineInTableNumber,
           orderId: savedOrder.id,
           localTables: tableQrCodes,
         }).then((res) => {
@@ -3073,7 +3077,8 @@ function AppContent() {
       customerAddress: payload.customerAddress,
       deliveryLat: payload.deliveryLat,
       deliveryLng: payload.deliveryLng,
-      tableNumber: payload.tableNumber,
+      tableNumber:
+        payload.fulfillmentType === 'dine_in' ? payload.tableNumber?.trim() || undefined : undefined,
       fulfillmentType: payload.fulfillmentType,
       paymentMethod: payload.paymentMethod,
       paymentStatus: initialPaymentStatus,

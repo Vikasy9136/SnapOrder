@@ -82,11 +82,11 @@ export function formatTableBadgeLabel(tableNumber: string): string {
 }
 
 /**
- * Returns true only when an order actually carries a non-empty table number.
- * Ensures Table badges never leak onto retail, pickup, or delivery orders.
+ * Returns true only for dine-in orders carrying a non-empty table number.
+ * Ensures Table badges and waiter call widgets never leak onto retail, pickup, or delivery orders.
  */
 export function isTableOrder(order: Pick<Order, 'fulfillmentType' | 'tableNumber'>): boolean {
-  return Boolean(sanitizeTableNumber(order.tableNumber));
+  return order.fulfillmentType === 'dine_in' && Boolean(sanitizeTableNumber(order.tableNumber));
 }
 
 export function getTableStorageKey(shopSlug: string): string {

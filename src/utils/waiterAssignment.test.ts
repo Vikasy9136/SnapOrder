@@ -172,3 +172,55 @@ test('table matching and bill summary aggregate active dine-in orders accurately
   assert.equal(summary.itemCount, 5);
   assert.equal(summary.paymentStatus, 'mixed');
 });
+
+test('getActiveOrdersForTable strictly excludes home_delivery and self_pickup even with stray tableNumber', () => {
+  const orders: Order[] = [
+    {
+      id: 'o-del',
+      orderCode: 'ORD-D',
+      shopId: 'store-a',
+      customerName: 'Delivery Guest',
+      customerPhone: '9876543210',
+      customerAddress: '12 Main St',
+      fulfillmentType: 'home_delivery',
+      tableNumber: 'Table 4',
+      paymentMethod: 'cod',
+      paymentStatus: 'cod_pending',
+      items: [{ productId: 'p1', name: 'Biryani', price: 300, quantity: 1, unit: 'box', dietary: 'non_veg' }],
+      subtotal: 300,
+      deliveryFee: 30,
+      loyaltyPointsRedeemed: 0,
+      loyaltyDiscount: 0,
+      loyaltyPointsEarned: 0,
+      totalAmount: 330,
+      status: 'new',
+      createdAt: '2026-12-29T09:35:00.000Z',
+    },
+    {
+      id: 'o-pick',
+      orderCode: 'ORD-P',
+      shopId: 'store-a',
+      customerName: 'Pickup Guest',
+      customerPhone: '9876543210',
+      customerAddress: 'Self-Pickup',
+      fulfillmentType: 'self_pickup',
+      tableNumber: '4',
+      paymentMethod: 'upi',
+      paymentStatus: 'paid',
+      items: [{ productId: 'p2', name: 'Chai', price: 40, quantity: 2, unit: 'cup', dietary: 'veg' }],
+      subtotal: 80,
+      deliveryFee: 0,
+      loyaltyPointsRedeemed: 0,
+      loyaltyDiscount: 0,
+      loyaltyPointsEarned: 0,
+      totalAmount: 80,
+      status: 'new',
+      createdAt: '2026-12-29T09:36:00.000Z',
+    },
+  ];
+  const active = getActiveOrdersForTable({
+    tableNumber: 'Table 4',
+    orders,
+  });
+  assert.equal(active.length, 0);
+});

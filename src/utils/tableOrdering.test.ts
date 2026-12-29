@@ -52,6 +52,8 @@ test('isTableOrder and formatTableBadgeLabel require a real non-empty tableNumbe
   assert.equal(isTableOrder({ fulfillmentType: 'dine_in', tableNumber: '   ' }), false);
   assert.equal(isTableOrder({ fulfillmentType: 'dine_in', tableNumber: undefined }), false);
   assert.equal(isTableOrder({ fulfillmentType: 'home_delivery', tableNumber: undefined }), false);
+  assert.equal(isTableOrder({ fulfillmentType: 'home_delivery', tableNumber: '4' }), false);
   assert.equal(isTableOrder({ fulfillmentType: 'self_pickup', tableNumber: '' }), false);
+  assert.equal(isTableOrder({ fulfillmentType: 'self_pickup', tableNumber: '4' }), false);
   assert.equal(formatTableBadgeLabel('#AC-2'), 'Table #AC-2');
 });

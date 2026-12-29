@@ -126,7 +126,7 @@ export function getActiveOrdersForTable(params: {
 
   return params.orders
     .filter((o) => {
-      if (o.fulfillmentType !== 'dine_in' && !o.tableNumber) return false;
+      if (o.fulfillmentType !== 'dine_in') return false;
       if (o.status === 'cancelled') return false;
       if (normalizeTableKey(o.tableNumber) !== key) return false;
       if (sinceMs > 0) {

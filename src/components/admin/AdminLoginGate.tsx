@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Eye,
   EyeOff,
+  Fingerprint,
   KeyRound,
   Lock,
   LogOut,
@@ -25,6 +26,7 @@ import {
   verifyAndResetPassword,
 } from '../../utils/auth';
 import { useResetCooldown } from '../../hooks/useResetCooldown';
+import { isPasskeySupported, promptPasskeyQuickSignIn } from '../../utils/passkey';
 import { SnapOrderLogo } from '../SnapOrderLogo';
 
 interface AdminLoginGateProps {
@@ -52,7 +54,9 @@ export const AdminLoginGate: React.FC<AdminLoginGateProps> = ({
   const [error, setError] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
   const { remainingSeconds, isCoolingDown, startCooldown } = useResetCooldown();
+  const passkeyAvailable = isPasskeySupported();
 
   const adminAccounts = users.filter((u) => u.role === 'admin');
   const showLocalDemoHints = import.meta.env.DEV && !isSupabaseConfigured;
@@ -378,6 +382,32 @@ export const AdminLoginGate: React.FC<AdminLoginGateProps> = ({
                 >
                   {submitting ? 'Signing In...' : 'Sign In to Admin Console'}
                 </button>
+
+                {passkeyAvailable && (
+                  <button
+                    type="button"
+                    disabled={passkeyBusy || submitting}
+                    onClick={async () => {
+                      setError('');
+                      setStatusMsg('');
+                      setPasskeyBusy(true);
+                      try {
+                        const res = await promptPasskeyQuickSignIn(email || undefined);
+                        if (res.ok) {
+                          setStatusMsg(res.message);
+                        } else {
+                          setError(res.message);
+                        }
+                      } finally {
+                        setPasskeyBusy(false);
+                      }
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 py-2.5 text-sm font-semibold text-slate-800 disabled:opacity-60 transition-colors cursor-pointer"
+                  >
+                    <Fingerprint className="w-4 h-4 text-[#FF6B00]" aria-hidden="true" />
+                    {passkeyBusy ? 'Checking Passkey...' : 'Sign in with Passkey'}
+                  </button>
+                )}
 
                 <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs text-slate-500">
                   <span>Shop owner looking for your store?</span>

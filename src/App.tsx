@@ -605,6 +605,7 @@ function AppContent() {
 
   useEffect(() => {
     if (route.view !== 'admin' && route.view !== 'dashboard') return;
+    if (isSupabaseConfigured && !currentUser?.id) return;
     let active = true;
     void fetchReferrals().then((rows) => {
       if (active) setReferrals(rows);
@@ -612,11 +613,12 @@ function AppContent() {
     return () => {
       active = false;
     };
-  }, [route.view]);
+  }, [route.view, currentUser?.id]);
 
-  // Gate sales agent records strictly to Admin & Sales Portal routes
+  // Gate sales agent records strictly to Admin & Sales Portal routes (and authenticated sessions)
   useEffect(() => {
     if (route.view !== 'admin' && route.view !== 'sales_portal') return;
+    if (isSupabaseConfigured && !currentUser?.id) return;
     let active = true;
     void fetchSalesAgents().then((a) => {
       if (active) setSalesAgents(a);
@@ -626,9 +628,10 @@ function AppContent() {
     };
   }, [route.view, currentUser?.id]);
 
-  // Gate improvement notices to Admin & Owner Dashboard routes
+  // Gate improvement notices to Admin & Owner Dashboard routes (and authenticated sessions)
   useEffect(() => {
     if (route.view !== 'admin' && route.view !== 'dashboard') return;
+    if (isSupabaseConfigured && !currentUser?.id) return;
     let active = true;
     void fetchImprovementNotices().then((n) => {
       if (active) setImprovementNotices(n);
@@ -638,17 +641,19 @@ function AppContent() {
     };
   }, [route.view, currentUser?.id]);
 
-  // Gate QR inventory loading strictly to Admin & Sales Portal routes
+  // Gate QR inventory loading strictly to Admin & Sales Portal routes (and authenticated sessions)
   useEffect(() => {
     if (route.view !== 'admin' && route.view !== 'sales_portal') return;
+    if (isSupabaseConfigured && !currentUser?.id) return;
     void refreshQrCodes();
   }, [refreshQrCodes, route.view, currentUser?.id]);
 
-  // Gate Table QR loading to Admin, Sales Portal, and Owner Dashboard routes
+  // Gate Table QR loading to Admin, Sales Portal, and Owner Dashboard routes (and authenticated sessions)
   useEffect(() => {
     if (route.view !== 'admin' && route.view !== 'sales_portal' && route.view !== 'dashboard') {
       return;
     }
+    if (isSupabaseConfigured && !currentUser?.id) return;
     void refreshTableQrCodes();
   }, [refreshTableQrCodes, route.view, currentUser?.id]);
 

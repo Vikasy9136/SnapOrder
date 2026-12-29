@@ -1,6 +1,6 @@
 import { isSupabaseConfigured, SUPABASE_MEDIA_BUCKET, supabase } from './supabase';
 
-export type MediaFolder = 'products' | 'logos' | 'campaigns' | 'heroes' | 'demo-videos' | 'support';
+export type MediaFolder = 'products' | 'logos' | 'banners' | 'campaigns' | 'heroes' | 'demo-videos' | 'support';
 
 export interface MediaUploadResult {
   url: string;

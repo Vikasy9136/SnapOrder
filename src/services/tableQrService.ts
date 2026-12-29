@@ -77,6 +77,10 @@ export function mapTableQrRow(row: Row, shopsById?: Map<string, Shop>): TableQrR
     assignedBy: row.assigned_by ? String(row.assigned_by) : null,
     assignedByRole,
     activatedAt: row.activated_at ? String(row.activated_at) : null,
+    currentStatus: row.current_status === 'occupied' ? 'occupied' : 'vacant',
+    occupiedSince: row.occupied_since ? String(row.occupied_since) : null,
+    assignedWaiterId: row.assigned_waiter_id ? String(row.assigned_waiter_id) : null,
+    activeOrderId: row.active_order_id ? String(row.active_order_id) : null,
     createdAt: String(row.created_at || new Date().toISOString()),
   };
 }
@@ -116,6 +120,180 @@ export async function fetchTableQrCodes(shops: Shop[] = []): Promise<{
   } catch {
     return { items: local, migrationMissing: false };
   }
+}
+
+export async function updateTableSession(params: {
+  storeId: string;
+  tableId?: string;
+  tableNumber?: string;
+  currentStatus: 'vacant' | 'occupied';
+  occupiedSince?: string | null;
+  assignedWaiterId?: string | null;
+  activeOrderId?: string | null;
+  localTables?: TableQrRecord[];
+}): Promise<{ updated: TableQrRecord | null; tables: TableQrRecord[]; mode: 'supabase' | 'local' }> {
+  const {
+    storeId,
+    tableId,
+    tableNumber,
+    currentStatus,
+    occupiedSince,
+    assignedWaiterId,
+    activeOrderId,
+    localTables,
+  } = params;
+
+  const baseList = localTables ? [...localTables] : readLocal();
+  const normalizedTarget = String(tableNumber || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^table[\s_-]*/i, '');
+
+  const matched = baseList.find((t) => {
+    if (tableId && t.id === tableId) return true;
+    if (storeId && t.storeId === storeId && normalizedTarget) {
+      const key = String(t.tableNumber || '')
+        .trim()
+        .toLowerCase()
+        .replace(/^table[\s_-]*/i, '');
+      return key === normalizedTarget;
+    }
+    return false;
+  });
+
+  const nextOccupiedSince =
+    currentStatus === 'vacant'
+      ? null
+      : occupiedSince !== undefined
+        ? occupiedSince
+        : matched?.occupiedSince || new Date().toISOString();
+  const nextWaiterId = currentStatus === 'vacant' ? null : assignedWaiterId ?? null;
+  const nextOrderId = currentStatus === 'vacant' ? null : activeOrderId ?? null;
+
+  let mode: 'supabase' | 'local' = 'local';
+  let savedRecord: TableQrRecord | null = null;
+
+  if (isSupabaseConfigured && supabase && matched && isUuid(matched.id)) {
+    const dbPatch: Record<string, unknown> = {
+      current_status: currentStatus,
+      occupied_since: nextOccupiedSince,
+      assigned_waiter_id: nextWaiterId && isUuid(nextWaiterId) ? nextWaiterId : null,
+      active_order_id: nextOrderId && isUuid(nextOrderId) ? nextOrderId : null,
+    };
+    const { data, error } = await supabase
+      .from('table_qr_codes')
+      .update(dbPatch)
+      .eq('id', matched.id)
+      .select('*')
+      .single();
+    if (!error && data) {
+      savedRecord = mapTableQrRow(data as Row);
+      mode = 'supabase';
+    }
+  }
+
+  let nextList: TableQrRecord[];
+  if (matched) {
+    const updatedItem: TableQrRecord = savedRecord || {
+      ...matched,
+      currentStatus,
+      occupiedSince: nextOccupiedSince,
+      assignedWaiterId: nextWaiterId,
+      activeOrderId: nextOrderId,
+    };
+    savedRecord = updatedItem;
+    nextList = baseList.map((t) => (t.id === matched.id ? updatedItem : t));
+  } else if (storeId && tableNumber) {
+    // Ensure a virtual table session record exists locally even before printing physical QRs
+    const synthetic: TableQrRecord = {
+      id: `local-table-${storeId}-${normalizedTarget || Date.now()}`,
+      qrCode: `TBL-${normalizedTarget || '1'}`,
+      storeId,
+      tableNumber: /^table\b/i.test(tableNumber) ? tableNumber : `Table ${tableNumber}`,
+      qrType: 'custom',
+      status: 'active',
+      currentStatus,
+      occupiedSince: nextOccupiedSince,
+      assignedWaiterId: nextWaiterId,
+      activeOrderId: nextOrderId,
+      createdAt: new Date().toISOString(),
+    };
+    savedRecord = synthetic;
+    nextList = [synthetic, ...baseList];
+  } else {
+    nextList = baseList;
+  }
+
+  writeLocal(nextList);
+  return { updated: savedRecord, tables: nextList, mode };
+}
+
+export async function assignWaiterToTable(params: {
+  storeId: string;
+  tableId?: string;
+  tableNumber?: string;
+  waiterId: string | null;
+  occupiedSince?: string | null;
+  localTables?: TableQrRecord[];
+}): Promise<{ updated: TableQrRecord | null; tables: TableQrRecord[]; mode: 'supabase' | 'local' }> {
+  return updateTableSession({
+    storeId: params.storeId,
+    tableId: params.tableId,
+    tableNumber: params.tableNumber,
+    currentStatus: 'occupied',
+    occupiedSince: params.occupiedSince,
+    assignedWaiterId: params.waiterId,
+    localTables: params.localTables,
+  });
+}
+
+export async function clearTableSession(params: {
+  storeId: string;
+  tableId?: string;
+  tableNumber?: string;
+  localTables?: TableQrRecord[];
+}): Promise<{ updated: TableQrRecord | null; tables: TableQrRecord[]; mode: 'supabase' | 'local' }> {
+  return updateTableSession({
+    storeId: params.storeId,
+    tableId: params.tableId,
+    tableNumber: params.tableNumber,
+    currentStatus: 'vacant',
+    occupiedSince: null,
+    assignedWaiterId: null,
+    activeOrderId: null,
+    localTables: params.localTables,
+  });
+}
+
+export function subscribeToStoreTableSessions(
+  storeId: string,
+  onChange: (record: TableQrRecord) => void
+): () => void {
+  if (!isSupabaseConfigured || !supabase || !isUuid(storeId)) {
+    return () => {};
+  }
+  const client = supabase;
+  const channel = client
+    .channel(`duklo-table-sessions-${storeId}`)
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'table_qr_codes',
+        filter: `store_id=eq.${storeId}`,
+      },
+      (payload) => {
+        if (payload.new && typeof payload.new === 'object') {
+          onChange(mapTableQrRow(payload.new as Row));
+        }
+      }
+    )
+    .subscribe();
+
+  return () => {
+    void client.removeChannel(channel);
+  };
 }
 
 export async function bulkGeneratePrePrintedTableQrs(

@@ -268,6 +268,14 @@ export function mapShopRow(
       rawThemeCfg && typeof rawThemeCfg === 'object' && Object.keys(rawThemeCfg).length > 0
         ? rawThemeCfg
         : undefined,
+    logoUrl:
+      typeof row.logo_url === 'string' && row.logo_url
+        ? String(row.logo_url)
+        : rawThemeCfg?.logoUrl || undefined,
+    bannerUrl:
+      typeof row.banner_url === 'string' && row.banner_url
+        ? String(row.banner_url)
+        : rawThemeCfg?.bannerUrl || (row.hero_image_url ? String(row.hero_image_url) : undefined),
     heroImageUrl: row.hero_image_url ? String(row.hero_image_url) : undefined,
     ownerEmail: row.owner_email ? String(row.owner_email) : undefined,
     ownerPhone: row.owner_phone ? String(row.owner_phone) : undefined,

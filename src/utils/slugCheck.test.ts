@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   evaluateLocalSlugAvailability,
+  generateSlugCandidates,
   getShopInitials,
   sanitizeSlugTyping,
 } from './slugCheck';
@@ -39,4 +40,12 @@ test('getShopInitials derives clean 2-letter avatar fallbacks', () => {
   assert.equal(getShopInitials('Sharma Kirana Store'), 'SK');
   assert.equal(getShopInitials('Duklo'), 'DU');
   assert.equal(getShopInitials(''), 'DK');
+});
+
+test('generateSlugCandidates creates clean smart variations excluding current slug', () => {
+  const list = generateSlugCandidates('Sharma Cafe', 'Mumbai', 'sharma-cafe');
+  assert.ok(list.includes('sharma-cafe-mumbai'));
+  assert.ok(list.includes('the-sharma-cafe'));
+  assert.ok(list.includes('sharma-cafe-1'));
+  assert.ok(!list.includes('sharma-cafe'));
 });

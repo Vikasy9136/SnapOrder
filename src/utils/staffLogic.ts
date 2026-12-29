@@ -12,6 +12,7 @@ import { findShopPlan } from './subscriptions';
 export const STAFF_ROLE_LABELS: Record<StaffRole, string> = {
   chef: 'Chef (Kitchen)',
   waiter: 'Waiter',
+  captain: 'Captain',
   cashier: 'Cashier',
   manager: 'Manager',
 };

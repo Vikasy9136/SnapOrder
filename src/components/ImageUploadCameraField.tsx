@@ -23,7 +23,7 @@ export interface ImageUploadCameraFieldProps {
   helperText?: string;
   value: string;
   onChange: (nextUrl: string) => void;
-  folder: Extract<MediaFolder, 'logos' | 'heroes' | 'campaigns'>;
+  folder: Extract<MediaFolder, 'logos' | 'banners' | 'heroes' | 'campaigns'>;
   ownerSlug?: string;
   shape?: 'square' | 'banner';
   maxDimension?: number;

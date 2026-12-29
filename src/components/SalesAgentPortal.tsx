@@ -56,7 +56,7 @@ import {
 } from '../utils/adminOnboarding';
 import { SlugAvailabilityInput } from './SlugAvailabilityInput';
 import { getShopInitials, sanitizeSlugTyping, type SlugAvailabilityStatus } from '../utils/slugCheck';
-import { isSafeHttpOrRelativeUrl } from '../utils/theme';
+import { resolveStrictStoreMedia } from '../utils/storeMedia';
 import { computeAgentPerformance, getVisibleStoresForAgent } from '../utils/governance';
 import { SetupGuideTab } from './admin/SetupGuideTab';
 import { SnapOrderLogo } from './SnapOrderLogo';
@@ -297,6 +297,8 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
       businessType,
       themeColor: defaultTheme.primaryColor,
       themeId: defaultTheme.id,
+      logoUrl: logoUrl.trim() || undefined,
+      bannerUrl: bannerUrl.trim() || undefined,
       heroImageUrl: bannerUrl.trim() || undefined,
       themeConfig: {
         primaryColor: defaultTheme.primaryColor,
@@ -763,6 +765,8 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
                   id="agent-store-slug"
                   label="Store URL Slug *"
                   value={slug}
+                  storeName={name}
+                  city={city}
                   onChange={(nextSlug) => {
                     setSlugEdited(true);
                     setSlug(nextSlug);
@@ -924,7 +928,7 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
                   helperText="Wide banner (1200×400 px recommended, PNG/JPG/WebP, max 5 MB)"
                   value={bannerUrl}
                   onChange={setBannerUrl}
-                  folder="heroes"
+                  folder="banners"
                   ownerSlug={slug || name || 'new-store'}
                   shape="banner"
                   maxBytes={5 * 1024 * 1024}
@@ -1024,10 +1028,9 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
                   const linkedQrs = qrCodes.filter(
                     (q) => q.storeId === shop.id && q.status === 'active'
                   );
-                  const rawLogo = shop.themeConfig?.logoUrl || '';
-                  const safeLogo = rawLogo && isSafeHttpOrRelativeUrl(rawLogo) ? rawLogo : '';
-                  const rawBanner = shop.themeConfig?.bannerUrl || shop.heroImageUrl || '';
-                  const safeBanner = rawBanner && isSafeHttpOrRelativeUrl(rawBanner) ? rawBanner : '';
+                  const strictMedia = resolveStrictStoreMedia(shop);
+                  const safeLogo = strictMedia.logoUrl;
+                  const safeBanner = strictMedia.bannerUrl;
                   const cityLabel = shop.city?.trim() || '';
                   const primaryQr = linkedQrs[0];
 
@@ -1045,13 +1048,14 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
                       }}
                       className="group rounded-2xl border border-slate-200 hover:border-[#FF6B00] hover:shadow-md transition-all bg-white overflow-hidden flex flex-col cursor-pointer text-left"
                     >
-                      {/* Optional subtle cover banner strip */}
-                      <div className="relative h-20 w-full bg-gradient-to-br from-slate-100 via-orange-50/50 to-slate-100 overflow-hidden shrink-0">
+                      {/* Wide top banner cover strip (strictly bannerUrl only) */}
+                      <div className="relative w-full h-24 rounded-t-xl bg-gradient-to-br from-slate-100 via-orange-50/50 to-slate-100 overflow-hidden shrink-0">
                         {safeBanner && (
                           <img
                             src={safeBanner}
                             alt={`${shop.name} banner`}
-                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-24 object-cover rounded-t-xl group-hover:scale-[1.03] transition-transform duration-300"
                           />
                         )}
                         <div className="absolute top-2 right-2 flex items-center gap-1">
@@ -1086,7 +1090,8 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
                               <img
                                 src={safeLogo}
                                 alt={`${shop.name} logo`}
-                                className="w-full h-full object-cover bg-white"
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover rounded-xl bg-white"
                               />
                             ) : (
                               <span className="text-base font-extrabold tracking-tight">

@@ -2323,6 +2323,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     id="shop-slug"
                     label="Store URL Slug *"
                     value={form.slug}
+                    storeName={form.name}
+                    city={form.city}
                     onChange={(nextSlug) => setForm((prev) => ({ ...prev, slug: nextSlug }))}
                     currentStoreId={form.id || null}
                     localShops={shops}
@@ -2505,7 +2507,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     value={form.logoUrl}
                     onChange={(nextUrl) => setForm((p) => ({ ...p, logoUrl: nextUrl }))}
                     folder="logos"
-                    ownerSlug={form.slug || form.name || 'new-store'}
+                    ownerSlug={form.id || form.slug || form.name || 'new-store'}
                     shape="square"
                     maxBytes={2 * 1024 * 1024}
                     compact
@@ -2516,8 +2518,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     helperText="Wide banner (1200×400 px recommended, PNG/JPG/WebP, max 5 MB)"
                     value={form.bannerUrl}
                     onChange={(nextUrl) => setForm((p) => ({ ...p, bannerUrl: nextUrl }))}
-                    folder="heroes"
-                    ownerSlug={form.slug || form.name || 'new-store'}
+                    folder="banners"
+                    ownerSlug={form.id || form.slug || form.name || 'new-store'}
                     shape="banner"
                     maxBytes={5 * 1024 * 1024}
                     compact

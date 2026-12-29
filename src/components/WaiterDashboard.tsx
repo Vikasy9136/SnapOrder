@@ -14,9 +14,11 @@ import {
   fetchStoreOrdersForStaff,
   fetchWaiterRequests,
   subscribeToWaiterRequests,
+  toggleWaiterOnDuty,
   updateWaiterRequestStatus,
 } from '../services/staffService';
-import type { Order, OrderStatus, PortalRoute, Shop, StoreStaff, WaiterRequest } from '../types';
+import { clearTableSession, subscribeToStoreTableSessions } from '../services/tableQrService';
+import type { Order, OrderStatus, PortalRoute, Shop, StoreStaff, TableQrRecord, WaiterRequest } from '../types';
 import { formatQueueCode } from '../utils/orderQueue';
 import { playNewOrderChime } from '../utils/sound';
 import {
@@ -26,12 +28,21 @@ import {
   sortWaiterRequestsFifo,
 } from '../utils/staffLogic';
 import { formatTableBadgeLabel, isTableOrder } from '../utils/tableOrdering';
+import {
+  computeTableBillSummary,
+  formatTableDisplayLabel,
+  formatTableDuration,
+  getActiveOrdersForTable,
+  getWaiterAssignedTables,
+} from '../utils/waiterAssignment';
 import { useToast } from './Toast';
 
 interface WaiterDashboardProps {
   shop: Shop;
   orders: Order[];
   activeStaff: StoreStaff | null;
+  tableQrCodes?: TableQrRecord[];
+  onTableQrCodesChange?: (next: TableQrRecord[]) => void;
   canSwitchToOwner?: boolean;
   onUpdateOrderStatus: (orderId: string, status: OrderStatus) => void;
   onOrderUpdated?: (order: Order) => void;
@@ -42,17 +53,20 @@ export const WaiterDashboard: React.FC<WaiterDashboardProps> = ({
   shop,
   orders: initialOrders,
   activeStaff,
+  tableQrCodes = [],
+  onTableQrCodesChange,
   canSwitchToOwner = false,
   onUpdateOrderStatus,
   onOrderUpdated,
   onNavigate,
 }) => {
   const { showToast } = useToast();
-  const [activeTab, setActiveTab] = useState<'calls' | 'serve'>('calls');
+  const [activeTab, setActiveTab] = useState<'my_tables' | 'calls' | 'serve'>('my_tables');
   const [requests, setRequests] = useState<WaiterRequest[]>([]);
   const [orders, setOrders] = useState<Order[]>(initialOrders);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [refreshing, setRefreshing] = useState(false);
+  const [isOnDuty, setIsOnDuty] = useState(activeStaff?.isOnDuty !== false);
 
   const waiterName = activeStaff?.name || 'Waiter';
 
@@ -141,6 +155,29 @@ export const WaiterDashboard: React.FC<WaiterDashboardProps> = ({
     );
   }, [shop.id, onOrderUpdated, showToast]);
 
+  // Realtime Table Session assignments
+  useEffect(() => {
+    if (!onTableQrCodesChange) return;
+    return subscribeToStoreTableSessions(shop.id, (updatedRow) => {
+      const exists = tableQrCodes.some((t) => t.id === updatedRow.id);
+      const next = exists
+        ? tableQrCodes.map((t) => (t.id === updatedRow.id ? { ...t, ...updatedRow } : t))
+        : [updatedRow, ...tableQrCodes];
+      onTableQrCodesChange(next);
+    });
+  }, [shop.id, tableQrCodes, onTableQrCodesChange]);
+
+  const myAssignedTables = useMemo(
+    () =>
+      activeStaff
+        ? getWaiterAssignedTables(
+            activeStaff.id,
+            tableQrCodes.filter((t) => t.storeId === shop.id)
+          )
+        : [],
+    [activeStaff, tableQrCodes, shop.id]
+  );
+
   const activeCalls = useMemo(
     () =>
       sortWaiterRequestsFifo(
@@ -153,6 +190,34 @@ export const WaiterDashboard: React.FC<WaiterDashboardProps> = ({
     () => orders.filter((o) => o.status === 'out_for_delivery'),
     [orders]
   );
+
+  const handleToggleDuty = async () => {
+    if (!activeStaff) return;
+    const next = !isOnDuty;
+    setIsOnDuty(next);
+    const updated = await toggleWaiterOnDuty(activeStaff, next);
+    saveStaffSession(updated);
+    showToast({
+      title: next ? 'You are now On Duty' : 'You are now Off Duty',
+      description: next ? 'New dine-in tables can be assigned to you.' : 'You will not receive new auto-assigned tables.',
+      variant: 'info',
+    });
+  };
+
+  const handleFreeTable = async (tbl: TableQrRecord) => {
+    const res = await clearTableSession({
+      storeId: shop.id,
+      tableId: tbl.id,
+      tableNumber: tbl.tableNumber || tbl.qrCode,
+      localTables: tableQrCodes,
+    });
+    onTableQrCodesChange?.(res.tables);
+    showToast({
+      title: `${formatTableDisplayLabel(tbl.tableNumber || tbl.qrCode)} freed`,
+      description: 'Marked Vacant for the next guests.',
+      variant: 'success',
+    });
+  };
 
   const handleAcceptCall = async (req: WaiterRequest) => {
     try {
@@ -228,6 +293,17 @@ export const WaiterDashboard: React.FC<WaiterDashboardProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {activeStaff && (
+              <button
+                type="button"
+                onClick={() => void handleToggleDuty()}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                  isOnDuty ? 'bg-white text-[#065F46]' : 'bg-white/20 text-white'
+                }`}
+              >
+                {isOnDuty ? 'On Duty' : 'Off Duty'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void refreshAll()}
@@ -258,38 +334,136 @@ export const WaiterDashboard: React.FC<WaiterDashboardProps> = ({
         </div>
       </header>
 
-      {/* Two Clean Tabs */}
+      {/* Three Clean Tabs */}
       <div className="bg-white border-b border-slate-200 px-4 py-3 sticky top-16 z-20">
-        <div className="max-w-5xl mx-auto grid grid-cols-2 gap-2">
+        <div className="max-w-5xl mx-auto grid grid-cols-3 gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('my_tables')}
+            className={`h-11 rounded-xl text-[11px] sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+              activeTab === 'my_tables'
+                ? 'bg-[#111827] text-white shadow-xs'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            <UtensilsCrossed className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">My Tables ({myAssignedTables.length})</span>
+          </button>
           <button
             type="button"
             onClick={() => setActiveTab('calls')}
-            className={`h-11 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+            className={`h-11 rounded-xl text-[11px] sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
               activeTab === 'calls'
                 ? 'bg-[#FF6B00] text-white shadow-xs'
                 : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
             }`}
           >
-            <Bell className="w-4 h-4" aria-hidden="true" />
-            Live Table Calls ({activeCalls.length})
+            <Bell className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">Calls ({activeCalls.length})</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('serve')}
-            className={`h-11 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+            className={`h-11 rounded-xl text-[11px] sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
               activeTab === 'serve'
                 ? 'bg-[#0C831F] text-white shadow-xs'
                 : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
             }`}
           >
-            <UtensilsCrossed className="w-4 h-4" aria-hidden="true" />
-            Ready to Serve ({readyToServeOrders.length})
+            <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">Ready ({readyToServeOrders.length})</span>
           </button>
         </div>
       </div>
 
       {/* Main Content */}
       <main className="max-w-5xl w-full mx-auto p-4 space-y-4 flex-1">
+        {activeTab === 'my_tables' && (
+          <section className="space-y-3">
+            {myAssignedTables.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center space-y-2">
+                <UtensilsCrossed className="w-8 h-8 text-slate-300 mx-auto" />
+                <h2 className="text-sm font-bold text-[#111827]">No tables assigned to you right now</h2>
+                <p className="text-xs text-slate-500">
+                  Stay On Duty — newly scanned dine-in tables will automatically appear here in real time.
+                </p>
+              </div>
+            ) : (
+              myAssignedTables.map((tbl) => {
+                const tableLabel = tbl.tableNumber || tbl.qrCode;
+                const tableOrders = getActiveOrdersForTable({
+                  tableNumber: tableLabel,
+                  orders,
+                  occupiedSince: tbl.occupiedSince,
+                });
+                const bill = computeTableBillSummary(tableOrders);
+                const readyOrder = tableOrders.find((o) => o.status === 'out_for_delivery');
+
+                return (
+                  <article
+                    key={tbl.id}
+                    className="rounded-2xl border border-emerald-200 bg-white p-4 sm:p-5 shadow-xs space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-base font-extrabold text-[#111827]">
+                          {formatTableDisplayLabel(tableLabel)}
+                        </h3>
+                        <div className="text-xs font-mono text-slate-500 inline-flex items-center gap-1 mt-0.5">
+                          <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                          Occupied {formatTableDuration(tbl.occupiedSince, nowMs)}
+                        </div>
+                      </div>
+                      <span className="rounded-full bg-[#ECFDF5] border border-emerald-200 px-3 py-1 font-mono text-sm font-extrabold text-[#065F46]">
+                        ₹{bill.total}
+                      </span>
+                    </div>
+
+                    {tableOrders.length > 0 ? (
+                      <ul className="space-y-1.5 text-xs text-slate-700 border-t border-slate-100 pt-2.5">
+                        {tableOrders.flatMap((o) =>
+                          o.items.map((it, idx) => (
+                            <li key={`${o.id}-${idx}`} className="flex justify-between gap-2">
+                              <span className="font-semibold">
+                                {it.quantity}× {it.name}
+                              </span>
+                              <span className="font-mono text-slate-500">₹{Math.round(it.price * it.quantity)}</span>
+                            </li>
+                          ))
+                        )}
+                      </ul>
+                    ) : (
+                      <p className="text-xs text-slate-500 border-t border-slate-100 pt-2">
+                        Guests seated — waiting for first order.
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap gap-2 pt-2">
+                      {readyOrder && (
+                        <button
+                          type="button"
+                          onClick={() => handleMarkServed(readyOrder)}
+                          className="flex-1 h-11 rounded-xl bg-[#0C831F] hover:bg-[#096c19] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                          Mark Served
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleFreeTable(tbl)}
+                        className="flex-1 h-11 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-bold cursor-pointer"
+                      >
+                        Request Bill / Free Table
+                      </button>
+                    </div>
+                  </article>
+                );
+              })
+            )}
+          </section>
+        )}
+
         {activeTab === 'calls' && (
           <section className="space-y-3">
             {activeCalls.length === 0 ? (

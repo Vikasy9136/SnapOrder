@@ -17,11 +17,14 @@ import {
   X,
 } from 'lucide-react';
 import {
+  createWaiterAuthAccount,
   deleteStoreStaff,
   fetchStoreStaff,
+  toggleWaiterOnDuty,
   upsertStoreStaff,
 } from '../../services/staffService';
-import type { PortalRoute, Shop, StaffRole, StoreStaff, SubscriptionPlanRecord } from '../../types';
+import type { PortalRoute, Shop, StaffRole, StoreStaff, SubscriptionPlanRecord, TableQrRecord } from '../../types';
+import { countAssignedOccupiedTables } from '../../utils/waiterAssignment';
 import {
   generateStaffPin,
   getStoreStaffQuota,
@@ -34,6 +37,7 @@ import { useToast } from '../Toast';
 interface StaffManagementTabProps {
   shop: Shop;
   plans: SubscriptionPlanRecord[];
+  tableQrCodes?: TableQrRecord[];
   onGoToSubscription: () => void;
   onNavigate: (route: PortalRoute) => void;
 }
@@ -43,14 +47,17 @@ interface StaffFormState {
   name: string;
   phone: string;
   email: string;
+  password: string;
   role: StaffRole;
   pinCode: string;
+  isOnDuty: boolean;
   isActive: boolean;
 }
 
 const ROLE_BADGE_CLASS: Record<StaffRole, string> = {
   chef: 'bg-orange-50 text-[#CC5500] border-orange-200',
   waiter: 'bg-emerald-50 text-[#065F46] border-emerald-200',
+  captain: 'bg-teal-50 text-teal-800 border-teal-200',
   cashier: 'bg-blue-50 text-blue-800 border-blue-200',
   manager: 'bg-purple-50 text-purple-800 border-purple-200',
 };
@@ -58,6 +65,7 @@ const ROLE_BADGE_CLASS: Record<StaffRole, string> = {
 export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
   shop,
   plans,
+  tableQrCodes = [],
   onGoToSubscription,
   onNavigate,
 }) => {
@@ -73,8 +81,10 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
     name: '',
     phone: '',
     email: '',
-    role: resolveEnableTableOrdering(shop) ? 'chef' : 'cashier',
+    password: '',
+    role: resolveEnableTableOrdering(shop) ? 'waiter' : 'cashier',
     pinCode: generateStaffPin(),
+    isOnDuty: true,
     isActive: true,
   });
 
@@ -113,8 +123,10 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
       name: '',
       phone: '',
       email: '',
-      role: tableOrderingEnabled ? 'chef' : 'cashier',
+      password: '',
+      role: tableOrderingEnabled ? 'waiter' : 'cashier',
       pinCode: generateStaffPin(),
+      isOnDuty: true,
       isActive: true,
     });
     setModalOpen(true);
@@ -127,8 +139,10 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
       name: member.name,
       phone: member.phone,
       email: member.email,
+      password: '',
       role: member.role,
       pinCode: member.pinCode,
+      isOnDuty: member.isOnDuty !== false,
       isActive: member.isActive,
     });
     setModalOpen(true);
@@ -165,14 +179,32 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
 
     setSaving(true);
     try {
+      let createdAuthUserId: string | undefined;
+      let authNote = '';
+      if (!form.id && form.email.trim() && form.password.trim().length >= 6) {
+        const authRes = await createWaiterAuthAccount({
+          email: form.email.trim(),
+          password: form.password.trim(),
+          name: form.name.trim(),
+          storeId: shop.id,
+        });
+        if (authRes.authUserId) createdAuthUserId = authRes.authUserId;
+        if (authRes.note) authNote = ` · ${authRes.note}`;
+        if (authRes.error) {
+          authNote = ` · (Email login skipped: ${authRes.error})`;
+        }
+      }
+
       const res = await upsertStoreStaff({
         id: form.id,
         storeId: shop.id,
+        authUserId: createdAuthUserId ?? existing?.authUserId ?? null,
         name: form.name.trim(),
         phone: form.phone.trim(),
         email: form.email.trim(),
         role: form.role,
         pinCode: pinCheck.normalized,
+        isOnDuty: form.isOnDuty,
         isActive: form.isActive,
       });
       setStaffList((prev) =>
@@ -183,7 +215,7 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
       setModalOpen(false);
       showToast({
         title: form.id ? 'Staff member updated' : `${res.staff.name} added`,
-        description: `Login PIN: ${res.staff.pinCode} · Role: ${STAFF_ROLE_LABELS[res.staff.role]}`,
+        description: `Login PIN: ${res.staff.pinCode} · Role: ${STAFF_ROLE_LABELS[res.staff.role]}${authNote}`,
         variant: 'success',
       });
     } catch (err) {
@@ -427,6 +459,32 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
                 </div>
 
                 <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                  {(member.role === 'waiter' || member.role === 'captain') && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const nextDuty = member.isOnDuty === false;
+                          const updated = await toggleWaiterOnDuty(member, nextDuty);
+                          setStaffList((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+                          showToast({
+                            title: `${member.name} is now ${nextDuty ? 'On Duty' : 'Off Duty'}`,
+                            variant: 'info',
+                          });
+                        }}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold cursor-pointer ${
+                          member.isOnDuty === false
+                            ? 'border-slate-200 bg-slate-100 text-slate-600'
+                            : 'border-emerald-200 bg-[#ECFDF5] text-[#065F46]'
+                        }`}
+                      >
+                        {member.isOnDuty === false ? 'Off Duty' : 'On Duty'}
+                      </button>
+                      <span className="text-[11px] font-mono font-bold text-slate-500 px-1">
+                        {countAssignedOccupiedTables(member.id, tableQrCodes)} active table{countAssignedOccupiedTables(member.id, tableQrCodes) === 1 ? '' : 's'}
+                      </span>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={() => openEditModal(member)}
@@ -529,7 +587,8 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
                     className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm bg-white focus:outline-none focus:border-[#FF6B00]"
                   >
                     <option value="chef">Chef (Kitchen KDS)</option>
-                    {tableOrderingEnabled && <option value="waiter">Waiter (Table Calls)</option>}
+                    {tableOrderingEnabled && <option value="waiter">Waiter (Auto-Assigned Tables)</option>}
+                    {tableOrderingEnabled && <option value="captain">Captain</option>}
                     <option value="cashier">Cashier</option>
                     <option value="manager">Manager</option>
                   </select>
@@ -545,10 +604,26 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
                   type="email"
                   value={form.email}
                   onChange={(e) => setForm((p) => ({ ...p, email: e.target.value }))}
-                  placeholder="chef@yourstore.com"
+                  placeholder="waiter@yourrestaurant.com"
                   className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm focus:outline-none focus:border-[#FF6B00]"
                 />
               </div>
+
+              {!form.id && form.email.trim().length > 0 && (
+                <div>
+                  <label htmlFor="staff-password" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Waiter Login Password (optional, min 6 chars)
+                  </label>
+                  <input
+                    id="staff-password"
+                    type="password"
+                    value={form.password}
+                    onChange={(e) => setForm((p) => ({ ...p, password: e.target.value }))}
+                    placeholder="Set password for email login (or leave blank for PIN only)"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm focus:outline-none focus:border-[#FF6B00]"
+                  />
+                </div>
+              )}
 
               <div>
                 <div className="flex items-center justify-between mb-1">

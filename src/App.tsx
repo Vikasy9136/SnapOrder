@@ -174,6 +174,7 @@ import {
 import { DEFAULT_REFERRAL_SETTINGS, generateStoreReferralCode, normalizeReferralCode } from './utils/referrals';
 import { fetchQrCodes, mapQrRow } from './services/qrCodeService';
 import { fetchTableQrCodes, mapTableQrRow } from './services/tableQrService';
+import { autoAssignWaiterOnTableOrder } from './services/staffService';
 import { useRealtimeTable } from './hooks/useRealtimeTable';
 import { aggregateRealtimeStatus, mergeRealtimeRecord } from './utils/realtime';
 import { triggerNewOrderPushAlert } from './services/pushService';
@@ -3001,6 +3002,22 @@ function AppContent() {
         orderCode: savedOrder.orderCode,
       });
 
+      // Smart Fair Waiter Auto-Assignment for Restaurant Dine-In Table QR Orders (non-blocking rush fallback)
+      if (
+        shop.businessType === 'restaurant' &&
+        (payload.fulfillmentType === 'dine_in' || Boolean(payload.tableNumber)) &&
+        payload.tableNumber
+      ) {
+        void autoAssignWaiterOnTableOrder({
+          storeId: shop.id,
+          tableNumber: payload.tableNumber,
+          orderId: savedOrder.id,
+          localTables: tableQrCodes,
+        }).then((res) => {
+          setTableQrCodes(res.updatedTables);
+        });
+      }
+
       // Stock is NOT deducted on order placement — only when marked 'delivered'
       setDb((prev) => ({
         ...prev,
@@ -3859,6 +3876,8 @@ function AppContent() {
             shop={shop}
             orders={db.orders.filter((o) => o.shopId === shop.id)}
             activeStaff={sessionStaff}
+            tableQrCodes={tableQrCodes}
+            onTableQrCodesChange={setTableQrCodes}
             canSwitchToOwner={isOwnerOrAdmin}
             onUpdateOrderStatus={handleUpdateOrderStatus}
             onOrderUpdated={handleOrderUpdated}

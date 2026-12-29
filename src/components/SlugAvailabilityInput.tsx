@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Loader2, XCircle } from 'lucide-react';
+import { CheckCircle2, Loader2, Sparkles, XCircle } from 'lucide-react';
 import type { Shop } from '../types';
 import {
   checkStoreSlugAvailability,
   evaluateLocalSlugAvailability,
+  fetchAvailableSlugSuggestions,
   sanitizeSlugTyping,
   type SlugAvailabilityStatus,
 } from '../utils/slugCheck';
@@ -13,6 +14,8 @@ interface SlugAvailabilityInputProps {
   label?: string;
   value: string;
   onChange: (sanitizedSlug: string) => void;
+  storeName?: string;
+  city?: string;
   currentStoreId?: string | null;
   localShops: Pick<Shop, 'id' | 'slug'>[];
   onStatusChange?: (status: SlugAvailabilityStatus) => void;
@@ -26,6 +29,8 @@ export const SlugAvailabilityInput: React.FC<SlugAvailabilityInputProps> = ({
   label = 'Store URL Slug *',
   value,
   onChange,
+  storeName,
+  city,
   currentStoreId,
   localShops,
   onStatusChange,
@@ -35,6 +40,10 @@ export const SlugAvailabilityInput: React.FC<SlugAvailabilityInputProps> = ({
 }) => {
   const [status, setStatus] = useState<SlugAvailabilityStatus>('idle');
   const [message, setMessage] = useState('');
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
+
+  const seedName = (storeName || value || '').trim();
 
   useEffect(() => {
     const trimmed = value.trim();
@@ -45,7 +54,6 @@ export const SlugAvailabilityInput: React.FC<SlugAvailabilityInputProps> = ({
       return;
     }
 
-    // Immediate local format/reserved check before debounced Supabase query
     const localPreview = evaluateLocalSlugAvailability(trimmed, localShops, currentStoreId);
     if (localPreview.status === 'reserved' || localPreview.status === 'invalid') {
       setStatus(localPreview.status);
@@ -78,12 +86,62 @@ export const SlugAvailabilityInput: React.FC<SlugAvailabilityInputProps> = ({
     };
   }, [value, currentStoreId, localShops]);
 
+  // Smart Supabase-verified available slug suggestions (3–4 clickable chips)
+  useEffect(() => {
+    if (!seedName || seedName.length < 2) {
+      setSuggestions([]);
+      setLoadingSuggestions(false);
+      return;
+    }
+    const showForStatus =
+      status === 'taken' || status === 'reserved' || status === 'invalid' || status === 'idle' || status === 'available';
+    if (!showForStatus) return;
+
+    let cancelled = false;
+    setLoadingSuggestions(true);
+    const timer = window.setTimeout(() => {
+      void fetchAvailableSlugSuggestions({
+        storeName: seedName,
+        city,
+        currentSlug: value,
+        currentStoreId,
+        localShops,
+        limit: 4,
+      })
+        .then((list) => {
+          if (!cancelled) setSuggestions(list);
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingSuggestions(false);
+        });
+    }, status === 'taken' || status === 'reserved' ? 120 : 420);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [seedName, city, value, status, currentStoreId, localShops]);
+
+  const handlePickSuggestion = (suggested: string) => {
+    onChange(suggested);
+    setStatus('available');
+    setMessage(`✓ Available (duklo.in/${suggested})`);
+    onStatusChange?.('available');
+  };
+
   const borderClass =
     status === 'available'
       ? 'border-emerald-400 focus-within:border-emerald-500'
       : status === 'taken' || status === 'reserved' || status === 'invalid'
         ? 'border-red-300 bg-red-50/30 focus-within:border-red-500'
         : 'border-slate-200 focus-within:border-[#FF6B00]';
+
+  const shouldShowSuggestions =
+    !disabled &&
+    (status === 'taken' ||
+      status === 'reserved' ||
+      status === 'invalid' ||
+      (Boolean(storeName && storeName.trim().length >= 3) && suggestions.length > 0));
 
   return (
     <div className="space-y-1.5">
@@ -130,6 +188,29 @@ export const SlugAvailabilityInput: React.FC<SlugAvailabilityInputProps> = ({
           <span>{message}</span>
         </div>
       )}
+
+      {shouldShowSuggestions && (loadingSuggestions && suggestions.length === 0 ? (
+        <div className="text-[11px] text-slate-400">Finding available slug suggestions...</div>
+      ) : suggestions.length > 0 ? (
+        <div className="pt-1 space-y-1">
+          <div className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+            <Sparkles className="w-3 h-3 text-[#FF6B00]" aria-hidden="true" />
+            Available suggestions:
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {suggestions.map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                onClick={() => handlePickSuggestion(chip)}
+                className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-[#ECFDF5] hover:bg-emerald-100 text-[#065F46] px-2.5 py-1 text-[11px] font-mono font-bold transition-colors cursor-pointer"
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null)}
     </div>
   );
 };

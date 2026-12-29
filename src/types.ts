@@ -237,6 +237,8 @@ export interface Shop {
   themeId?: string;
   themeConfig?: ShopThemeConfig;
   heroImageUrl?: string;
+  logoUrl?: string;
+  bannerUrl?: string;
   ownerEmail?: string;
   ownerPhone?: string;
   phoneWhatsApp: string;
@@ -503,17 +505,20 @@ export interface LoyaltyAccount {
 export type UserRole = 'admin' | 'owner' | 'reseller';
 export type AuthMode = 'login' | 'forgot' | 'reset';
 
-export type StaffRole = 'chef' | 'waiter' | 'cashier' | 'manager';
+export type StaffRole = 'chef' | 'waiter' | 'captain' | 'cashier' | 'manager';
 
 export interface StoreStaff {
   id: string;
   storeId: string;
+  authUserId?: string | null;
   name: string;
   email: string;
   phone: string;
   role: StaffRole;
   pinCode: string;
+  isOnDuty?: boolean;
   isActive: boolean;
+  lastAssignedAt?: string | null;
   createdAt: string;
 }
 
@@ -736,6 +741,8 @@ export type TableQrType = 'pre_printed' | 'custom';
 export type TableQrStatus = 'unassigned' | 'active';
 export type TableQrAssignedRole = 'admin' | 'sales_partner' | 'owner';
 
+export type TableSessionStatus = 'vacant' | 'occupied';
+
 export interface TableQrRecord {
   id: string;
   qrCode: string;
@@ -748,11 +755,16 @@ export interface TableQrRecord {
   assignedBy?: string | null;
   assignedByRole?: TableQrAssignedRole | null;
   activatedAt?: string | null;
+  currentStatus?: TableSessionStatus;
+  occupiedSince?: string | null;
+  assignedWaiterId?: string | null;
+  activeOrderId?: string | null;
   createdAt: string;
 }
 
 export type DashboardTab =
   | 'orders'
+  | 'live_tables'
   | 'analytics'
   | 'products'
   | 'stock'

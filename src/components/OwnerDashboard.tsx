@@ -19,6 +19,7 @@ import {
   Star,
   Truck,
   Users,
+  UtensilsCrossed,
   Volume2,
   VolumeX,
   X,
@@ -70,9 +71,11 @@ import {
 } from '../utils/soundboxAlerts';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 import { resolveEnableTableOrdering } from '../utils/tableOrdering';
+import { isRestaurantShop } from '../utils/tableQr';
 import { useToast } from './Toast';
 import { filterActiveBanners, isSafeBannerLink } from '../utils/adminStoreAnalytics';
 import { AnalyticsTab } from './dashboard/AnalyticsTab';
+import { LiveTablesTab } from './dashboard/LiveTablesTab';
 import { LoyaltyTab } from './dashboard/LoyaltyTab';
 import { ReferAndEarnTab } from './dashboard/ReferAndEarnTab';
 import { DEFAULT_REFERRAL_SETTINGS } from '../utils/referrals';
@@ -152,8 +155,9 @@ interface OwnerDashboardProps {
   onTableQrCodesChange?: (next: TableQrRecord[]) => void;
 }
 
-const NAV_ITEMS: { id: DashboardTab; label: string; Icon: React.ElementType }[] = [
+const NAV_ITEMS: { id: DashboardTab; label: string; Icon: React.ElementType; restaurantOnly?: boolean }[] = [
   { id: 'orders', label: 'Orders', Icon: ClipboardList },
+  { id: 'live_tables', label: 'Live Tables', Icon: UtensilsCrossed, restaurantOnly: true },
   { id: 'analytics', label: 'Analytics', Icon: BarChart3 },
   { id: 'products', label: 'Catalog', Icon: Package },
   { id: 'stock', label: 'Stock & Analytics', Icon: Boxes },
@@ -227,6 +231,23 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
   ordersSnapshotRef.current = orders;
   const { showToast } = useToast();
   const newOrderCount = orders.filter((o) => o.status === 'new').length;
+  const isRestaurant = isRestaurantShop(activeShop);
+  const unassignedOccupiedTableCount = useMemo(
+    () =>
+      isRestaurant
+        ? tableQrCodes.filter(
+            (t) =>
+              t.storeId === activeShop.id &&
+              t.currentStatus === 'occupied' &&
+              !t.assignedWaiterId
+          ).length
+        : 0,
+    [isRestaurant, tableQrCodes, activeShop.id]
+  );
+  const visibleNavItems = useMemo(
+    () => NAV_ITEMS.filter((item) => !item.restaurantOnly || isRestaurant),
+    [isRestaurant]
+  );
   const isAdmin = currentUser?.role === 'admin';
   const mustChangePassword =
     Boolean(currentUser) &&
@@ -630,7 +651,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
               </button>
             </div>
             <nav className="flex-1 overflow-y-auto p-3 space-y-1">
-              {NAV_ITEMS.map(({ id, label, Icon }) => {
+              {visibleNavItems.map(({ id, label, Icon }) => {
                 const active = activeTab === id;
                 return (
                   <button
@@ -650,6 +671,11 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
                     {id === 'orders' && newOrderCount > 0 && (
                       <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#FF6B00] text-white">
                         {newOrderCount}
+                      </span>
+                    )}
+                    {id === 'live_tables' && unassignedOccupiedTableCount > 0 && (
+                      <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-full bg-red-600 text-white animate-pulse">
+                        {unassignedOccupiedTableCount}
                       </span>
                     )}
                   </button>
@@ -739,7 +765,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
               </div>
             </div>
             <nav className="space-y-1" aria-label="Owner Dashboard Sections">
-              {NAV_ITEMS.map(({ id, label, Icon }) => {
+              {visibleNavItems.map(({ id, label, Icon }) => {
                 const active = activeTab === id;
                 return (
                   <button
@@ -763,6 +789,11 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
                         }`}
                       >
                         {newOrderCount}
+                      </span>
+                    )}
+                    {id === 'live_tables' && unassignedOccupiedTableCount > 0 && (
+                      <span className="font-mono text-[11px] font-bold tabular-nums px-2 py-0.5 rounded-full bg-red-600 text-white animate-pulse">
+                        {unassignedOccupiedTableCount}
                       </span>
                     )}
                   </button>
@@ -857,6 +888,15 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
               onTestSoundbox={handleTestSoundbox}
             />
           )}
+          {activeTab === 'live_tables' && isRestaurant && (
+            <LiveTablesTab
+              shop={activeShop}
+              orders={orders}
+              tableQrCodes={tableQrCodes}
+              onTableQrCodesChange={onTableQrCodesChange}
+              onGoToStaff={() => selectTab('staff')}
+            />
+          )}
           {activeTab === 'analytics' && <AnalyticsTab shop={activeShop} orders={orders} />}
           {activeTab === 'products' && (
             <ProductsTab
@@ -880,6 +920,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
             <StaffManagementTab
               shop={activeShop}
               plans={subscriptionPlans}
+              tableQrCodes={tableQrCodes}
               onGoToSubscription={() => selectTab('subscription')}
               onNavigate={onNavigate}
             />

@@ -1,6 +1,9 @@
+import { createClient } from '@supabase/supabase-js';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { mapOrderRow } from './api';
-import type { Order, StoreStaff, WaiterRequest, WaiterRequestStatus } from '../types';
+import { updateTableSession } from './tableQrService';
+import type { Order, StoreStaff, TableQrRecord, WaiterRequest, WaiterRequestStatus } from '../types';
+import { pickFairWaiter } from '../utils/waiterAssignment';
 import {
   computeNextWaiterQueuePosition,
   loadLocalStaff,
@@ -27,18 +30,25 @@ function isMissingTableOrColumn(msg?: string): boolean {
 export function mapStaffRow(row: Row): StoreStaff {
   const rawRole = String(row.role || 'waiter');
   const role: StoreStaff['role'] =
-    rawRole === 'chef' || rawRole === 'waiter' || rawRole === 'cashier' || rawRole === 'manager'
+    rawRole === 'chef' ||
+    rawRole === 'waiter' ||
+    rawRole === 'captain' ||
+    rawRole === 'cashier' ||
+    rawRole === 'manager'
       ? rawRole
       : 'waiter';
   return {
     id: String(row.id || ''),
     storeId: String(row.store_id || ''),
+    authUserId: row.auth_user_id ? String(row.auth_user_id) : null,
     name: String(row.name || ''),
     email: String(row.email || ''),
     phone: String(row.phone || ''),
     role,
     pinCode: String(row.pin_code || ''),
+    isOnDuty: typeof row.is_on_duty === 'boolean' ? row.is_on_duty : true,
     isActive: typeof row.is_active === 'boolean' ? row.is_active : true,
+    lastAssignedAt: row.last_assigned_at ? String(row.last_assigned_at) : null,
     createdAt: String(row.created_at || new Date().toISOString()),
   };
 }
@@ -76,18 +86,32 @@ export async function fetchStoreStaff(storeId: string): Promise<StoreStaff[]> {
     return loadLocalStaff(storeId);
   }
   const { data, error } = await supabase
+    .from('restaurant_staff')
+    .select('id, store_id, auth_user_id, name, email, phone, role, pin_code, is_on_duty, is_active, last_assigned_at, created_at')
+    .eq('store_id', storeId)
+    .order('created_at', { ascending: true });
+
+  if (!error && data) {
+    const mapped = (data || []).map((r) => mapStaffRow(r as Row));
+    const others = loadLocalStaff().filter((s) => s.storeId !== storeId);
+    saveLocalStaff([...others, ...mapped]);
+    return mapped;
+  }
+
+  // Graceful fallback to legacy store_staff table before migration is applied
+  const legacy = await supabase
     .from('store_staff')
     .select('id, store_id, name, email, phone, role, pin_code, is_active, created_at')
     .eq('store_id', storeId)
     .order('created_at', { ascending: true });
 
-  if (error) {
-    if (isMissingTableOrColumn(error.message)) {
+  if (legacy.error) {
+    if (isMissingTableOrColumn(legacy.error.message)) {
       return loadLocalStaff(storeId);
     }
-    throw new Error(error.message);
+    throw new Error(legacy.error.message);
   }
-  const mapped = (data || []).map((r) => mapStaffRow(r as Row));
+  const mapped = (legacy.data || []).map((r) => mapStaffRow(r as Row));
   const others = loadLocalStaff().filter((s) => s.storeId !== storeId);
   saveLocalStaff([...others, ...mapped]);
   return mapped;
@@ -99,26 +123,59 @@ export async function upsertStoreStaff(
   const localRecord: StoreStaff = {
     id: member.id || `staff-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
     storeId: member.storeId,
+    authUserId: member.authUserId ?? null,
     name: member.name.trim(),
     email: member.email.trim().toLowerCase(),
     phone: member.phone.trim(),
     role: member.role,
     pinCode: member.pinCode.trim(),
+    isOnDuty: typeof member.isOnDuty === 'boolean' ? member.isOnDuty : true,
     isActive: member.isActive,
+    lastAssignedAt: member.lastAssignedAt ?? null,
     createdAt: new Date().toISOString(),
   };
 
   if (isSupabaseConfigured && supabase && isUuid(member.storeId)) {
-    const payload: Record<string, unknown> = {
+    const extPayload: Record<string, unknown> = {
       store_id: member.storeId,
       name: localRecord.name,
       email: localRecord.email,
       phone: localRecord.phone,
       role: localRecord.role,
       pin_code: localRecord.pinCode,
+      is_on_duty: localRecord.isOnDuty,
       is_active: localRecord.isActive,
+      ...(localRecord.authUserId && isUuid(localRecord.authUserId)
+        ? { auth_user_id: localRecord.authUserId }
+        : {}),
+      ...(localRecord.lastAssignedAt ? { last_assigned_at: localRecord.lastAssignedAt } : {}),
     };
     const isUpdate = Boolean(member.id && isUuid(member.id));
+    const rsQuery = isUpdate
+      ? supabase.from('restaurant_staff').update(extPayload).eq('id', member.id!).select('*').single()
+      : supabase.from('restaurant_staff').insert(extPayload).select('*').single();
+
+    const rsRes = await rsQuery;
+    if (!rsRes.error && rsRes.data) {
+      const saved = mapStaffRow(rsRes.data as Row);
+      const current = loadLocalStaff();
+      const next = current.some((s) => s.id === saved.id)
+        ? current.map((s) => (s.id === saved.id ? saved : s))
+        : [...current, saved];
+      saveLocalStaff(next);
+      return { staff: saved, mode: 'supabase' };
+    }
+
+    // Legacy fallback to store_staff
+    const payload: Record<string, unknown> = {
+      store_id: member.storeId,
+      name: localRecord.name,
+      email: localRecord.email,
+      phone: localRecord.phone,
+      role: localRecord.role === 'captain' ? 'waiter' : localRecord.role,
+      pin_code: localRecord.pinCode,
+      is_active: localRecord.isActive,
+    };
     const query = isUpdate
       ? supabase.from('store_staff').update(payload).eq('id', member.id!).select('*').single()
       : supabase.from('store_staff').insert(payload).select('*').single();
@@ -148,12 +205,162 @@ export async function upsertStoreStaff(
 
 export async function deleteStoreStaff(staffId: string): Promise<void> {
   if (isSupabaseConfigured && supabase && isUuid(staffId)) {
-    const { error } = await supabase.from('store_staff').delete().eq('id', staffId);
-    if (error && !isMissingTableOrColumn(error.message)) {
-      throw new Error(error.message);
+    const rsRes = await supabase.from('restaurant_staff').delete().eq('id', staffId);
+    if (rsRes.error && !isMissingTableOrColumn(rsRes.error.message)) {
+      const legacy = await supabase.from('store_staff').delete().eq('id', staffId);
+      if (legacy.error && !isMissingTableOrColumn(legacy.error.message)) {
+        throw new Error(legacy.error.message);
+      }
     }
   }
   saveLocalStaff(loadLocalStaff().filter((s) => s.id !== staffId));
+}
+
+export async function toggleWaiterOnDuty(
+  staff: StoreStaff,
+  isOnDuty: boolean
+): Promise<StoreStaff> {
+  const updatedLocal: StoreStaff = { ...staff, isOnDuty };
+  if (isSupabaseConfigured && supabase && isUuid(staff.id)) {
+    const { data, error } = await supabase
+      .from('restaurant_staff')
+      .update({ is_on_duty: isOnDuty })
+      .eq('id', staff.id)
+      .select('*')
+      .single();
+    if (!error && data) {
+      const saved = mapStaffRow(data as Row);
+      saveLocalStaff(loadLocalStaff().map((s) => (s.id === saved.id ? saved : s)));
+      return saved;
+    }
+  }
+  saveLocalStaff(loadLocalStaff().map((s) => (s.id === staff.id ? updatedLocal : s)));
+  return updatedLocal;
+}
+
+/**
+ * Creates a Supabase Auth login for a waiter WITHOUT signing out the restaurant owner
+ * (uses an isolated non-persisting auth client with role/store metadata).
+ */
+export async function createWaiterAuthAccount(params: {
+  email: string;
+  password: string;
+  name: string;
+  storeId: string;
+}): Promise<{ authUserId?: string; note?: string; error?: string }> {
+  const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+  const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+  if (!url || !anonKey) {
+    return { note: 'Waiter saved for quick PIN login (Supabase URL/key missing for email login).' };
+  }
+  try {
+    const isolated = createClient(url, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+    const { data, error } = await isolated.auth.signUp({
+      email: params.email.trim().toLowerCase(),
+      password: params.password,
+      options: {
+        data: {
+          role: 'waiter',
+          store_id: params.storeId,
+          full_name: params.name.trim(),
+        },
+      },
+    });
+    if (error) {
+      return { error: error.message };
+    }
+    return {
+      authUserId: data.user?.id,
+      note: data.session
+        ? 'Waiter login account created and ready immediately.'
+        : 'Waiter invite sent — email confirmation required before first password login.',
+    };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : 'Could not create waiter auth login.' };
+  }
+}
+
+export function subscribeToStoreStaff(
+  storeId: string,
+  onChange: () => void
+): () => void {
+  if (!isSupabaseConfigured || !supabase || !isUuid(storeId)) {
+    return () => {};
+  }
+  const client = supabase;
+  const channel = client
+    .channel(`duklo-restaurant-staff-${storeId}`)
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'restaurant_staff', filter: `store_id=eq.${storeId}` },
+      () => onChange()
+    )
+    .subscribe();
+  return () => {
+    void client.removeChannel(channel);
+  };
+}
+
+/**
+ * Smart Fair Auto-Assignment triggered on a Dine-In Table QR Order.
+ * Never throws or blocks the customer's order even during rush (leaves assignedWaiterId = null).
+ */
+export async function autoAssignWaiterOnTableOrder(params: {
+  storeId: string;
+  tableNumber: string;
+  orderId: string;
+  localTables: TableQrRecord[];
+}): Promise<{
+  assignedWaiter: StoreStaff | null;
+  updatedTables: TableQrRecord[];
+  isRushUnassigned: boolean;
+}> {
+  try {
+    const staff = await fetchStoreStaff(params.storeId);
+    const chosen = pickFairWaiter({
+      storeId: params.storeId,
+      staff,
+      tables: params.localTables,
+    });
+
+    const nowIso = new Date().toISOString();
+    const res = await updateTableSession({
+      storeId: params.storeId,
+      tableNumber: params.tableNumber,
+      currentStatus: 'occupied',
+      occupiedSince: nowIso,
+      assignedWaiterId: chosen ? chosen.id : null,
+      activeOrderId: params.orderId,
+      localTables: params.localTables,
+    });
+
+    if (chosen) {
+      // Update last_assigned_at for fair round-robin next time
+      if (isSupabaseConfigured && supabase && isUuid(chosen.id)) {
+        void supabase
+          .from('restaurant_staff')
+          .update({ last_assigned_at: nowIso })
+          .eq('id', chosen.id);
+      }
+      saveLocalStaff(
+        loadLocalStaff().map((s) => (s.id === chosen.id ? { ...s, lastAssignedAt: nowIso } : s))
+      );
+    }
+
+    return {
+      assignedWaiter: chosen,
+      updatedTables: res.tables,
+      isRushUnassigned: chosen === null,
+    };
+  } catch {
+    return {
+      assignedWaiter: null,
+      updatedTables: params.localTables,
+      isRushUnassigned: true,
+    };
+  }
 }
 
 /* -------------------- Waiter Requests CRUD & Realtime -------------------- */

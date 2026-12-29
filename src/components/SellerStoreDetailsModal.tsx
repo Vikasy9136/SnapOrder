@@ -21,7 +21,7 @@ import { isRestaurantShop } from '../utils/tableQr';
 import { normalizeIndianMobile, normalizePincode } from '../utils/adminOnboarding';
 import { normalizeSlug } from '../utils/commerce';
 import { getShopInitials, type SlugAvailabilityStatus } from '../utils/slugCheck';
-import { isSafeHttpOrRelativeUrl } from '../utils/theme';
+import { resolveStrictStoreMedia } from '../utils/storeMedia';
 import { GpsLocationDetector } from './GpsLocationDetector';
 import { ImageUploadCameraField } from './ImageUploadCameraField';
 import { SlugAvailabilityInput } from './SlugAvailabilityInput';
@@ -80,8 +80,9 @@ export const SellerStoreDetailsModal: React.FC<SellerStoreDetailsModalProps> = (
     setEditName(shop.name || '');
     setEditSlug(shop.slug || '');
     setEditSlugStatus('available');
-    setEditLogoUrl(shop.themeConfig?.logoUrl || '');
-    setEditBannerUrl(shop.themeConfig?.bannerUrl || shop.heroImageUrl || '');
+    const media = resolveStrictStoreMedia(shop);
+    setEditLogoUrl(media.logoUrl);
+    setEditBannerUrl(media.bannerUrl);
     setEditPhone(shop.phoneWhatsApp || shop.ownerPhone || '');
     setEditAddress(shop.address || '');
     setEditArea(shop.area || '');
@@ -113,10 +114,9 @@ export const SellerStoreDetailsModal: React.FC<SellerStoreDetailsModalProps> = (
   const status = shop.approvalStatus || 'approved';
   const mapUrl = buildGoogleMapsUrl(shop.latitude, shop.longitude, shop.address);
   const hasGps = hasValidCoords(shop.latitude, shop.longitude);
-  const rawLogoUrl = shop.themeConfig?.logoUrl || '';
-  const safeLogoUrl = rawLogoUrl && isSafeHttpOrRelativeUrl(rawLogoUrl) ? rawLogoUrl : '';
-  const rawBannerUrl = shop.themeConfig?.bannerUrl || shop.heroImageUrl || '';
-  const safeBannerUrl = rawBannerUrl && isSafeHttpOrRelativeUrl(rawBannerUrl) ? rawBannerUrl : '';
+  const strictMedia = resolveStrictStoreMedia(shop);
+  const safeLogoUrl = strictMedia.logoUrl;
+  const safeBannerUrl = strictMedia.bannerUrl;
   const slugValidToSave = editSlugStatus === 'available';
 
   const handleSaveEdit = (e: React.FormEvent) => {
@@ -157,6 +157,8 @@ export const SellerStoreDetailsModal: React.FC<SellerStoreDetailsModalProps> = (
       pincode: cleanPin,
       latitude: editLat,
       longitude: editLng,
+      logoUrl: cleanLogo || undefined,
+      bannerUrl: cleanBanner || undefined,
       heroImageUrl: cleanBanner || undefined,
       themeConfig: {
         ...(shop.themeConfig || {}),
@@ -179,35 +181,43 @@ export const SellerStoreDetailsModal: React.FC<SellerStoreDetailsModalProps> = (
       }}
     >
       <div className="bg-white w-full sm:max-w-3xl max-h-[92vh] sm:max-h-[90vh] rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
-        {/* Optional Banner Cover Strip */}
-        {safeBannerUrl && (
-          <div className="h-24 sm:h-28 w-full overflow-hidden bg-slate-100 shrink-0 relative">
+        {/* Banner Cover Strip (strictly bannerUrl only) */}
+        <div className="relative w-full h-24 rounded-t-xl bg-gradient-to-br from-slate-100 via-orange-50/60 to-slate-100 overflow-hidden shrink-0">
+          {safeBannerUrl && (
             <img
               src={safeBannerUrl}
               alt={`${shop.name} banner`}
               referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
+              className="w-full h-full object-cover rounded-t-xl"
             />
-          </div>
-        )}
-        {/* Header */}
-        <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-100 bg-slate-50/70 shrink-0">
-          <div className="flex items-start gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-xl border border-slate-200 bg-white overflow-hidden shrink-0 flex items-center justify-center shadow-xs">
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close store details"
+            className="absolute top-2.5 right-2.5 p-1.5 rounded-xl bg-white/90 hover:bg-white text-slate-700 hover:text-slate-900 shadow-xs cursor-pointer"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+        {/* Header with overlapping Logo Avatar (strictly logoUrl only) */}
+        <div className="px-5 pb-4 border-b border-slate-100 bg-white shrink-0">
+          <div className="flex items-end gap-3.5 -mt-7">
+            <div className="w-14 h-14 rounded-xl border-2 border-white bg-slate-900 overflow-hidden shrink-0 flex items-center justify-center shadow-sm">
               {safeLogoUrl ? (
                 <img
                   src={safeLogoUrl}
-                  alt={shop.name}
+                  alt={`${shop.name} logo`}
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-contain p-0.5"
+                  className="w-full h-full object-cover rounded-xl bg-white"
                 />
               ) : (
-                <span className="text-xs font-extrabold text-[#FF6B00]">
+                <span className="text-sm font-extrabold text-white">
                   {getShopInitials(shop.name)}
                 </span>
               )}
             </div>
-            <div className="min-w-0">
+            <div className="min-w-0 pt-8 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h2
                   id="seller-store-details-title"
@@ -255,15 +265,6 @@ export const SellerStoreDetailsModal: React.FC<SellerStoreDetailsModalProps> = (
               </div>
             </div>
           </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close store details"
-            className="p-2 rounded-xl text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 cursor-pointer shrink-0"
-          >
-            <X className="w-5 h-5" aria-hidden="true" />
-          </button>
         </div>
 
         {/* Sub-Navigation Tabs inside Store Details */}
@@ -560,6 +561,8 @@ export const SellerStoreDetailsModal: React.FC<SellerStoreDetailsModalProps> = (
                   id="seller-edit-slug"
                   value={editSlug}
                   onChange={setEditSlug}
+                  storeName={editName}
+                  city={editCity}
                   currentStoreId={shop.id}
                   localShops={allShops.length > 0 ? allShops : [shop]}
                   onStatusChange={setEditSlugStatus}
@@ -584,7 +587,7 @@ export const SellerStoreDetailsModal: React.FC<SellerStoreDetailsModalProps> = (
                     label="Store Banner"
                     value={editBannerUrl}
                     onChange={setEditBannerUrl}
-                    folder="heroes"
+                    folder="banners"
                     ownerSlug={shop.id}
                     shape="banner"
                     maxBytes={5 * 1024 * 1024}

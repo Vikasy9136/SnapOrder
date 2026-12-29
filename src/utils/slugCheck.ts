@@ -1,0 +1,147 @@
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import type { Shop } from '../types';
+import { getSlugValidationError, isReservedSlug, normalizeSlug } from './commerce';
+
+export type SlugAvailabilityStatus =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'taken'
+  | 'reserved'
+  | 'invalid';
+
+export interface SlugCheckResult {
+  status: SlugAvailabilityStatus;
+  slug: string;
+  message: string;
+}
+
+/**
+ * Pure helper to sanitize raw user typing into a URL-safe Duklo slug:
+ * lowercase letters, digits, and single hyphens only (no spaces or special chars).
+ * Keeps a trailing hyphen while typing so users can naturally enter multi-word slugs.
+ */
+export function sanitizeSlugTyping(raw: string): string {
+  return (raw || '')
+    .toLowerCase()
+    .replace(/\s+/g, '-')
+    .replace(/[^a-z0-9-]/g, '')
+    .replace(/-+/g, '-')
+    .replace(/^-+/, '')
+    .slice(0, 50);
+}
+
+/**
+ * Pure helper to check slug format, reserved names, and local shop list conflicts.
+ */
+export function evaluateLocalSlugAvailability(
+  rawSlug: string,
+  shops: Pick<Shop, 'id' | 'slug'>[] = [],
+  currentStoreId?: string | null
+): SlugCheckResult {
+  const clean = normalizeSlug(rawSlug || '');
+  if (!clean) {
+    return {
+      status: 'invalid',
+      slug: '',
+      message: 'Store slug is required.',
+    };
+  }
+  if (isReservedSlug(clean)) {
+    return {
+      status: 'reserved',
+      slug: clean,
+      message: `✗ "${clean}" is reserved — try another slug`,
+    };
+  }
+  const formatErr = getSlugValidationError(clean);
+  if (formatErr) {
+    return {
+      status: 'invalid',
+      slug: clean,
+      message: formatErr,
+    };
+  }
+  const conflict = shops.some(
+    (s) =>
+      s.slug.trim().toLowerCase() === clean &&
+      (!currentStoreId || s.id !== currentStoreId)
+  );
+  if (conflict) {
+    return {
+      status: 'taken',
+      slug: clean,
+      message: '✗ Already in use — try another slug',
+    };
+  }
+  return {
+    status: 'available',
+    slug: clean,
+    message: `✓ Available (duklo.in/${clean})`,
+  };
+}
+
+/**
+ * Checks live availability against Supabase `shops` table (excluding `currentStoreId` when editing).
+ * Falls back cleanly to local `shops` list when Supabase is offline or unconfigured.
+ */
+export async function checkStoreSlugAvailability(params: {
+  slug: string;
+  currentStoreId?: string | null;
+  localShops?: Pick<Shop, 'id' | 'slug'>[];
+}): Promise<SlugCheckResult> {
+  const local = evaluateLocalSlugAvailability(
+    params.slug,
+    params.localShops || [],
+    params.currentStoreId
+  );
+  if (local.status !== 'available') {
+    return local;
+  }
+
+  if (!isSupabaseConfigured || !supabase) {
+    return local;
+  }
+
+  try {
+    let query = supabase
+      .from('shops')
+      .select('id')
+      .eq('slug', local.slug)
+      .limit(1);
+
+    if (params.currentStoreId && /^[0-9a-f-]{36}$/i.test(params.currentStoreId)) {
+      query = query.neq('id', params.currentStoreId);
+    }
+
+    const { data, error } = await query;
+    if (error) {
+      // Graceful fallback to local evaluation if query fails transiently
+      return local;
+    }
+    if (Array.isArray(data) && data.length > 0) {
+      return {
+        status: 'taken',
+        slug: local.slug,
+        message: '✗ Already in use — try another slug',
+      };
+    }
+    return {
+      status: 'available',
+      slug: local.slug,
+      message: `✓ Available (duklo.in/${local.slug})`,
+    };
+  } catch {
+    return local;
+  }
+}
+
+export function getShopInitials(name?: string | null): string {
+  const parts = String(name || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return 'DK';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] || ''}${parts[1][0] || ''}`.toUpperCase();
+}

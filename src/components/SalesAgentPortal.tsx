@@ -54,7 +54,9 @@ import {
   normalizePincode,
   validateAdminNewStoreForm,
 } from '../utils/adminOnboarding';
-import { normalizeSlug } from '../utils/commerce';
+import { SlugAvailabilityInput } from './SlugAvailabilityInput';
+import { getShopInitials, sanitizeSlugTyping, type SlugAvailabilityStatus } from '../utils/slugCheck';
+import { isSafeHttpOrRelativeUrl } from '../utils/theme';
 import { computeAgentPerformance, getVisibleStoresForAgent } from '../utils/governance';
 import { SetupGuideTab } from './admin/SetupGuideTab';
 import { SnapOrderLogo } from './SnapOrderLogo';
@@ -127,6 +129,7 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [slugEdited, setSlugEdited] = useState(false);
+  const [slugStatus, setSlugStatus] = useState<SlugAvailabilityStatus>('invalid');
   const [businessType, setBusinessType] = useState<BusinessType>('restaurant');
   const [plan, setPlan] = useState<SubscriptionPlan>('monthly');
   const [ownerName, setOwnerName] = useState('');
@@ -264,7 +267,16 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
       return;
     }
 
-    const cleanSlug = normalizeSlug(slug || name);
+    if (slugStatus !== 'available') {
+      setSubmitError(
+        slugStatus === 'checking'
+          ? 'Please wait while we check slug availability.'
+          : 'Please choose an available Store URL Slug before submitting.'
+      );
+      return;
+    }
+
+    const cleanSlug = sanitizeSlugTyping(slug || name).replace(/-+$/, '');
     const cleanPhone = normalizeIndianMobile(phoneWhatsApp);
     const fullAddress = formatFullShopAddress({
       streetAddress: street,
@@ -373,6 +385,7 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
       setName('');
       setSlug('');
       setSlugEdited(false);
+      setSlugStatus('invalid');
       setOwnerName('');
       setOwnerEmail('');
       setPhoneWhatsApp('');
@@ -739,23 +752,24 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
                   value={name}
                   onChange={(e) => {
                     setName(e.target.value);
-                    if (!slugEdited) setSlug(normalizeSlug(e.target.value));
+                    if (!slugEdited) setSlug(sanitizeSlugTyping(e.target.value));
                   }}
                   placeholder="e.g. Spice Garden Cafe"
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Store Slug *</label>
-                <input
-                  type="text"
+                <SlugAvailabilityInput
+                  id="agent-store-slug"
+                  label="Store URL Slug *"
                   value={slug}
-                  onChange={(e) => {
+                  onChange={(nextSlug) => {
                     setSlugEdited(true);
-                    setSlug(normalizeSlug(e.target.value));
+                    setSlug(nextSlug);
                   }}
+                  localShops={shops}
+                  onStatusChange={setSlugStatus}
                   placeholder="spice-garden-cafe"
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
                 />
               </div>
               <div>
@@ -895,21 +909,25 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
                 <ImageUploadCameraField
                   inputId="agent-logo-url"
                   label="Store Logo"
+                  helperText="Square logo (400×400 px recommended, PNG/JPG/WebP, max 2 MB)"
                   value={logoUrl}
                   onChange={setLogoUrl}
                   folder="logos"
                   ownerSlug={slug || name || 'new-store'}
                   shape="square"
+                  maxBytes={2 * 1024 * 1024}
                   compact
                 />
                 <ImageUploadCameraField
                   inputId="agent-banner-url"
                   label="Store Banner / Shopfront Photo"
+                  helperText="Wide banner (1200×400 px recommended, PNG/JPG/WebP, max 5 MB)"
                   value={bannerUrl}
                   onChange={setBannerUrl}
                   folder="heroes"
                   ownerSlug={slug || name || 'new-store'}
                   shape="banner"
+                  maxBytes={5 * 1024 * 1024}
                   compact
                 />
               </div>
@@ -966,8 +984,8 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
 
             <button
               type="submit"
-              disabled={submitting}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-[#0C831F] hover:bg-[#096c19] text-white px-6 py-3 text-sm font-bold disabled:opacity-50 cursor-pointer"
+              disabled={submitting || slugStatus !== 'available'}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-[#0C831F] hover:bg-[#096c19] text-white px-6 py-3 text-sm font-bold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               {submitting ? 'Submitting...' : 'Submit Store for Admin Approval'}
@@ -999,137 +1017,200 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
                 </button>
               </div>
             ) : (
-              myShops.map((shop) => {
-                const status = shop.approvalStatus || 'approved';
-                const linkedQrs = qrCodes.filter(
-                  (q) => q.storeId === shop.id && q.status === 'active'
-                );
-                return (
-                  <article
-                    key={shop.id}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => setDetailShopId(shop.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        setDetailShopId(shop.id);
-                      }
-                    }}
-                    className="rounded-2xl border border-slate-200 hover:border-[#FF6B00] hover:shadow-sm transition-all bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer text-left"
-                  >
-                    <div className="min-w-0 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-sm sm:text-base font-bold text-[#111827] truncate">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {myShops.map((shop) => {
+                  const status = shop.approvalStatus || 'approved';
+                  const isLiveActive = status === 'approved' && shop.status === 'active' && !shop.isBanned;
+                  const linkedQrs = qrCodes.filter(
+                    (q) => q.storeId === shop.id && q.status === 'active'
+                  );
+                  const rawLogo = shop.themeConfig?.logoUrl || '';
+                  const safeLogo = rawLogo && isSafeHttpOrRelativeUrl(rawLogo) ? rawLogo : '';
+                  const rawBanner = shop.themeConfig?.bannerUrl || shop.heroImageUrl || '';
+                  const safeBanner = rawBanner && isSafeHttpOrRelativeUrl(rawBanner) ? rawBanner : '';
+                  const cityLabel = shop.city?.trim() || '';
+                  const primaryQr = linkedQrs[0];
+
+                  return (
+                    <article
+                      key={shop.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setDetailShopId(shop.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setDetailShopId(shop.id);
+                        }
+                      }}
+                      className="group rounded-2xl border border-slate-200 hover:border-[#FF6B00] hover:shadow-md transition-all bg-white overflow-hidden flex flex-col cursor-pointer text-left"
+                    >
+                      {/* Optional subtle cover banner strip */}
+                      <div className="relative h-20 w-full bg-gradient-to-br from-slate-100 via-orange-50/50 to-slate-100 overflow-hidden shrink-0">
+                        {safeBanner && (
+                          <img
+                            src={safeBanner}
+                            alt={`${shop.name} banner`}
+                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                          />
+                        )}
+                        <div className="absolute top-2 right-2 flex items-center gap-1">
+                          {status === 'pending_approval' && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100/95 text-amber-900 border border-amber-200 px-2 py-0.5 text-[10px] font-bold shadow-xs">
+                              <Clock className="w-2.5 h-2.5" aria-hidden="true" /> Pending
+                            </span>
+                          )}
+                          {status === 'approved' && isLiveActive && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#ECFDF5]/95 text-[#065F46] border border-emerald-200 px-2 py-0.5 text-[10px] font-bold shadow-xs">
+                              <CheckCircle2 className="w-2.5 h-2.5 text-[#0C831F]" aria-hidden="true" /> Active
+                            </span>
+                          )}
+                          {status === 'approved' && !isLiveActive && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100/95 text-slate-700 border border-slate-200 px-2 py-0.5 text-[10px] font-bold shadow-xs">
+                              Inactive
+                            </span>
+                          )}
+                          {status === 'rejected' && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-red-100/95 text-red-700 border border-red-200 px-2 py-0.5 text-[10px] font-bold shadow-xs">
+                              <XCircle className="w-2.5 h-2.5" aria-hidden="true" /> Rejected
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="p-4 pt-0 flex-1 flex flex-col">
+                        {/* Store Logo Avatar overlapping cover */}
+                        <div className="flex items-end justify-between gap-2 -mt-7 mb-2.5">
+                          <div className="w-14 h-14 rounded-xl border-2 border-white bg-slate-900 text-white shadow-sm overflow-hidden flex items-center justify-center shrink-0">
+                            {safeLogo ? (
+                              <img
+                                src={safeLogo}
+                                alt={`${shop.name} logo`}
+                                className="w-full h-full object-cover bg-white"
+                              />
+                            ) : (
+                              <span className="text-base font-extrabold tracking-tight">
+                                {getShopInitials(shop.name)}
+                              </span>
+                            )}
+                          </div>
+                          <span className="inline-flex items-center rounded-full bg-slate-100 text-slate-700 px-2 py-0.5 text-[10px] font-bold mb-1">
+                            {shop.businessType === 'restaurant' ? 'Restaurant / Cafe' : 'Kirana / Retail'}
+                          </span>
+                        </div>
+
+                        <h3 className="text-base font-bold text-[#111827] truncate leading-snug">
                           {shop.name}
                         </h3>
-                        <span className="inline-flex items-center rounded-full bg-slate-100 text-slate-700 px-2 py-0.5 text-[10px] font-bold">
-                          {shop.businessType === 'restaurant' ? 'Restaurant / Cafe' : 'Retail / Kirana'}
-                        </span>
-                        {status === 'pending_approval' && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-900 px-2.5 py-0.5 text-[11px] font-bold">
-                            <Clock className="w-3 h-3" /> Pending Admin Approval
-                          </span>
-                        )}
-                        {status === 'approved' && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[#ECFDF5] text-[#065F46] px-2.5 py-0.5 text-[11px] font-bold">
-                            <CheckCircle2 className="w-3 h-3" /> Approved &amp; Live
-                          </span>
-                        )}
-                        {status === 'rejected' && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-red-100 text-red-700 px-2.5 py-0.5 text-[11px] font-bold">
-                            <XCircle className="w-3 h-3" /> Rejected / Action Needed
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs font-mono text-slate-500">
-                        /{shop.slug} · {shop.ownerEmail} · {shop.phoneWhatsApp}
-                      </div>
-                      {shop.address && (
-                        <div className="text-xs text-slate-600 truncate">
-                          {shop.address}
-                        </div>
-                      )}
+                        <p className="text-[11px] font-mono text-[#FF6B00] truncate mt-0.5">
+                          duklo.in/{shop.slug}
+                        </p>
 
-                      {/* Linked Pre-Printed QR Badges (strictly locked for Resellers) */}
-                      {linkedQrs.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                          {linkedQrs.map((qr) => (
-                            <span
-                              key={qr.id}
-                              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-[#ECFDF5] px-2.5 py-1 text-[11px] font-bold text-[#065F46]"
-                            >
-                              <CheckCircle2 className="w-3 h-3 text-[#0C831F]" aria-hidden="true" />
-                              Active QR: <span className="font-mono">{qr.code}</span>
-                              {qr.tableNumber ? (
-                                <span className="text-emerald-700">· {qr.tableNumber}</span>
-                              ) : null}
+                        <div className="mt-2.5 space-y-1 text-xs text-slate-600">
+                          {shop.ownerEmail && (
+                            <div className="truncate" title={shop.ownerEmail}>
+                              <span className="font-semibold text-slate-500">Owner:</span> {shop.ownerEmail}
+                            </div>
+                          )}
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
+                            {shop.phoneWhatsApp && (
+                              <span className="font-mono text-slate-700">{shop.phoneWhatsApp}</span>
+                            )}
+                            {cityLabel && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="truncate">{cityLabel}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Linked QR Code Badge */}
+                        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                          {primaryQr ? (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-[#ECFDF5] px-2 py-0.5 text-[11px] font-bold text-[#065F46]">
+                              <QrCode className="w-3 h-3 text-[#0C831F]" aria-hidden="true" />
+                              QR: <span className="font-mono">{primaryQr.code}</span>
+                              {linkedQrs.length > 1 && (
+                                <span className="text-emerald-700">+{linkedQrs.length - 1}</span>
+                              )}
                             </span>
-                          ))}
-                          <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-500">
-                            <Lock className="w-3 h-3" aria-hidden="true" />
-                            Locked (Contact Admin to change)
-                          </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-500">
+                              <QrCode className="w-3 h-3 text-slate-400" aria-hidden="true" />
+                              No QR Linked
+                            </span>
+                          )}
+                          {primaryQr && (
+                            <span
+                              className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-slate-400"
+                              title="Locked — Contact Super Admin to change"
+                            >
+                              <Lock className="w-2.5 h-2.5" aria-hidden="true" /> Locked
+                            </span>
+                          )}
                         </div>
-                      )}
 
-                      {status === 'rejected' && shop.rejectionReason && (
-                        <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-1.5 text-xs text-red-800 mt-1">
-                          <strong>Admin Note:</strong> {shop.rejectionReason}
+                        {status === 'rejected' && shop.rejectionReason && (
+                          <div className="rounded-lg bg-red-50 border border-red-200 px-2.5 py-1.5 text-[11px] text-red-800 mt-2.5 line-clamp-2">
+                            <strong>Admin Note:</strong> {shop.rejectionReason}
+                          </div>
+                        )}
+
+                        {/* Card Footer Actions */}
+                        <div
+                          className="mt-auto pt-3.5 flex flex-wrap items-center gap-1.5 border-t border-slate-100 mt-3.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setDetailShopId(shop.id)}
+                            className="flex-1 inline-flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 text-white px-2.5 py-1.5 text-[11px] font-bold cursor-pointer"
+                          >
+                            View Details
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setQrModalShop(shop);
+                              setQrInputCode('');
+                              setQrManualOpen(false);
+                              setQrInputTable('');
+                              setQrModalError('');
+                              setQrModalLocked(false);
+                              setQrResolved(null);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#FED7AA] bg-[#FFF5EB] hover:bg-orange-100 text-[#C2410C] px-2.5 py-1.5 text-[11px] font-bold cursor-pointer"
+                          >
+                            <Link2 className="w-3 h-3" aria-hidden="true" />
+                            {linkedQrs.length > 0 ? 'Add QR' : 'Link QR'}
+                          </button>
+                          {status === 'approved' && (
+                            <button
+                              type="button"
+                              aria-label={`Open live store for ${shop.name}`}
+                              onClick={() => onNavigate({ view: 'storefront', shopSlug: shop.slug })}
+                              className="inline-flex items-center justify-center rounded-lg bg-[#0C831F] hover:bg-[#096c19] text-white px-2.5 py-1.5 text-[11px] font-bold cursor-pointer"
+                            >
+                              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                            </button>
+                          )}
+                          {status === 'rejected' && (
+                            <button
+                              type="button"
+                              onClick={() => void onResubmitStore(shop)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#FF6B00] text-white px-2.5 py-1.5 text-[11px] font-bold cursor-pointer"
+                            >
+                              <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                              Resubmit
+                            </button>
+                          )}
                         </div>
-                      )}
-                    </div>
-
-                    <div
-                      className="flex flex-wrap items-center gap-2 shrink-0"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setDetailShopId(shop.id)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white px-3 py-1.5 text-xs font-bold cursor-pointer"
-                      >
-                        View Details
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setQrModalShop(shop);
-                          setQrInputCode('');
-                          setQrManualOpen(false);
-                          setQrInputTable('');
-                          setQrModalError('');
-                          setQrModalLocked(false);
-                          setQrResolved(null);
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#FED7AA] bg-[#FFF5EB] hover:bg-orange-100 text-[#C2410C] px-3 py-1.5 text-xs font-bold cursor-pointer"
-                      >
-                        <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        {linkedQrs.length > 0 ? 'Activate Another QR' : 'Link QR'}
-                      </button>
-                      {status === 'approved' && (
-                        <button
-                          type="button"
-                          onClick={() => onNavigate({ view: 'storefront', shopSlug: shop.slug })}
-                          className="inline-flex items-center gap-1 rounded-lg bg-[#0C831F] text-white px-3 py-1.5 text-xs font-bold cursor-pointer"
-                        >
-                          View Live <ExternalLink className="w-3 h-3" />
-                        </button>
-                      )}
-                      {status === 'rejected' && (
-                        <button
-                          type="button"
-                          onClick={() => void onResubmitStore(shop)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-[#FF6B00] text-white px-3 py-1.5 text-xs font-bold cursor-pointer"
-                        >
-                          <RefreshCw className="w-3 h-3" />
-                          Resubmit for Approval
-                        </button>
-                      )}
-                    </div>
-                  </article>
-                );
-              })
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
             )}
           </div>
         )}
@@ -1343,6 +1424,7 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
 
       <SellerStoreDetailsModal
         shop={myShops.find((s) => s.id === detailShopId) || null}
+        allShops={shops}
         qrCodes={qrCodes}
         tableQrCodes={tableQrCodes}
         tableQrMigrationMissing={tableQrMigrationMissing}

@@ -19,11 +19,17 @@ import type { QrCodeRecord, Shop, TableQrRecord } from '../types';
 import { buildGoogleMapsUrl, hasValidCoords, isValidIndianPincode } from '../utils/geo';
 import { isRestaurantShop } from '../utils/tableQr';
 import { normalizeIndianMobile, normalizePincode } from '../utils/adminOnboarding';
+import { normalizeSlug } from '../utils/commerce';
+import { getShopInitials, type SlugAvailabilityStatus } from '../utils/slugCheck';
+import { isSafeHttpOrRelativeUrl } from '../utils/theme';
 import { GpsLocationDetector } from './GpsLocationDetector';
+import { ImageUploadCameraField } from './ImageUploadCameraField';
+import { SlugAvailabilityInput } from './SlugAvailabilityInput';
 import { TableQrManager } from './TableQrManager';
 
 interface SellerStoreDetailsModalProps {
   shop: Shop | null;
+  allShops?: Shop[];
   qrCodes: QrCodeRecord[];
   tableQrCodes: TableQrRecord[];
   tableQrMigrationMissing?: boolean;
@@ -39,6 +45,7 @@ type ModalTab = 'details' | 'table_qrs' | 'edit';
 
 export const SellerStoreDetailsModal: React.FC<SellerStoreDetailsModalProps> = ({
   shop,
+  allShops = [],
   qrCodes,
   tableQrCodes,
   tableQrMigrationMissing = false,
@@ -51,8 +58,12 @@ export const SellerStoreDetailsModal: React.FC<SellerStoreDetailsModalProps> = (
 }) => {
   const [activeTab, setActiveTab] = useState<ModalTab>('details');
 
-  // Editable store location & basic details state
+  // Editable store location, slug, branding & basic details state
   const [editName, setEditName] = useState('');
+  const [editSlug, setEditSlug] = useState('');
+  const [editSlugStatus, setEditSlugStatus] = useState<SlugAvailabilityStatus>('available');
+  const [editLogoUrl, setEditLogoUrl] = useState('');
+  const [editBannerUrl, setEditBannerUrl] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [editAddress, setEditAddress] = useState('');
   const [editArea, setEditArea] = useState('');
@@ -67,6 +78,10 @@ export const SellerStoreDetailsModal: React.FC<SellerStoreDetailsModalProps> = (
     if (!shop) return;
     setActiveTab('details');
     setEditName(shop.name || '');
+    setEditSlug(shop.slug || '');
+    setEditSlugStatus('available');
+    setEditLogoUrl(shop.themeConfig?.logoUrl || '');
+    setEditBannerUrl(shop.themeConfig?.bannerUrl || shop.heroImageUrl || '');
     setEditPhone(shop.phoneWhatsApp || shop.ownerPhone || '');
     setEditAddress(shop.address || '');
     setEditArea(shop.area || '');
@@ -98,6 +113,11 @@ export const SellerStoreDetailsModal: React.FC<SellerStoreDetailsModalProps> = (
   const status = shop.approvalStatus || 'approved';
   const mapUrl = buildGoogleMapsUrl(shop.latitude, shop.longitude, shop.address);
   const hasGps = hasValidCoords(shop.latitude, shop.longitude);
+  const rawLogoUrl = shop.themeConfig?.logoUrl || '';
+  const safeLogoUrl = rawLogoUrl && isSafeHttpOrRelativeUrl(rawLogoUrl) ? rawLogoUrl : '';
+  const rawBannerUrl = shop.themeConfig?.bannerUrl || shop.heroImageUrl || '';
+  const safeBannerUrl = rawBannerUrl && isSafeHttpOrRelativeUrl(rawBannerUrl) ? rawBannerUrl : '';
+  const slugValidToSave = editSlugStatus === 'available';
 
   const handleSaveEdit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -106,6 +126,11 @@ export const SellerStoreDetailsModal: React.FC<SellerStoreDetailsModalProps> = (
     const cleanName = editName.trim();
     if (!cleanName) {
       setEditError('Store name cannot be empty.');
+      return;
+    }
+    const cleanSlug = normalizeSlug(editSlug);
+    if (!cleanSlug || !slugValidToSave) {
+      setEditError('Please choose a valid, available store URL slug before saving.');
       return;
     }
     const cleanPhone = normalizeIndianMobile(editPhone);
@@ -118,9 +143,12 @@ export const SellerStoreDetailsModal: React.FC<SellerStoreDetailsModalProps> = (
       setEditError('Enter a valid 6-digit Indian pincode (or leave blank).');
       return;
     }
+    const cleanLogo = editLogoUrl.trim();
+    const cleanBanner = editBannerUrl.trim();
     const updated: Shop = {
       ...shop,
       name: cleanName,
+      slug: cleanSlug,
       phoneWhatsApp: cleanPhone || shop.phoneWhatsApp,
       ownerPhone: cleanPhone || shop.ownerPhone,
       address: editAddress.trim() || shop.address,
@@ -129,9 +157,15 @@ export const SellerStoreDetailsModal: React.FC<SellerStoreDetailsModalProps> = (
       pincode: cleanPin,
       latitude: editLat,
       longitude: editLng,
+      heroImageUrl: cleanBanner || undefined,
+      themeConfig: {
+        ...(shop.themeConfig || {}),
+        logoUrl: cleanLogo || undefined,
+        bannerUrl: cleanBanner || undefined,
+      },
     };
     onSaveStoreDetails?.(updated);
-    setEditSaved('Store location & details saved in real time.');
+    setEditSaved('Store details, logo, banner & slug saved in real time.');
   };
 
   return (
@@ -145,19 +179,45 @@ export const SellerStoreDetailsModal: React.FC<SellerStoreDetailsModalProps> = (
       }}
     >
       <div className="bg-white w-full sm:max-w-3xl max-h-[92vh] sm:max-h-[90vh] rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
+        {/* Optional Banner Cover Strip */}
+        {safeBannerUrl && (
+          <div className="h-24 sm:h-28 w-full overflow-hidden bg-slate-100 shrink-0 relative">
+            <img
+              src={safeBannerUrl}
+              alt={`${shop.name} banner`}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
+            />
+          </div>
+        )}
         {/* Header */}
         <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-100 bg-slate-50/70 shrink-0">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2
-                id="seller-store-details-title"
-                className="text-base sm:text-lg font-extrabold text-[#111827] truncate"
-              >
-                {shop.name}
-              </h2>
-              <span
-                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                  isRestaurant
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-11 h-11 rounded-xl border border-slate-200 bg-white overflow-hidden shrink-0 flex items-center justify-center shadow-xs">
+              {safeLogoUrl ? (
+                <img
+                  src={safeLogoUrl}
+                  alt={shop.name}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain p-0.5"
+                />
+              ) : (
+                <span className="text-xs font-extrabold text-[#FF6B00]">
+                  {getShopInitials(shop.name)}
+                </span>
+              )}
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2
+                  id="seller-store-details-title"
+                  className="text-base sm:text-lg font-extrabold text-[#111827] truncate"
+                >
+                  {shop.name}
+                </h2>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                    isRestaurant
                     ? 'bg-[#FFF5EB] text-[#C2410C] border border-[#FED7AA]'
                     : 'bg-slate-100 text-slate-700 border border-slate-200'
                 }`}
@@ -190,7 +250,10 @@ export const SellerStoreDetailsModal: React.FC<SellerStoreDetailsModalProps> = (
                 </span>
               )}
             </div>
-            <div className="text-xs font-mono text-slate-500 mt-0.5 truncate">/{shop.slug}</div>
+              <div className="text-xs font-mono text-slate-500 mt-0.5 truncate">
+                duklo.in/{shop.slug}
+              </div>
+            </div>
           </div>
 
           <button
@@ -493,6 +556,41 @@ export const SellerStoreDetailsModal: React.FC<SellerStoreDetailsModalProps> = (
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                   />
                 </div>
+                <SlugAvailabilityInput
+                  id="seller-edit-slug"
+                  value={editSlug}
+                  onChange={setEditSlug}
+                  currentStoreId={shop.id}
+                  localShops={allShops.length > 0 ? allShops : [shop]}
+                  onStatusChange={setEditSlugStatus}
+                />
+                <div className="sm:col-span-2 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                  <div className="text-xs font-bold text-slate-900">
+                    Store Logo &amp; Banner
+                  </div>
+                  <ImageUploadCameraField
+                    inputId="seller-edit-logo"
+                    label="Store Logo"
+                    value={editLogoUrl}
+                    onChange={setEditLogoUrl}
+                    folder="logos"
+                    ownerSlug={shop.id}
+                    shape="square"
+                    maxBytes={2 * 1024 * 1024}
+                    compact
+                  />
+                  <ImageUploadCameraField
+                    inputId="seller-edit-banner"
+                    label="Store Banner"
+                    value={editBannerUrl}
+                    onChange={setEditBannerUrl}
+                    folder="heroes"
+                    ownerSlug={shop.id}
+                    shape="banner"
+                    maxBytes={5 * 1024 * 1024}
+                    compact
+                  />
+                </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     WhatsApp Mobile (10 digits)
@@ -564,7 +662,8 @@ export const SellerStoreDetailsModal: React.FC<SellerStoreDetailsModalProps> = (
                 </button>
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0C831F] hover:bg-[#096c19] text-white px-5 py-2 text-xs font-bold cursor-pointer"
+                  disabled={!slugValidToSave}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0C831F] hover:bg-[#096c19] text-white px-5 py-2 text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Save className="w-3.5 h-3.5" aria-hidden="true" />
                   Save Store Location &amp; Details

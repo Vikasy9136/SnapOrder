@@ -105,6 +105,12 @@ const BASE_RESERVED_SLUGS = [
   'app',
   'sales',
   'sales-portal',
+  'signup',
+  'sales-partner',
+  'reseller',
+  'referrals',
+  'stores',
+  'settings',
 ] as const;
 
 export const RESERVED_SLUGS: readonly string[] = Array.from(

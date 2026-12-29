@@ -34,10 +34,13 @@ export interface ImageUploadCameraFieldProps {
   inputId?: string;
   cameraTitle?: string;
   disabled?: boolean;
+  maxBytes?: number;
   onUploadSuccess?: (info: { url: string; mode: 'supabase' | 'local'; sizeLabel?: string }) => void;
 }
 
-const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+const DEFAULT_LOGO_MAX_BYTES = 2 * 1024 * 1024; // 2 MB
+const DEFAULT_BANNER_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
+const ALLOWED_STORE_ASSET_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
 export const ImageUploadCameraField: React.FC<ImageUploadCameraFieldProps> = ({
   label,
@@ -55,6 +58,7 @@ export const ImageUploadCameraField: React.FC<ImageUploadCameraFieldProps> = ({
   inputId,
   cameraTitle,
   disabled = false,
+  maxBytes,
   onUploadSuccess,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -65,7 +69,11 @@ export const ImageUploadCameraField: React.FC<ImageUploadCameraFieldProps> = ({
   const [urlOpen, setUrlOpen] = useState(false);
 
   const isBanner = shape === 'banner';
-  const resolvedMaxDim = maxDimension ?? (isBanner ? 1280 : 600);
+  const effectiveMaxBytes = maxBytes ?? (isBanner ? DEFAULT_BANNER_MAX_BYTES : DEFAULT_LOGO_MAX_BYTES);
+  const resolvedMaxDim = maxDimension ?? (isBanner ? 1200 : 400);
+  const defaultHelperText = isBanner
+    ? 'PNG, JPG, or WebP · max 5 MB · recommended 1200×400 px'
+    : 'PNG, JPG, or WebP · max 2 MB · recommended 400×400 px';
   const resolvedCameraTitle =
     cameraTitle || (isBanner ? 'Click Store Banner Photo' : 'Click Store Logo Photo');
   const resolvedPlaceholder =
@@ -83,7 +91,7 @@ export const ImageUploadCameraField: React.FC<ImageUploadCameraFieldProps> = ({
         compressed.file,
         folder,
         ownerSlug || 'store',
-        MAX_UPLOAD_BYTES
+        effectiveMaxBytes
       );
       onChange(uploaded.url);
       setStatusNote(`Uploaded (${sizeLabel})`);
@@ -120,6 +128,19 @@ export const ImageUploadCameraField: React.FC<ImageUploadCameraFieldProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+
+    if (!ALLOWED_STORE_ASSET_TYPES.has(file.type)) {
+      const lower = (file.name || '').toLowerCase();
+      if (!lower.endsWith('.png') && !lower.endsWith('.jpg') && !lower.endsWith('.jpeg') && !lower.endsWith('.webp')) {
+        setError('Please select a PNG, JPG, or WebP image.');
+        return;
+      }
+    }
+    if (file.size > effectiveMaxBytes) {
+      const limitMb = Math.round(effectiveMaxBytes / (1024 * 1024));
+      setError(`Image is too large. Maximum allowed size is ${limitMb} MB.`);
+      return;
+    }
 
     const validationErr = validateRawProductImageFile(file);
     if (validationErr) {
@@ -222,7 +243,7 @@ export const ImageUploadCameraField: React.FC<ImageUploadCameraFieldProps> = ({
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
+              accept="image/png,image/jpeg,image/webp"
               className="hidden"
               onChange={(e) => void handleFileChange(e)}
             />
@@ -237,7 +258,7 @@ export const ImageUploadCameraField: React.FC<ImageUploadCameraFieldProps> = ({
               ) : (
                 <Upload className="w-3.5 h-3.5" aria-hidden="true" />
               )}
-              Upload Photo
+              {value ? 'Change' : 'Upload Photo'}
             </button>
             <button
               type="button"
@@ -262,14 +283,12 @@ export const ImageUploadCameraField: React.FC<ImageUploadCameraFieldProps> = ({
             )}
           </div>
 
-          {(helperText || statusNote) && (
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px]">
-              {statusNote && (
-                <span className="font-semibold text-[#0C831F]">{statusNote}</span>
-              )}
-              {helperText && <span className="text-slate-500">{helperText}</span>}
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px]">
+            {statusNote && (
+              <span className="font-semibold text-[#0C831F]">{statusNote}</span>
+            )}
+            <span className="text-slate-500">{helperText || defaultHelperText}</span>
+          </div>
         </div>
       </div>
 

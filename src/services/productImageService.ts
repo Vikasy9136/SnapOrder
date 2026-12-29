@@ -3,6 +3,14 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { normalizeEdgeFunctionSlug } from '../utils/edgeFunction';
 import { buildNormalizedProductKey } from '../utils/productImageMatcher';
 import { buildStoreProductImagePath } from '../utils/productImageUpload';
+import type { FoodType } from '../types';
+import {
+  buildFoodImageSearchQuery,
+  normalizeWebImageResults,
+  type SearchFreeImagesResponse,
+  type WebImageCandidate,
+  type WebImageProvider,
+} from '../utils/webImageFinder';
 
 export const PRODUCT_IMAGES_BUCKET = 'product-images';
 
@@ -25,6 +33,11 @@ export interface FindProductImageResult {
 const FIND_PRODUCT_IMAGE_FN = normalizeEdgeFunctionSlug(
   (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_FIND_PRODUCT_IMAGE_FN,
   'bright-worker'
+);
+
+const FETCH_PRODUCT_IMAGE_FN = normalizeEdgeFunctionSlug(
+  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_FETCH_PRODUCT_IMAGE_FN,
+  'fetch-product-image'
 );
 
 const FALLBACK_MESSAGE = 'No exact free match found. Please upload a photo.';
@@ -334,4 +347,157 @@ export async function uploadStoreProductImage(params: {
   throw new Error(
     uploadError.message || 'Could not upload photo to Supabase Storage. Please try again.'
   );
+}
+
+/**
+ * Zero-key Wikimedia Commons / Wikipedia public image search fallback used only when
+ * `fetch-product-image` Edge Function is not yet deployed or Supabase is running locally.
+ */
+async function searchWikimediaPublicFallback(rawQuery: string): Promise<WebImageCandidate[]> {
+  try {
+    const url = new URL('https://en.wikipedia.org/w/api.php');
+    url.searchParams.set('action', 'query');
+    url.searchParams.set('generator', 'search');
+    url.searchParams.set('gsrsearch', rawQuery);
+    url.searchParams.set('gsrlimit', '12');
+    url.searchParams.set('prop', 'pageimages');
+    url.searchParams.set('pithumbsize', '640');
+    url.searchParams.set('format', 'json');
+    url.searchParams.set('origin', '*');
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    let res: Response;
+    try {
+      res = await fetch(url.toString(), { signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      query?: {
+        pages?: Record<
+          string,
+          {
+            pageid?: number;
+            title?: string;
+            thumbnail?: { source?: string; width?: number };
+          }
+        >;
+      };
+    };
+    const pages = Object.values(data?.query?.pages || {});
+    const rawCandidates = pages
+      .filter((p) => p.thumbnail?.source && (p.thumbnail?.width || 0) >= 160)
+      .map((p, idx) => ({
+        id: `wiki-${String(p.pageid ?? idx)}`,
+        thumb_url: p.thumbnail?.source,
+        full_url: p.thumbnail?.source,
+        alt: p.title || rawQuery,
+        photographer: 'Wikimedia Commons',
+        source_url: p.title
+          ? `https://en.wikipedia.org/wiki/${encodeURIComponent(p.title.replace(/\s+/g, '_'))}`
+          : undefined,
+      }));
+    return normalizeWebImageResults(rawCandidates, rawQuery, 6);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Queries the backend `fetch-product-image` Edge Function (Pexels -> Pixabay -> Unsplash -> Wikimedia)
+ * so no API keys are ever exposed in the browser bundle. Returns up to 6 clean HTTPS photo options.
+ */
+export async function searchFreeProductImages(params: {
+  query: string;
+  foodType?: FoodType;
+}): Promise<SearchFreeImagesResponse> {
+  const rawQuery = params.query.trim().slice(0, 120);
+  if (rawQuery.length < 2) {
+    return {
+      ok: false,
+      provider: 'none',
+      query: rawQuery,
+      results: [],
+      message: 'Enter at least 2 characters to search photos.',
+    };
+  }
+
+  const foodType: FoodType | undefined =
+    params.foodType && ['veg', 'non_veg', 'egg', 'none'].includes(params.foodType)
+      ? params.foodType
+      : undefined;
+
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data, error } = await supabase.functions.invoke(FETCH_PRODUCT_IMAGE_FN, {
+        body: {
+          query: rawQuery,
+          food_type: foodType,
+        },
+      });
+
+      if (!error && data && typeof data === 'object') {
+        const payload = data as {
+          ok?: boolean;
+          provider?: WebImageProvider;
+          results?: unknown;
+          message?: string;
+        };
+        const normalized = normalizeWebImageResults(payload.results, rawQuery, 6);
+        if (normalized.length > 0) {
+          return {
+            ok: true,
+            provider: payload.provider || 'pexels',
+            query: rawQuery,
+            results: normalized,
+            message: payload.message,
+          };
+        }
+        if (payload.ok) {
+          return {
+            ok: true,
+            provider: payload.provider || 'none',
+            query: rawQuery,
+            results: [],
+            message:
+              payload.message ||
+              'No matching photos found. Try a simpler keyword like "Indian Curry" or "Milk Bottle".',
+          };
+        }
+      }
+    } catch {
+      // Fall through cleanly to zero-key public Wikimedia fallback below
+    }
+  }
+
+  // Graceful fallback when Edge Function is not deployed yet or Supabase is offline
+  const hintedQuery = buildFoodImageSearchQuery(rawQuery, foodType);
+  let wikiResults = await searchWikimediaPublicFallback(rawQuery);
+  if (wikiResults.length === 0 && hintedQuery && hintedQuery !== rawQuery) {
+    wikiResults = await searchWikimediaPublicFallback(hintedQuery);
+  }
+
+  if (wikiResults.length > 0) {
+    return {
+      ok: true,
+      provider: 'wikimedia',
+      query: rawQuery,
+      results: wikiResults,
+      fallbackUsed: true,
+      message:
+        'Showing free Wikimedia photos. Deploy fetch-product-image with PEXELS_API_KEY in Supabase Secrets for HD food photography.',
+    };
+  }
+
+  return {
+    ok: false,
+    provider: 'none',
+    query: rawQuery,
+    results: [],
+    fallbackUsed: true,
+    message:
+      'No free web photos matched. Try a simpler keyword (e.g., "Curd Bowl", "Dosa", "Milk") or upload your own photo.',
+  };
 }

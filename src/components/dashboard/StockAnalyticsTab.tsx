@@ -4,6 +4,7 @@ import {
   Boxes,
   CheckCircle2,
   History,
+  ImagePlus,
   Loader2,
   PackageCheck,
   PackageX,
@@ -37,6 +38,7 @@ import { DietaryMark, ProductImage } from '../ProductImage';
 import { SearchableSelect } from '../SearchableSelect';
 import { useToast } from '../Toast';
 import { StockHistoryModal } from './StockHistoryModal';
+import { WebImagePicker } from './WebImagePicker';
 
 interface StockAnalyticsTabProps {
   shop: Shop;
@@ -62,6 +64,20 @@ export const StockAnalyticsTab: React.FC<StockAnalyticsTabProps> = ({
   const [exactEditId, setExactEditId] = useState<string | null>(null);
   const [exactEditValue, setExactEditValue] = useState<string>('');
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [photoFinderProductId, setPhotoFinderProductId] = useState<string | null>(null);
+
+  const missingImageProducts = useMemo(
+    () => products.filter((p) => !p.imageUrl || !p.imageUrl.trim()),
+    [products]
+  );
+
+  const activePhotoFinderProduct = useMemo(
+    () =>
+      photoFinderProductId
+        ? products.find((p) => p.id === photoFinderProductId) || null
+        : null,
+    [photoFinderProductId, products]
+  );
 
   const { showToast } = useToast();
   const isRestaurant = shop.businessType === 'restaurant';
@@ -239,6 +255,33 @@ export const StockAnalyticsTab: React.FC<StockAnalyticsTabProps> = ({
           Stock Log History
         </button>
       </div>
+
+      {/* Subtle Missing Photos Helper */}
+      {missingImageProducts.length > 0 && (
+        <div className="rounded-xl border border-orange-200 bg-orange-50/60 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-white border border-orange-200 flex items-center justify-center shrink-0">
+              <ImagePlus className="w-4 h-4 text-[#FF6B00]" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-900">
+                {missingImageProducts.length} {missingImageProducts.length === 1 ? 'item is' : 'items are'} missing a product photo
+              </div>
+              <div className="text-[11px] text-slate-600">
+                Quickly pick free, royalty-free web photos in 1 tap.
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setPhotoFinderProductId(missingImageProducts[0].id)}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#FF6B00] hover:bg-[#E65A00] px-3.5 py-2 text-xs font-bold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <ImagePlus className="w-3.5 h-3.5" aria-hidden="true" />
+            Find photos for items without images
+          </button>
+        </div>
+      )}
 
       {/* Top Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -512,12 +555,23 @@ export const StockAnalyticsTab: React.FC<StockAnalyticsTabProps> = ({
               >
                 {/* Card Header: Photo + Name + Category + Veg/Non-Veg/Egg */}
                 <div className="flex items-start gap-3">
-                  <div className="w-14 h-14 rounded-xl overflow-hidden border border-slate-200 bg-slate-50 shrink-0">
+                  <div className="relative w-14 h-14 rounded-xl overflow-hidden border border-slate-200 bg-slate-50 shrink-0 group">
                     <ProductImage
                       src={product.imageUrl}
                       alt={product.name}
                       category={product.category}
                     />
+                    {(!product.imageUrl || !product.imageUrl.trim()) && (
+                      <button
+                        type="button"
+                        onClick={() => setPhotoFinderProductId(product.id)}
+                        title={`Find free photo for ${product.name}`}
+                        aria-label={`Find free photo for ${product.name}`}
+                        className="absolute inset-0 bg-black/35 hover:bg-black/50 text-white flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        <ImagePlus className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
@@ -722,6 +776,115 @@ export const StockAnalyticsTab: React.FC<StockAnalyticsTabProps> = ({
         products={products}
         onClose={() => setHistoryOpen(false)}
       />
+
+      {/* Bulk Missing-Photo Free Web Image Finder Modal */}
+      {activePhotoFinderProduct && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Find free photos for items without images"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-4 sm:p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-slate-900">
+                  Find Free Photos
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5 truncate">
+                  Selecting photo for{' '}
+                  <span className="font-semibold text-slate-800">
+                    {activePhotoFinderProduct.name}
+                  </span>
+                  {missingImageProducts.length > 0 && (
+                    <span> · {missingImageProducts.length} remaining without image</span>
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPhotoFinderProductId(null)}
+                aria-label="Close bulk photo finder"
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {missingImageProducts.length > 1 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                {missingImageProducts.map((item) => {
+                  const active = item.id === activePhotoFinderProduct.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setPhotoFinderProductId(item.id)}
+                      className={`px-2.5 py-1 rounded-md border text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-[#FF6B00] border-[#FF6B00] text-white'
+                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {item.name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <WebImagePicker
+              key={activePhotoFinderProduct.id}
+              initialQuery={activePhotoFinderProduct.name}
+              foodType={getProductFoodType(activePhotoFinderProduct)}
+              selectedUrl={activePhotoFinderProduct.imageUrl}
+              onSelect={(candidate) => {
+                const updated: Product = {
+                  ...activePhotoFinderProduct,
+                  imageUrl: candidate.full_url,
+                };
+                onUpdateProduct(updated);
+                showToast({
+                  title: `Photo saved for ${activePhotoFinderProduct.name}`,
+                  description: `Photo by ${candidate.photographer}`,
+                  variant: 'success',
+                });
+                const nextMissing = missingImageProducts.find(
+                  (p) => p.id !== activePhotoFinderProduct.id
+                );
+                setPhotoFinderProductId(nextMissing ? nextMissing.id : null);
+              }}
+            />
+
+            <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => {
+                  const idx = missingImageProducts.findIndex(
+                    (p) => p.id === activePhotoFinderProduct.id
+                  );
+                  if (missingImageProducts.length <= 1) {
+                    setPhotoFinderProductId(null);
+                  } else {
+                    const next = missingImageProducts[(idx + 1) % missingImageProducts.length];
+                    setPhotoFinderProductId(next.id);
+                  }
+                }}
+                className="text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+              >
+                Skip this item →
+              </button>
+              <button
+                type="button"
+                onClick={() => setPhotoFinderProductId(null)}
+                className="rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3.5 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

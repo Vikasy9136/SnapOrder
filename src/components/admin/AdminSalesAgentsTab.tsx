@@ -26,6 +26,7 @@ import {
   validateAgentForm,
   validateBanReason,
 } from '../../utils/governance';
+import { CREATE_RESELLER_FN } from '../../services/governanceService';
 
 interface ResendInviteResult {
   emailSent?: boolean;
@@ -178,9 +179,7 @@ export const AdminSalesAgentsTab: React.FC<AdminSalesAgentsTabProps> = ({
 
   const handleCopyDeployCmd = async () => {
     try {
-      await navigator.clipboard.writeText(
-        'supabase functions deploy create-reseller'
-      );
+      await navigator.clipboard.writeText(`supabase functions deploy ${CREATE_RESELLER_FN}`);
       setCopiedDeployCmd(true);
       window.setTimeout(() => setCopiedDeployCmd(false), 1800);
     } catch {
@@ -281,7 +280,7 @@ export const AdminSalesAgentsTab: React.FC<AdminSalesAgentsTabProps> = ({
           </div>
           <div className="rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
             <code className="text-[11px] font-mono text-emerald-400 break-all">
-              Paste updated supabase/functions/create-reseller/index.ts into Supabase → Edge Functions → clever-function
+              Paste updated supabase/functions/create-reseller/index.ts into Supabase → Edge Functions → {CREATE_RESELLER_FN}
             </code>
             <button
               type="button"

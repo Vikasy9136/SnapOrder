@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Shop } from '../../types';
+import { CREATE_RESELLER_FN } from '../../services/governanceService';
 import {
   buildSetupGuideWhatsAppMessage,
   buildSetupGuideWhatsAppUrl,
@@ -490,13 +491,13 @@ export const SetupGuideTab: React.FC<SetupGuideTabProps> = ({
 
           <div className="rounded-xl bg-slate-900 border border-slate-800 p-3 flex flex-wrap items-center justify-between gap-2">
             <code className="font-mono text-[11px] sm:text-xs text-slate-100 break-all">
-              supabase functions deploy admin-create-store admin-update-store-email send-order-receipt-email create-reseller
+              supabase functions deploy admin-create-store admin-update-store-email send-order-receipt-email {CREATE_RESELLER_FN}
             </code>
             <button
               type="button"
               onClick={() =>
                 void copyValue(
-                  'supabase functions deploy admin-create-store admin-update-store-email send-order-receipt-email create-reseller',
+                  `supabase functions deploy admin-create-store admin-update-store-email send-order-receipt-email ${CREATE_RESELLER_FN}`,
                   'deploy-fn'
                 )
               }
@@ -511,7 +512,7 @@ export const SetupGuideTab: React.FC<SetupGuideTabProps> = ({
             </button>
           </div>
           <p className="text-[11px] text-slate-500 leading-relaxed">
-            If your Supabase Dashboard uses editor slugs, paste <code className="font-mono text-slate-700">supabase/functions/create-reseller/index.ts</code> into <code className="font-mono text-slate-700">clever-function</code> and redeploy so reseller welcome emails use Gmail SMTP instead of <code className="font-mono text-slate-700">RESEND_API_KEY</code>.
+            If your Supabase Dashboard uses editor slugs, paste <code className="font-mono text-slate-700">supabase/functions/create-reseller/index.ts</code> into <code className="font-mono text-slate-700">{CREATE_RESELLER_FN}</code> and redeploy so reseller welcome emails use Gmail SMTP instead of <code className="font-mono text-slate-700">RESEND_API_KEY</code>.
           </p>
         </div>
       </section>

@@ -80,6 +80,7 @@ import {
   fetchStorefrontBySlug,
   fetchSubscriptionPaymentsFromSupabase,
   fetchSubscriptionPlansFromSupabase,
+  mapProductRow,
   mapShopRow,
   placeOrderInSupabase,
   recordSubscriptionPaymentInSupabase,
@@ -662,6 +663,36 @@ function AppContent() {
       setDb((prev) => ({
         ...prev,
         shops: mergeRealtimeRecord(prev.shops, 'DELETE', null, oldId),
+      }));
+    },
+  });
+
+  // Real-time: live products (`products`) across storefronts, catalogs, and Stock & Analytics
+  useRealtimeTable<Record<string, unknown>>({
+    table: 'products',
+    channelKey: 'app-products',
+    onInsert: (row) => {
+      const mapped = mapProductRow(row);
+      if (!mapped.id) return;
+      setDb((prev) => ({
+        ...prev,
+        products: mergeRealtimeRecord(prev.products, 'INSERT', mapped),
+      }));
+    },
+    onUpdate: (row) => {
+      const mapped = mapProductRow(row);
+      if (!mapped.id) return;
+      setDb((prev) => ({
+        ...prev,
+        products: mergeRealtimeRecord(prev.products, 'UPDATE', mapped),
+      }));
+    },
+    onDelete: (oldRow) => {
+      const oldId = typeof oldRow.id === 'string' ? oldRow.id : '';
+      if (!oldId) return;
+      setDb((prev) => ({
+        ...prev,
+        products: mergeRealtimeRecord(prev.products, 'DELETE', null, oldId),
       }));
     },
   });
@@ -3007,8 +3038,29 @@ function AppContent() {
         });
       }
 
+      const updatedProducts = prev.products.map((prod) => {
+        if (!prod.trackStock || prod.shopId !== shop.id) return prod;
+        const ordered = safeTotals.items.filter((it) => it.productId === prod.id);
+        if (ordered.length === 0) return prod;
+        const totalOrderedQty = ordered.reduce((sum, it) => sum + it.quantity, 0);
+        const unitVal = typeof prod.unitValue === 'number' && prod.unitValue > 0 ? prod.unitValue : 1;
+        const currentQty =
+          typeof prod.stockQuantity === 'number' ? prod.stockQuantity : Number(prod.stockQty ?? 0);
+        const nextQty = Math.max(0, Math.round((currentQty - totalOrderedQty * unitVal) * 1000) / 1000);
+        const nextAvailable = nextQty >= unitVal - 1e-9 && nextQty > 0;
+        return {
+          ...prod,
+          stockQuantity: nextQty,
+          stockQty: Math.floor(nextQty),
+          inStock: nextAvailable,
+          isInStock: nextAvailable,
+          isAvailable: nextAvailable,
+        };
+      });
+
       return {
         ...prev,
+        products: updatedProducts,
         orders: [newOrder, ...prev.orders],
         loyaltyAccounts: accounts,
       };

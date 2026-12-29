@@ -44,6 +44,15 @@ import { estimateWaitMinutes, getIstQueueDate } from '../utils/orderQueue';
 import { isUuidString, normalizeOrderLookupQuery } from '../utils/orderLookup';
 import { getStoreOpenStatus, normalizeOperatingHours } from '../utils/storeHours';
 import { sanitizeTableNumber } from '../utils/tableOrdering';
+import {
+  foodTypeToDietary,
+  formatStockWithUnit,
+  getAvailableSellableUnits,
+  inferUnitFromLabel,
+  normalizeFoodType,
+  normalizeUnitType,
+  roundStockNumber,
+} from '../utils/unitStock';
 
 const PUBLIC_PRODUCT_SELECT = '*';
 const PUBLIC_PRODUCT_SELECT_LEGACY =
@@ -56,6 +65,11 @@ function isMissingOptionalProductColumnError(error: { code?: string; message?: s
     (error.code === '42703' || error.code === 'PGRST204' || msg.includes('column')) &&
     (msg.includes('track_stock') ||
       msg.includes('stock_qty') ||
+      msg.includes('stock_quantity') ||
+      msg.includes('unit_type') ||
+      msg.includes('unit_value') ||
+      msg.includes('is_in_stock') ||
+      msg.includes('food_type') ||
       msg.includes('low_stock_threshold') ||
       msg.includes('is_available') ||
       msg.includes('variants'))
@@ -340,15 +354,36 @@ export function mapProductRow(row: Row): Product {
   const hasStockCols =
     row.track_stock !== undefined ||
     row.stock_qty !== undefined ||
-    row.is_available !== undefined;
+    row.stock_quantity !== undefined ||
+    row.is_available !== undefined ||
+    row.is_in_stock !== undefined;
+  const unitLabel = String(row.unit || '1 pc');
+  const inferred = inferUnitFromLabel(unitLabel);
+  const unitType = normalizeUnitType(row.unit_type, unitLabel);
+  const parsedUnitValue = toNum(row.unit_value, inferred.unitValue);
+  const unitValue = parsedUnitValue > 0 ? roundStockNumber(parsedUnitValue) : inferred.unitValue;
   const trackStock = Boolean(row.track_stock);
-  const stockQty = Math.max(0, Math.floor(toNum(row.stock_qty, 0)));
-  const lowStockThreshold = Math.max(0, Math.floor(toNum(row.low_stock_threshold, 5)));
+  const rawStockQuantity =
+    row.stock_quantity !== undefined && row.stock_quantity !== null
+      ? toNum(row.stock_quantity, 0)
+      : toNum(row.stock_qty, 0);
+  const stockQuantity = Math.max(0, roundStockNumber(rawStockQuantity));
+  const stockQty = Math.floor(stockQuantity);
+  const lowStockThreshold = Math.max(0, roundStockNumber(toNum(row.low_stock_threshold, 5)));
   const baseInStock = Boolean(row.in_stock);
   const isAvailable =
-    row.is_available !== undefined ? Boolean(row.is_available) : baseInStock;
+    row.is_in_stock !== undefined && row.is_in_stock !== null
+      ? Boolean(row.is_in_stock)
+      : row.is_available !== undefined && row.is_available !== null
+        ? Boolean(row.is_available)
+        : baseInStock;
   const effectiveInStock =
-    hasStockCols && trackStock ? isAvailable && stockQty > 0 : isAvailable && baseInStock;
+    hasStockCols && trackStock
+      ? isAvailable && stockQuantity > 0 && (row.unit_type ? stockQuantity + 1e-9 >= unitValue : true)
+      : isAvailable && baseInStock;
+
+  const foodType = normalizeFoodType(row.food_type, row.dietary);
+  const dietary = foodTypeToDietary(foodType);
 
   return {
     id: String(row.id || ''),
@@ -357,14 +392,18 @@ export function mapProductRow(row: Row): Product {
     name: String(row.name || ''),
     description: String(row.description || ''),
     price: toNum(row.price, 0),
-    unit: String(row.unit || '1 pc'),
+    unit: unitLabel,
     imageUrl: row.image_url ? String(row.image_url) : undefined,
-    dietary:
-      row.dietary === 'veg' || row.dietary === 'non_veg' ? row.dietary : 'na',
+    dietary,
+    foodType,
     inStock: effectiveInStock,
+    isInStock: effectiveInStock,
     isAvailable: effectiveInStock,
     trackStock: hasStockCols ? trackStock : false,
+    unitType,
+    unitValue,
     stockQty: hasStockCols ? stockQty : 0,
+    stockQuantity: hasStockCols ? stockQuantity : 0,
     lowStockThreshold,
     isBestseller: Boolean(row.is_bestseller),
     searchTags: Array.isArray(row.search_tags)
@@ -468,7 +507,9 @@ export function mapOrderRow(row: Row): Order {
       quantity: Math.max(1, Math.floor(toNum(item.quantity, 1))),
       unit: String(item.unit || ''),
       dietary:
-        item.dietary === 'veg' || item.dietary === 'non_veg' ? item.dietary : 'na',
+        item.dietary === 'veg' || item.dietary === 'non_veg' || item.dietary === 'egg'
+          ? item.dietary
+          : 'na',
     })),
     subtotal: toNum(row.subtotal, 0),
     deliveryFee: toNum(row.delivery_fee, 0),
@@ -662,12 +703,17 @@ export function computeSafeOrderTotals(input: SafeOrderInput): SafeOrderTotals {
       throw new Error(`"${product.name}" is currently out of stock.`);
     }
     if (product.trackStock) {
-      const avail = Math.max(0, Math.floor(Number(product.stockQty ?? 0)));
-      if (avail <= 0) {
+      const availUnits = getAvailableSellableUnits(product);
+      if (availUnits <= 0) {
         throw new Error(`"${product.name}" is currently out of stock.`);
       }
-      if (qty > avail) {
-        throw new Error(`Only ${avail} left in stock for "${product.name}".`);
+      if (qty > availUnits) {
+        const unitLabel = product.unitType
+          ? formatStockWithUnit(product.stockQuantity ?? product.stockQty ?? 0, product.unitType)
+          : `${availUnits}`;
+        throw new Error(
+          `Only ${availUnits} available (${unitLabel} in stock) for "${product.name}".`
+        );
       }
     }
     const unitPrice = Math.max(0, product.price);
@@ -977,7 +1023,7 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
     requestedRedeemPoints: input.requestedRedeemPoints,
   });
 
-  const orderCode =
+  let orderCode =
     input.customOrderCode?.trim() || generateOrderCode(shop.slug, input.existingOrderCount);
   const paymentStatus: OrderPaymentStatus =
     input.paymentMethod === 'upi' ? 'pending_verification' : 'cod_pending';
@@ -1056,6 +1102,20 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
     );
   };
 
+  const isOrderCodeCollision = (err: { code?: string; message?: string; details?: string } | null) => {
+    if (!err || err.code !== '23505') return false;
+    return /order_code/i.test(`${err.message || ''} ${err.details || ''}`);
+  };
+
+  let activePayload = extendedOrderPayload;
+
+  const applyOrderCode = (nextCode: string) => {
+    orderCode = nextCode;
+    baseOrderPayload.order_code = nextCode;
+    extendedOrderPayload.order_code = nextCode;
+    activePayload.order_code = nextCode;
+  };
+
   const formatInsertError = (err: { code?: string; message?: string; details?: string; hint?: string } | null) => {
     if (!err) return 'Failed to place order. Please try again.';
     const parts = [err.message || 'Failed to place order.'];
@@ -1064,11 +1124,41 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
     return parts.join(' ');
   };
 
-  let { data: inserted, error: insertError } = await supabase
-    .from('orders')
-    .insert(extendedOrderPayload)
-    .select('*')
-    .single();
+  const MAX_ORDER_CODE_RETRIES = 3;
+  let inserted: unknown = null;
+  let insertError: { code?: string; message?: string; details?: string; hint?: string } | null = null;
+
+  for (let attempt = 0; attempt <= MAX_ORDER_CODE_RETRIES; attempt++) {
+    if (attempt > 0) {
+      const nextCode = generateOrderCode(shop.slug, input.existingOrderCount + attempt);
+      console.warn('[placeOrderInSupabase] order_code collision, retrying with new code:', {
+        previousOrderCode: orderCode,
+        nextOrderCode: nextCode,
+        attempt,
+      });
+      applyOrderCode(nextCode);
+    }
+
+    ({ data: inserted, error: insertError } = await supabase
+      .from('orders')
+      .insert(activePayload)
+      .select('*')
+      .single());
+
+    if (insertError && isMissingOptionalOrderColumnError(insertError) && activePayload !== baseOrderPayload) {
+      activePayload = baseOrderPayload;
+      ({ data: inserted, error: insertError } = await supabase
+        .from('orders')
+        .insert(baseOrderPayload)
+        .select('*')
+        .single());
+    }
+
+    if (isOrderCodeCollision(insertError) && attempt < MAX_ORDER_CODE_RETRIES) {
+      continue;
+    }
+    break;
+  }
 
   if (insertError) {
     console.error('[placeOrderInSupabase] Initial order insert failed:', {
@@ -1104,35 +1194,33 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
     }
   }
 
-  // Fallback 1: retry without optional columns if DB migration hasn't been executed yet
-  let activePayload = extendedOrderPayload;
-  if (insertError && isMissingOptionalOrderColumnError(insertError)) {
-    activePayload = baseOrderPayload;
-    ({ data: inserted, error: insertError } = await supabase
-      .from('orders')
-      .insert(baseOrderPayload)
-      .select('*')
-      .single());
-    if (insertError) {
-      console.error('[placeOrderInSupabase] Retry without optional columns failed:', {
-        code: insertError.code,
-        message: insertError.message,
-        details: insertError.details,
-        hint: insertError.hint,
-      });
-    }
-  }
-
   // Fallback 2: when anon has INSERT permission but not SELECT (RETURNING * triggers 42501),
   // insert using a client-generated UUID without .select('*') so checkout succeeds immediately.
   if (insertError && isSelectRlsBlocked(insertError)) {
-    let blindRes = await supabase
-      .from('orders')
-      .insert({ id: clientOrderId, ...activePayload });
-    if (blindRes.error && isMissingOptionalOrderColumnError(blindRes.error)) {
+    let blindRes: { error: { code?: string; message?: string; details?: string; hint?: string } | null } = {
+      error: null,
+    };
+    for (let attempt = 0; attempt <= MAX_ORDER_CODE_RETRIES; attempt++) {
+      if (attempt > 0) {
+        applyOrderCode(generateOrderCode(shop.slug, input.existingOrderCount + attempt));
+      }
       blindRes = await supabase
         .from('orders')
-        .insert({ id: clientOrderId, ...baseOrderPayload });
+        .insert({ id: clientOrderId, ...activePayload });
+      if (
+        blindRes.error &&
+        isMissingOptionalOrderColumnError(blindRes.error) &&
+        activePayload !== baseOrderPayload
+      ) {
+        activePayload = baseOrderPayload;
+        blindRes = await supabase
+          .from('orders')
+          .insert({ id: clientOrderId, ...baseOrderPayload });
+      }
+      if (isOrderCodeCollision(blindRes.error) && attempt < MAX_ORDER_CODE_RETRIES) {
+        continue;
+      }
+      break;
     }
     if (!blindRes.error) {
       invalidateCachePrefix('stores:');
@@ -1175,6 +1263,7 @@ export async function placeOrderInSupabase(input: PlaceOrderApiInput): Promise<O
       message: blindRes.error.message,
       details: blindRes.error.details,
       hint: blindRes.error.hint,
+      orderCode,
     });
     insertError = blindRes.error;
   }
@@ -1261,9 +1350,25 @@ export async function fetchOwnerShopData(shopId: string): Promise<{
 export async function createProductInSupabase(product: Product): Promise<Product> {
   if (!isSupabaseConfigured || !supabase) return product;
   const trackStock = Boolean(product.trackStock);
-  const stockQty = Math.max(0, Math.floor(Number(product.stockQty ?? 0)));
-  const lowStockThreshold = Math.max(0, Math.floor(Number(product.lowStockThreshold ?? 5)));
-  const effectiveAvailable = trackStock ? stockQty > 0 && product.inStock : product.inStock;
+  const inferred = inferUnitFromLabel(product.unit);
+  const unitType = normalizeUnitType(product.unitType, product.unit);
+  const unitValue =
+    typeof product.unitValue === 'number' && Number.isFinite(product.unitValue) && product.unitValue > 0
+      ? roundStockNumber(product.unitValue)
+      : inferred.unitValue;
+  const stockQuantity = Math.max(
+    0,
+    roundStockNumber(
+      typeof product.stockQuantity === 'number'
+        ? product.stockQuantity
+        : Number(product.stockQty ?? 0)
+    )
+  );
+  const stockQty = Math.floor(stockQuantity);
+  const lowStockThreshold = Math.max(0, roundStockNumber(Number(product.lowStockThreshold ?? 5)));
+  const effectiveAvailable = trackStock ? stockQuantity > 0 && product.inStock : product.inStock;
+  const foodType = normalizeFoodType(product.foodType, product.dietary);
+  const dietary = foodTypeToDietary(foodType);
 
   const basePayload: Record<string, unknown> = {
     shop_id: product.shopId,
@@ -1273,14 +1378,14 @@ export async function createProductInSupabase(product: Product): Promise<Product
     price: product.price,
     unit: product.unit,
     image_url: product.imageUrl || null,
-    dietary: product.dietary,
+    dietary: dietary === 'egg' ? 'non_veg' : dietary,
     in_stock: effectiveAvailable,
     is_bestseller: Boolean(product.isBestseller),
   };
   if (isUuid(product.id)) basePayload.id = product.id;
 
   const normalizedVariants = product.variants ? normalizeProductVariants(product.variants) : [];
-  const extendedPayload: Record<string, unknown> = {
+  const legacyExtendedPayload: Record<string, unknown> = {
     ...basePayload,
     track_stock: trackStock,
     stock_qty: stockQty,
@@ -1288,14 +1393,30 @@ export async function createProductInSupabase(product: Product): Promise<Product
     is_available: effectiveAvailable,
     variants: normalizedVariants,
   };
+  const fullPayload: Record<string, unknown> = {
+    ...legacyExtendedPayload,
+    dietary,
+    unit_type: unitType,
+    unit_value: unitValue,
+    stock_quantity: stockQuantity,
+    is_in_stock: effectiveAvailable,
+    food_type: foodType,
+  };
 
   let { data, error } = await supabase
     .from('products')
-    .insert(extendedPayload)
+    .insert(fullPayload)
     .select('*')
     .single();
+  if (error && (isMissingOptionalProductColumnError(error) || String(error.message || '').includes('products_dietary_check'))) {
+    ({ data, error } = await supabase
+      .from('products')
+      .insert(legacyExtendedPayload)
+      .select('*')
+      .single());
+  }
   if (error && isMissingOptionalProductColumnError(error)) {
-    const noVariantsPayload = { ...extendedPayload };
+    const noVariantsPayload = { ...legacyExtendedPayload };
     delete noVariantsPayload.variants;
     ({ data, error } = await supabase
       .from('products')
@@ -1319,9 +1440,25 @@ export async function createProductInSupabase(product: Product): Promise<Product
 export async function updateProductInSupabase(product: Product): Promise<Product> {
   if (!isSupabaseConfigured || !supabase) return product;
   const trackStock = Boolean(product.trackStock);
-  const stockQty = Math.max(0, Math.floor(Number(product.stockQty ?? 0)));
-  const lowStockThreshold = Math.max(0, Math.floor(Number(product.lowStockThreshold ?? 5)));
-  const effectiveAvailable = trackStock ? stockQty > 0 && product.inStock : product.inStock;
+  const inferred = inferUnitFromLabel(product.unit);
+  const unitType = normalizeUnitType(product.unitType, product.unit);
+  const unitValue =
+    typeof product.unitValue === 'number' && Number.isFinite(product.unitValue) && product.unitValue > 0
+      ? roundStockNumber(product.unitValue)
+      : inferred.unitValue;
+  const stockQuantity = Math.max(
+    0,
+    roundStockNumber(
+      typeof product.stockQuantity === 'number'
+        ? product.stockQuantity
+        : Number(product.stockQty ?? 0)
+    )
+  );
+  const stockQty = Math.floor(stockQuantity);
+  const lowStockThreshold = Math.max(0, roundStockNumber(Number(product.lowStockThreshold ?? 5)));
+  const effectiveAvailable = trackStock ? stockQuantity > 0 && product.inStock : product.inStock;
+  const foodType = normalizeFoodType(product.foodType, product.dietary);
+  const dietary = foodTypeToDietary(foodType);
 
   const baseUpdate: Record<string, unknown> = {
     category: product.category,
@@ -1330,14 +1467,14 @@ export async function updateProductInSupabase(product: Product): Promise<Product
     price: product.price,
     unit: product.unit,
     image_url: product.imageUrl || null,
-    dietary: product.dietary,
+    dietary: dietary === 'egg' ? 'non_veg' : dietary,
     in_stock: effectiveAvailable,
     is_bestseller: Boolean(product.isBestseller),
     updated_at: new Date().toISOString(),
   };
 
   const normalizedVariants = product.variants ? normalizeProductVariants(product.variants) : [];
-  const extendedUpdate: Record<string, unknown> = {
+  const legacyExtendedUpdate: Record<string, unknown> = {
     ...baseUpdate,
     track_stock: trackStock,
     stock_qty: stockQty,
@@ -1345,15 +1482,32 @@ export async function updateProductInSupabase(product: Product): Promise<Product
     is_available: effectiveAvailable,
     variants: normalizedVariants,
   };
+  const fullUpdate: Record<string, unknown> = {
+    ...legacyExtendedUpdate,
+    dietary,
+    unit_type: unitType,
+    unit_value: unitValue,
+    stock_quantity: stockQuantity,
+    is_in_stock: effectiveAvailable,
+    food_type: foodType,
+  };
 
   let { data, error } = await supabase
     .from('products')
-    .update(extendedUpdate)
+    .update(fullUpdate)
     .eq('id', product.id)
     .select('*')
     .single();
+  if (error && (isMissingOptionalProductColumnError(error) || String(error.message || '').includes('products_dietary_check'))) {
+    ({ data, error } = await supabase
+      .from('products')
+      .update(legacyExtendedUpdate)
+      .eq('id', product.id)
+      .select('*')
+      .single());
+  }
   if (error && isMissingOptionalProductColumnError(error)) {
-    const noVariantsUpdate = { ...extendedUpdate };
+    const noVariantsUpdate = { ...legacyExtendedUpdate };
     delete noVariantsUpdate.variants;
     ({ data, error } = await supabase
       .from('products')
@@ -1383,10 +1537,23 @@ export async function toggleProductStockInSupabase(
   if (!isSupabaseConfigured || !supabase) return null;
   let { data, error } = await supabase
     .from('products')
-    .update({ in_stock: inStock, is_available: inStock, updated_at: new Date().toISOString() })
+    .update({
+      in_stock: inStock,
+      is_available: inStock,
+      is_in_stock: inStock,
+      updated_at: new Date().toISOString(),
+    })
     .eq('id', productId)
     .select('*')
     .single();
+  if (error && isMissingOptionalProductColumnError(error)) {
+    ({ data, error } = await supabase
+      .from('products')
+      .update({ in_stock: inStock, is_available: inStock, updated_at: new Date().toISOString() })
+      .eq('id', productId)
+      .select('*')
+      .single());
+  }
   if (error && isMissingOptionalProductColumnError(error)) {
     ({ data, error } = await supabase
       .from('products')

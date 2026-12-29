@@ -62,6 +62,21 @@ import { DietaryMark, ProductImage } from '../ProductImage';
 import { useToast } from '../Toast';
 import { CameraCaptureModal } from './CameraCaptureModal';
 import { StockHistoryModal } from './StockHistoryModal';
+import type { ProductUnitType } from '../../types';
+import {
+  UNIT_TYPE_OPTIONS,
+  foodTypeToDietary,
+  formatSellingUnitBadge,
+  formatStockNumber,
+  formatStockWithUnit,
+  getProductStockQuantity,
+  getProductUnitType,
+  getProductUnitValue,
+  getUnitTypeMeta,
+  inferUnitFromLabel,
+  normalizeFoodType,
+  roundStockNumber,
+} from '../../utils/unitStock';
 
 interface ProductsTabProps {
   shop: Shop;
@@ -80,6 +95,8 @@ interface ProductFormState {
   description: string;
   price: string;
   unit: string;
+  unitType: ProductUnitType;
+  unitValue: string;
   imageUrl: string;
   dietary: DietaryType;
   inStock: boolean;
@@ -182,6 +199,8 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
     description: '',
     price: '',
     unit: shop.businessType === 'restaurant' ? 'Full Plate' : '1 pc',
+    unitType: shop.businessType === 'restaurant' ? 'plate' : 'piece',
+    unitValue: '1',
     imageUrl: '',
     dietary: shop.businessType === 'restaurant' ? 'veg' : 'na',
     inStock: true,
@@ -265,6 +284,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
       setForm((prev) => {
         const nextCat = detectedCat || prev.category;
         const nextUnit = extractedUnit || prev.unit;
+        const inferredUnit = extractedUnit ? inferUnitFromLabel(extractedUnit) : null;
         const nextDietary = detectedDietary || prev.dietary;
         const nextDesc =
           !manualDescRef.current && nextCat
@@ -289,6 +309,12 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
           ...prev,
           category: nextCat,
           unit: nextUnit,
+          ...(inferredUnit
+            ? {
+                unitType: inferredUnit.unitType,
+                unitValue: String(inferredUnit.unitValue),
+              }
+            : {}),
           dietary: nextDietary,
           description: nextDesc,
         };
@@ -368,6 +394,8 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
       description: '',
       price: '',
       unit: shop.businessType === 'restaurant' ? 'Full Plate' : '1 pc',
+      unitType: shop.businessType === 'restaurant' ? 'plate' : 'piece',
+      unitValue: '1',
       imageUrl: '',
       dietary: shop.businessType === 'restaurant' ? 'veg' : 'na',
       inStock: true,
@@ -414,12 +442,14 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
       description: product.description,
       price: String(product.price),
       unit: product.unit,
+      unitType: getProductUnitType(product),
+      unitValue: String(getProductUnitValue(product)),
       imageUrl: product.imageUrl || '',
-      dietary: product.dietary,
+      dietary: foodTypeToDietary(normalizeFoodType(product.foodType, product.dietary)),
       inStock: product.inStock,
       trackStock: Boolean(product.trackStock),
-      stockQty: String(Math.max(0, Math.floor(Number(product.stockQty ?? 0)))),
-      lowStockThreshold: String(Math.max(0, Math.floor(Number(product.lowStockThreshold ?? 5)))),
+      stockQty: String(getProductStockQuantity(product)),
+      lowStockThreshold: String(Math.max(0, roundStockNumber(Number(product.lowStockThreshold ?? 5)))),
       isBestseller: !!product.isBestseller,
       useVariants: existingVariants.length > 0,
       variants: existingVariants,
@@ -773,18 +803,25 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
       : Math.max(0, Number(form.price) || 0);
     if (numericPrice <= 0) return;
 
-    const stockQty = syncedFromVariants
-      ? syncedFromVariants.stockQty
-      : Math.max(0, Math.floor(Number(form.stockQty) || 0));
-    const lowStockThreshold = Math.max(0, Math.floor(Number(form.lowStockThreshold) || 5));
+    const stockQuantity = syncedFromVariants
+      ? roundStockNumber(syncedFromVariants.stockQty)
+      : Math.max(0, roundStockNumber(Number(form.stockQty) || 0));
+    const stockQty = Math.floor(stockQuantity);
+    const lowStockThreshold = Math.max(0, roundStockNumber(Number(form.lowStockThreshold) || 5));
+    const parsedUnitValue = Number(form.unitValue);
+    const unitValue =
+      Number.isFinite(parsedUnitValue) && parsedUnitValue > 0
+        ? roundStockNumber(parsedUnitValue)
+        : 1;
     const effectiveAvailable = syncedFromVariants
       ? syncedFromVariants.inStock && form.inStock
       : form.trackStock
-        ? stockQty > 0 && form.inStock
+        ? stockQuantity > 0 && form.inStock
         : form.inStock;
     const effectiveUnit = syncedFromVariants
       ? syncedFromVariants.unit
-      : form.unit.trim() || '1 pc';
+      : form.unit.trim() || formatSellingUnitBadge(form.unitType, unitValue);
+    const foodType = normalizeFoodType(undefined, form.dietary);
 
     if (form.id) {
       const existing = products.find((p) => p.id === form.id);
@@ -797,12 +834,17 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
         description: form.description.trim(),
         price: numericPrice,
         unit: effectiveUnit,
+        unitType: form.unitType,
+        unitValue,
         imageUrl: form.imageUrl.trim() || undefined,
         dietary: form.dietary,
+        foodType,
         trackStock: form.trackStock,
         stockQty,
+        stockQuantity,
         lowStockThreshold,
         inStock: effectiveAvailable,
+        isInStock: effectiveAvailable,
         isAvailable: effectiveAvailable,
         isBestseller: form.isBestseller,
         variants: normalizedVariants,
@@ -817,12 +859,17 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
         description: form.description.trim(),
         price: numericPrice,
         unit: effectiveUnit,
+        unitType: form.unitType,
+        unitValue,
         imageUrl: form.imageUrl.trim() || undefined,
         dietary: form.dietary,
+        foodType,
         trackStock: form.trackStock,
         stockQty,
+        stockQuantity,
         lowStockThreshold,
         inStock: effectiveAvailable,
+        isInStock: effectiveAvailable,
         isAvailable: effectiveAvailable,
         isBestseller: form.isBestseller,
         variants: normalizedVariants,
@@ -1635,43 +1682,116 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                 </div>
               </div>
 
-              {/* Hybrid Unit Selector (Dropdown + Editable Custom Input) */}
-              <div>
-                <label htmlFor="prod-unit" className="block text-xs font-semibold text-slate-700 mb-1">
-                  {isRestaurant
-                    ? 'Default Serving / Portion (preset or custom)'
-                    : 'Unit / Portion (preset or custom)'}
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <select
-                    aria-label="Unit preset"
-                    value={unitSelectValue}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      manualUnitRef.current = true;
-                      if (val !== 'Custom...') {
-                        setForm((p) => ({ ...p, unit: val }));
-                      }
-                    }}
-                    className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
-                  >
-                    {unitPresets.map((preset) => (
-                      <option key={preset} value={preset}>
+              {/* Unit Type (Dynamic Stock Unit) + Per-Pack Value + Display Label */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2.5">
+                <div className="text-xs font-bold text-slate-800">
+                  {isRestaurant ? 'Measurement Unit & Serving Size' : 'Measurement Unit & Pack Size'}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div>
+                    <label htmlFor="prod-unit-type" className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Unit Type *
+                    </label>
+                    <select
+                      id="prod-unit-type"
+                      value={form.unitType}
+                      onChange={(e) => {
+                        const nextType = e.target.value as ProductUnitType;
+                        const meta = getUnitTypeMeta(nextType);
+                        manualUnitRef.current = true;
+                        setForm((p) => ({
+                          ...p,
+                          unitType: nextType,
+                          unitValue: String(meta.defaultUnitValue),
+                          unit: formatSellingUnitBadge(nextType, meta.defaultUnitValue),
+                        }));
+                      }}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
+                    >
+                      {UNIT_TYPE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="prod-unit-value" className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Per Selling Unit ({getUnitTypeMeta(form.unitType).shortLabel})
+                    </label>
+                    <input
+                      id="prod-unit-value"
+                      type="number"
+                      min={getUnitTypeMeta(form.unitType).allowsDecimals ? '0.05' : '1'}
+                      step={getUnitTypeMeta(form.unitType).allowsDecimals ? '0.05' : '1'}
+                      value={form.unitValue}
+                      onChange={(e) => {
+                        const valStr = e.target.value;
+                        const parsed = Number(valStr);
+                        manualUnitRef.current = true;
+                        setForm((p) => ({
+                          ...p,
+                          unitValue: valStr,
+                          unit:
+                            Number.isFinite(parsed) && parsed > 0
+                              ? formatSellingUnitBadge(p.unitType, parsed)
+                              : p.unit,
+                        }));
+                      }}
+                      placeholder="e.g. 500 or 1"
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm font-mono tabular-nums focus:outline-none focus:border-[#FF6B00]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="prod-unit" className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Display Label
+                    </label>
+                    <input
+                      id="prod-unit"
+                      type="text"
+                      value={form.unit}
+                      placeholder={isRestaurant ? 'e.g. Full Plate' : 'e.g. 500 ml'}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        manualUnitRef.current = true;
+                        const inferred = inferUnitFromLabel(nextVal);
+                        setForm((p) => ({
+                          ...p,
+                          unit: nextVal,
+                          ...(nextVal.trim() ? { unitType: inferred.unitType, unitValue: String(inferred.unitValue) } : {}),
+                        }));
+                      }}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                  {unitPresets
+                    .filter((preset) => preset !== 'Custom...')
+                    .slice(0, 8)
+                    .map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          manualUnitRef.current = true;
+                          const inferred = inferUnitFromLabel(preset);
+                          setForm((p) => ({
+                            ...p,
+                            unit: preset,
+                            unitType: inferred.unitType,
+                            unitValue: String(inferred.unitValue),
+                          }));
+                        }}
+                        className={`rounded-md border px-2 py-0.5 text-[11px] font-medium cursor-pointer transition-colors ${
+                          unitSelectValue === preset
+                            ? 'border-[#FF6B00] bg-[#FFF7ED] text-[#CC5500]'
+                            : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                        }`}
+                      >
                         {preset}
-                      </option>
+                      </button>
                     ))}
-                  </select>
-                  <input
-                    id="prod-unit"
-                    type="text"
-                    value={form.unit}
-                    placeholder={isRestaurant ? 'e.g. Half Plate, Full Plate' : 'e.g. 500 ml, 6 pcs'}
-                    onChange={(e) => {
-                      manualUnitRef.current = true;
-                      setForm((p) => ({ ...p, unit: e.target.value }));
-                    }}
-                    className="rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
-                  />
                 </div>
               </div>
 
@@ -1898,20 +2018,37 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
               {isRestaurant && (
                 <div>
                   <label htmlFor="prod-diet" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Dietary Type (auto-detected from dish name)
+                    Food Type (auto-detected from dish name)
                   </label>
-                  <select
-                    id="prod-diet"
-                    value={form.dietary}
-                    onChange={(e) => {
-                      manualDietaryRef.current = true;
-                      setForm((p) => ({ ...p, dietary: e.target.value as DietaryType }));
-                    }}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#FF6B00]"
-                  >
-                    <option value="veg">Vegetarian</option>
-                    <option value="non_veg">Non-Vegetarian</option>
-                  </select>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: 'veg', label: 'Veg', activeCls: 'border-[#0C831F] bg-emerald-50 text-[#0C831F]' },
+                        { id: 'egg', label: 'Egg', activeCls: 'border-[#B45309] bg-amber-50 text-[#B45309]' },
+                        { id: 'non_veg', label: 'Non-Veg', activeCls: 'border-[#B91C1C] bg-rose-50 text-[#B91C1C]' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = form.dietary === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            manualDietaryRef.current = true;
+                            setForm((p) => ({ ...p, dietary: opt.id }));
+                          }}
+                          className={`inline-flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                            active
+                              ? opt.activeCls
+                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          <DietaryMark dietary={opt.id} size="sm" />
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 
@@ -1945,7 +2082,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
 
               {/* Direct Image URL input moved into the Product Photo card above */}
 
-              {/* Real-Time Stock Tracking */}
+              {/* Real-Time Unit-Based Stock Tracking */}
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-3">
                 <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
                   <input
@@ -1954,40 +2091,69 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                     onChange={(e) => setForm((p) => ({ ...p, trackStock: e.target.checked }))}
                     className="accent-[#0C831F]"
                   />
-                  Track live stock quantity (auto-deduct on orders)
+                  Track live stock quantity (auto-deduct in {getUnitTypeMeta(form.unitType).pluralLabel} on orders)
                 </label>
-                {form.trackStock && (
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label htmlFor="prod-stock-qty" className="block text-[11px] font-semibold text-slate-600 mb-1">
-                        Current Stock Qty
-                      </label>
-                      <input
-                        id="prod-stock-qty"
-                        type="number"
-                        min={0}
-                        value={form.stockQty}
-                        onChange={(e) => setForm((p) => ({ ...p, stockQty: e.target.value }))}
-                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-[#0C831F]"
-                      />
+                {form.trackStock && (() => {
+                  const unitMeta = getUnitTypeMeta(form.unitType);
+                  const qtyNum = Math.max(0, Number(form.stockQty) || 0);
+                  const unitValNum = Math.max(0.001, Number(form.unitValue) || 1);
+                  const sellablePacks = Math.floor((qtyNum + 1e-9) / unitValNum);
+                  return (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label htmlFor="prod-stock-qty" className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            {unitMeta.stockInputLabel}
+                          </label>
+                          <div className="relative">
+                            <input
+                              id="prod-stock-qty"
+                              type="number"
+                              min={0}
+                              step={unitMeta.allowsDecimals ? '0.01' : '1'}
+                              value={form.stockQty}
+                              onChange={(e) => setForm((p) => ({ ...p, stockQty: e.target.value }))}
+                              className="w-full rounded-lg border border-slate-200 bg-white px-3 pr-14 py-1.5 text-sm font-mono tabular-nums focus:outline-none focus:border-[#0C831F]"
+                            />
+                            <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400 pointer-events-none">
+                              {unitMeta.shortLabel}
+                            </span>
+                          </div>
+                        </div>
+                        <div>
+                          <label htmlFor="prod-low-threshold" className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Low Stock Alert At ({unitMeta.pluralLabel})
+                          </label>
+                          <input
+                            id="prod-low-threshold"
+                            type="number"
+                            min={0}
+                            step={unitMeta.allowsDecimals ? '0.1' : '1'}
+                            value={form.lowStockThreshold}
+                            onChange={(e) =>
+                              setForm((p) => ({ ...p, lowStockThreshold: e.target.value }))
+                            }
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-mono tabular-nums focus:outline-none focus:border-amber-500"
+                          />
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-slate-600">
+                        Available:{' '}
+                        <strong className="font-mono text-slate-900">
+                          {formatStockWithUnit(qtyNum, form.unitType)}
+                        </strong>
+                        {unitValNum !== 1 && (
+                          <span>
+                            {' '}
+                            (= <strong className="font-mono">{sellablePacks}</strong> selling{' '}
+                            {sellablePacks === 1 ? 'unit' : 'units'} of{' '}
+                            {formatStockNumber(unitValNum)} {unitMeta.shortLabel})
+                          </span>
+                        )}
+                      </p>
                     </div>
-                    <div>
-                      <label htmlFor="prod-low-threshold" className="block text-[11px] font-semibold text-slate-600 mb-1">
-                        Low Stock Alert At
-                      </label>
-                      <input
-                        id="prod-low-threshold"
-                        type="number"
-                        min={0}
-                        value={form.lowStockThreshold}
-                        onChange={(e) =>
-                          setForm((p) => ({ ...p, lowStockThreshold: e.target.value }))
-                        }
-                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-mono focus:outline-none focus:border-amber-500"
-                      />
-                    </div>
-                  </div>
-                )}
+                  );
+                })()}
               </div>
 
               <div className="flex items-center gap-5 pt-1">
@@ -2063,16 +2229,23 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
             </div>
             <p className="text-xs text-slate-600">
               <strong>{bulkModal.product.name}</strong> · Current stock:{' '}
-              <span className="font-mono font-bold">{bulkModal.product.stockQty ?? 0}</span>
+              <span className="font-mono font-bold">
+                {formatStockWithUnit(
+                  getProductStockQuantity(bulkModal.product),
+                  getProductUnitType(bulkModal.product)
+                )}
+              </span>
             </p>
             <div>
               <label htmlFor="bulk-qty" className="block text-xs font-semibold text-slate-700 mb-1">
-                Quantity {bulkModal.mode === 'offline_sale' ? 'sold offline' : 'to add'}
+                Quantity {bulkModal.mode === 'offline_sale' ? 'sold offline' : 'to add'} (
+                {getUnitTypeMeta(getProductUnitType(bulkModal.product)).pluralLabel})
               </label>
               <input
                 id="bulk-qty"
                 type="number"
-                min={1}
+                min={getUnitTypeMeta(getProductUnitType(bulkModal.product)).allowsDecimals ? '0.1' : '1'}
+                step={getUnitTypeMeta(getProductUnitType(bulkModal.product)).allowsDecimals ? '0.1' : '1'}
                 value={bulkModal.qty}
                 onChange={(e) => setBulkModal((m) => (m ? { ...m, qty: e.target.value } : null))}
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono focus:outline-none focus:border-[#FF6B00]"
@@ -2088,7 +2261,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                 value={bulkModal.note}
                 placeholder={
                   bulkModal.mode === 'offline_sale'
-                    ? 'e.g. Sold 5 walk-in morning batch'
+                    ? 'e.g. Sold morning batch walk-in'
                     : 'e.g. Fresh distributor delivery'
                 }
                 onChange={(e) => setBulkModal((m) => (m ? { ...m, note: e.target.value } : null))}
@@ -2106,7 +2279,11 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
               <button
                 type="button"
                 onClick={async () => {
-                  const n = Math.max(1, Math.floor(Number(bulkModal.qty) || 0));
+                  const unitType = getProductUnitType(bulkModal.product);
+                  const rawNum = Number(bulkModal.qty) || 0;
+                  const n = getUnitTypeMeta(unitType).allowsDecimals
+                    ? Math.max(0.01, roundStockNumber(rawNum))
+                    : Math.max(1, Math.floor(rawNum));
                   const delta = bulkModal.mode === 'offline_sale' ? -n : n;
                   const target = bulkModal;
                   setBulkModal(null);
@@ -2114,7 +2291,10 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                     target.product,
                     delta,
                     target.mode,
-                    target.note || (target.mode === 'offline_sale' ? `Sold ${n} offline` : `Restocked +${n}`)
+                    target.note ||
+                      (target.mode === 'offline_sale'
+                        ? `Sold ${formatStockWithUnit(n, unitType)} offline`
+                        : `Restocked +${formatStockWithUnit(n, unitType)}`)
                   );
                 }}
                 className={`rounded-lg px-4 py-1.5 text-xs font-semibold text-white cursor-pointer ${

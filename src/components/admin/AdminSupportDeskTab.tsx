@@ -23,6 +23,7 @@ import {
   SUPPORT_TICKET_STATUSES,
   type SupportDeskFilter,
 } from '../../utils/support';
+import { AdminDeletionRequestsSection } from './AdminDeletionRequestsSection';
 
 interface AdminSupportDeskTabProps {
   shops: Shop[];
@@ -458,6 +459,9 @@ export const AdminSupportDeskTab: React.FC<AdminSupportDeskTabProps> = ({
           </div>
         </>
       )}
+
+      {/* DPDP Data Deletion Requests Queue */}
+      <AdminDeletionRequestsSection />
     </div>
   );
 };

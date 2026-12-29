@@ -73,6 +73,8 @@ import {
   generateIdempotencyKey,
   orderSubmissionQueue,
 } from '../utils/orderQueue';
+import { formatStockWithUnit, getAvailableSellableUnits, getProductStockQuantity, getProductUnitType } from '../utils/unitStock';
+import { RestaurantMenuView } from './RestaurantMenuView';
 import {
   buildStoreUpiUri,
   groupCartByStore,
@@ -1036,7 +1038,23 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
       : product.inStock;
     if (!available || !targetOpen) return;
 
+    const availUnits = chosenVariant
+      ? product.trackStock && typeof chosenVariant.stockQty === 'number'
+        ? Math.max(0, Math.floor(chosenVariant.stockQty))
+        : Number.POSITIVE_INFINITY
+      : getAvailableSellableUnits(product);
+
     const lineKey = getCartItemKey(product.id, chosenVariant?.id);
+    const existingLine = cart.find((i) => getCartItemKey(i) === lineKey);
+    if (product.trackStock && Number.isFinite(availUnits) && (existingLine?.quantity || 0) >= availUnits) {
+      const unitInfo = product.unitType
+        ? ` (${formatStockWithUnit(getProductStockQuantity(product), getProductUnitType(product))} available)`
+        : '';
+      setNearbyAddedNotice(`Max stock reached for ${product.name}${unitInfo}`);
+      window.setTimeout(() => setNearbyAddedNotice(''), 2600);
+      return;
+    }
+
     setIdempotencyKey(generateIdempotencyKey());
     setCart((prev) => {
       const existing = prev.find((i) => getCartItemKey(i) === lineKey);
@@ -1074,6 +1092,23 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
 
   const updateQty = (productId: string, delta: number, variantId?: string) => {
     const key = getCartItemKey(productId, variantId);
+    if (delta > 0) {
+      const line = cart.find((i) => getCartItemKey(i) === key);
+      const prod = products.find((p) => p.id === productId) || allProducts.find((p) => p.id === productId);
+      if (prod && prod.trackStock) {
+        const chosenVariant = variantId ? findProductVariant(prod, variantId) : null;
+        const maxUnits = chosenVariant
+          ? typeof chosenVariant.stockQty === 'number'
+            ? Math.max(0, Math.floor(chosenVariant.stockQty))
+            : Number.POSITIVE_INFINITY
+          : getAvailableSellableUnits(prod);
+        if (Number.isFinite(maxUnits) && (line?.quantity || 0) + delta > maxUnits) {
+          setNearbyAddedNotice(`Only ${maxUnits} available for ${prod.name}`);
+          window.setTimeout(() => setNearbyAddedNotice(''), 2400);
+          return;
+        }
+      }
+    }
     setCart((prev) =>
       prev
         .map((i) => (getCartItemKey(i) === key ? { ...i, quantity: i.quantity + delta } : i))
@@ -1955,6 +1990,58 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
           </div>
         )}
 
+        {/* Zomato / Swiggy Style Menu for Restaurants, Standard Grid/List for Retail */}
+        {shop.businessType === 'restaurant' ? (
+          <section id="storefront-catalog">
+            <RestaurantMenuView
+              shopName={shop.name}
+              products={products}
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              primaryColor={theme.primaryColor}
+              isStoreOpen={openStatus.isOpenNow}
+              highlightedProductId={highlightedProductId}
+              getActiveVariant={getActiveVariant}
+              onSelectVariant={(productId, variantId) =>
+                setSelectedVariantByProduct((prev) => ({ ...prev, [productId]: variantId }))
+              }
+              getQty={getQty}
+              onAdd={(product, variantId) => addToCart(product, variantId)}
+              onUpdateQty={updateQty}
+              initialCategory={initialCategory}
+              renderOutOfStockExtra={
+                allShops.length > 1
+                  ? (product) => (
+                      <NearbyAlternativesBox
+                        targetProduct={product}
+                        currentShopId={shop.id}
+                        allShops={allShops}
+                        allProducts={allProducts}
+                        customerLocation={customerLocation}
+                        onAddNearby={(s, p) => addItemFromShop(s, p, true)}
+                        onNavigate={onNavigate}
+                        compact
+                      />
+                    )
+                  : undefined
+              }
+              emptyStateExtra={
+                debouncedSearchQuery.trim() && allShops.length > 1 ? (
+                  <NearbyAlternativesBox
+                    searchQuery={debouncedSearchQuery}
+                    currentShopId={shop.id}
+                    allShops={allShops}
+                    allProducts={allProducts}
+                    customerLocation={customerLocation}
+                    onAddNearby={(s, p) => addItemFromShop(s, p, true)}
+                    onNavigate={onNavigate}
+                  />
+                ) : null
+              }
+            />
+          </section>
+        ) : (
+        <>
         {/* Search & Category Controls */}
         <section className="space-y-3">
           <div className="flex flex-col sm:flex-row gap-3">
@@ -1970,34 +2057,6 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                 className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-400"
               />
             </div>
-
-            {shop.businessType === 'restaurant' && (
-              <div className="inline-flex items-center p-1 bg-white border border-slate-200 rounded-xl shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setVegOnly(false)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                    !vegOnly
-                      ? 'bg-[#111827] text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  All
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setVegOnly(true)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                    vegOnly
-                      ? 'bg-[#ECFDF5] text-[#0C831F]'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <DietaryMark dietary="veg" />
-                  Veg Only
-                </button>
-              </div>
-            )}
           </div>
 
           <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1" role="tablist" aria-label="Product categories">
@@ -2395,6 +2454,8 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
             />
           )}
         </section>
+        </>
+        )}
 
         {/* Store Footer Info */}
         <footer className="pt-6 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500">

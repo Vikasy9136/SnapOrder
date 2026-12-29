@@ -74,20 +74,52 @@ export const ProductImage: React.FC<ProductImageProps> = ({
   );
 };
 
-export const DietaryMark: React.FC<{ dietary: DietaryType }> = ({ dietary }) => {
-  if (dietary === 'na') return null;
-  const isVeg = dietary === 'veg';
+export const DietaryMark: React.FC<{
+  dietary: DietaryType | 'none';
+  size?: 'sm' | 'md';
+}> = ({ dietary, size = 'sm' }) => {
+  if (dietary === 'na' || dietary === 'none') return null;
+  const boxClass = size === 'md' ? 'w-4 h-4' : 'w-3.5 h-3.5';
+  const dotClass = size === 'md' ? 'w-2 h-2' : 'w-1.5 h-1.5';
+
+  if (dietary === 'egg') {
+    return (
+      <span
+        className={`inline-flex items-center justify-center ${boxClass} rounded-[3px] border-[1.5px] border-[#B45309] bg-white shrink-0`}
+        title="Contains Egg"
+        aria-label="Contains Egg"
+      >
+        <span className={`${dotClass} rounded-full bg-[#B45309]`} />
+      </span>
+    );
+  }
+
+  if (dietary === 'non_veg') {
+    return (
+      <span
+        className={`inline-flex items-center justify-center ${boxClass} rounded-[3px] border-[1.5px] border-[#B91C1C] bg-white shrink-0`}
+        title="Non-Vegetarian"
+        aria-label="Non-Vegetarian"
+      >
+        <svg
+          viewBox="0 0 10 10"
+          className={size === 'md' ? 'w-2.5 h-2.5 text-[#B91C1C]' : 'w-2 h-2 text-[#B91C1C]'}
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          <path d="M5 1.2L9 8.6H1L5 1.2Z" />
+        </svg>
+      </span>
+    );
+  }
+
   return (
     <span
-      className={`inline-flex items-center justify-center w-4 h-4 rounded-[3px] border shrink-0 ${
-        isVeg ? 'border-[#0C831F]' : 'border-[#B91C1C]'
-      }`}
-      title={isVeg ? 'Vegetarian' : 'Non-Vegetarian'}
-      aria-label={isVeg ? 'Vegetarian' : 'Non-Vegetarian'}
+      className={`inline-flex items-center justify-center ${boxClass} rounded-[3px] border-[1.5px] border-[#0C831F] bg-white shrink-0`}
+      title="Vegetarian"
+      aria-label="Vegetarian"
     >
-      <span
-        className={`w-2 h-2 rounded-full ${isVeg ? 'bg-[#0C831F]' : 'bg-[#B91C1C]'}`}
-      />
+      <span className={`${dotClass} rounded-full bg-[#0C831F]`} />
     </span>
   );
 };

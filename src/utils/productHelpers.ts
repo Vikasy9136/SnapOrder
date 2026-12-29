@@ -1,4 +1,5 @@
 import type { BusinessType, Product } from '../types';
+import { formatStockWithUnit, getProductStockQuantity, roundStockNumber } from './unitStock';
 
 export const GROCERY_CATEGORIES = [
   'Dairy & Milk',
@@ -68,19 +69,22 @@ export function getUnitPresetsForBusinessType(businessType?: BusinessType): read
   return businessType === 'restaurant' ? RESTAURANT_UNIT_PRESETS : UNIT_PRESETS;
 }
 
-const NON_VEG_KEYWORDS =
-  /\b(chicken|mutton|egg|eggs|anda|omelette|omelet|fish|prawn|prawns|shrimp|keema|lamb|meat|beef|pork|crab|lobster|tandoori chicken|butter chicken|chicken tikka|chicken biryani|mutton biryani|egg roll|egg curry|chicken lollipop|wings|murgh|gosht|macchi|machli)\b/i;
+const MEAT_NON_VEG_KEYWORDS =
+  /\b(chicken|mutton|fish|prawn|prawns|shrimp|keema|lamb|meat|beef|pork|crab|lobster|tandoori chicken|butter chicken|chicken tikka|chicken biryani|mutton biryani|chicken lollipop|wings|murgh|gosht|macchi|machli)\b/i;
+
+const EGG_KEYWORDS = /\b(egg|eggs|anda|omelette|omelet|bhurji)\b/i;
 
 const EXPLICIT_VEG_KEYWORDS = /\b(veg|vegetarian|paneer|soya|mock|plant)\b/i;
 
 /**
  * Infers dietary type for restaurant dishes from dish name while respecting explicit veg terms.
- * Strictly returns 'veg' | 'non_veg' to match the DietaryType database constraint.
+ * Returns 'veg' | 'non_veg' | 'egg' to match FoodType and DietaryType constraints.
  */
-export function detectDietaryType(name: string): 'veg' | 'non_veg' {
+export function detectDietaryType(name: string): 'veg' | 'non_veg' | 'egg' {
   const clean = String(name || '').trim();
   if (!clean) return 'veg';
-  if (NON_VEG_KEYWORDS.test(clean)) return 'non_veg';
+  if (MEAT_NON_VEG_KEYWORDS.test(clean)) return 'non_veg';
+  if (EGG_KEYWORDS.test(clean)) return 'egg';
   if (EXPLICIT_VEG_KEYWORDS.test(clean)) return 'veg';
   return 'veg';
 }
@@ -285,11 +289,20 @@ export function getStockStatus(product: Product): {
   threshold: number;
   label: string;
 } {
-  const threshold = Math.max(0, Number(product.lowStockThreshold ?? 5));
+  const threshold = Math.max(0, roundStockNumber(Number(product.lowStockThreshold ?? 5)));
   const tracked = Boolean(product.trackStock);
-  const qty = Math.max(0, Math.floor(Number(product.stockQty ?? 0)));
+  const qty = getProductStockQuantity(product);
+  const unitVal =
+    typeof product.unitValue === 'number' && Number.isFinite(product.unitValue) && product.unitValue > 0
+      ? product.unitValue
+      : 1;
+  const formattedQty = product.unitType ? formatStockWithUnit(qty, product.unitType) : String(qty);
   const available =
-    typeof product.isAvailable === 'boolean' ? product.isAvailable : product.inStock;
+    typeof product.isInStock === 'boolean'
+      ? product.isInStock
+      : typeof product.isAvailable === 'boolean'
+        ? product.isAvailable
+        : product.inStock;
 
   if (!tracked) {
     return {
@@ -300,12 +313,12 @@ export function getStockStatus(product: Product): {
     };
   }
 
-  if (qty <= 0 || !available) {
+  if (qty <= 0 || !available || (product.unitType && qty + 1e-9 < unitVal)) {
     return {
       kind: 'out_of_stock',
-      qty: 0,
+      qty: qty <= 0 ? 0 : qty,
       threshold,
-      label: 'Out of Stock (0)',
+      label: qty <= 0 ? 'Out of Stock (0)' : `Out of Stock (${formattedQty})`,
     };
   }
 
@@ -314,7 +327,7 @@ export function getStockStatus(product: Product): {
       kind: 'low_stock',
       qty,
       threshold,
-      label: `Low Stock: ${qty} left`,
+      label: `Low Stock: ${formattedQty} left`,
     };
   }
 
@@ -322,7 +335,7 @@ export function getStockStatus(product: Product): {
     kind: 'in_stock',
     qty,
     threshold,
-    label: `In Stock: ${qty}`,
+    label: `In Stock: ${formattedQty}`,
   };
 }
 

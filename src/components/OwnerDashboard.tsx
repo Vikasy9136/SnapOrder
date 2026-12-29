@@ -4,6 +4,7 @@ import { StoreAvatar } from './StoreAvatar';
 import {
   ArrowLeft,
   BarChart3,
+  Boxes,
   ClipboardList,
   CreditCard,
   ExternalLink,
@@ -82,6 +83,7 @@ import {
 } from './dashboard/OperationsTabs';
 import { OrdersBoardTab } from './dashboard/OrdersBoardTab';
 import { ProductsTab } from './dashboard/ProductsTab';
+import { StockAnalyticsTab } from './dashboard/StockAnalyticsTab';
 import { ImprovementNoticeBanner, ReviewsTab } from './dashboard/ReviewsTab';
 import { StaffManagementTab } from './dashboard/StaffManagementTab';
 import { SubscriptionTab } from './dashboard/SubscriptionTab';
@@ -150,6 +152,7 @@ const NAV_ITEMS: { id: DashboardTab; label: string; Icon: React.ElementType }[] 
   { id: 'orders', label: 'Orders', Icon: ClipboardList },
   { id: 'analytics', label: 'Analytics', Icon: BarChart3 },
   { id: 'products', label: 'Catalog', Icon: Package },
+  { id: 'stock', label: 'Stock & Analytics', Icon: Boxes },
   { id: 'staff', label: 'Staff & Roles', Icon: Users },
   { id: 'reviews', label: 'Ratings & Reviews', Icon: Star },
   { id: 'delivery', label: 'Delivery', Icon: Truck },
@@ -584,6 +587,17 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
               <span className="hidden sm:inline">View Live Store</span>
               <span className="sm:hidden">Store</span>
             </button>
+            {currentUser && (
+              <button
+                type="button"
+                onClick={onSignOut}
+                aria-label="Logout"
+                className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 hover:bg-red-100 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold text-red-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Logout</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -845,6 +859,14 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
               onUpdateProduct={onUpdateProduct}
               onSyncProduct={onSyncProduct}
               onDeleteProduct={onDeleteProduct}
+            />
+          )}
+          {activeTab === 'stock' && (
+            <StockAnalyticsTab
+              shop={activeShop}
+              products={products}
+              onUpdateProduct={onUpdateProduct}
+              onSyncProduct={onSyncProduct}
             />
           )}
           {activeTab === 'staff' && (

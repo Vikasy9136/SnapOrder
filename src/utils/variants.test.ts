@@ -119,10 +119,10 @@ test('business-type presets prioritize restaurant portions first for restaurants
   assert.equal(retailUnits[0], '1 pc');
 });
 
-test('detectDietaryType identifies non-veg dishes and keeps veg/paneer dishes veg', () => {
+test('detectDietaryType identifies non-veg, egg, and veg dishes accurately', () => {
   assert.equal(detectDietaryType('Chicken Biryani'), 'non_veg');
   assert.equal(detectDietaryType('Butter Chicken'), 'non_veg');
-  assert.equal(detectDietaryType('Egg Roll'), 'non_veg');
+  assert.equal(detectDietaryType('Egg Roll'), 'egg');
   assert.equal(detectDietaryType('Mutton Keema'), 'non_veg');
   assert.equal(detectDietaryType('Paneer Butter Masala'), 'veg');
   assert.equal(detectDietaryType('Veg Biryani'), 'veg');

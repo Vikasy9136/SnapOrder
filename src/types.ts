@@ -1,7 +1,18 @@
 export type BusinessType = 'retail' | 'restaurant';
 export type SubscriptionPlan = 'trial' | 'monthly' | 'yearly';
 export type ShopStatus = 'active' | 'paused';
-export type DietaryType = 'veg' | 'non_veg' | 'na';
+export type DietaryType = 'veg' | 'non_veg' | 'egg' | 'na';
+export type FoodType = 'veg' | 'non_veg' | 'egg' | 'none';
+export type ProductUnitType =
+  | 'kg'
+  | 'g'
+  | 'litre'
+  | 'ml'
+  | 'pack'
+  | 'piece'
+  | 'dozen'
+  | 'plate'
+  | 'box';
 export type FulfillmentType = 'home_delivery' | 'self_pickup' | 'dine_in';
 export type PaymentMethod = 'cod' | 'upi';
 export type OrderPaymentStatus =
@@ -354,10 +365,15 @@ export interface Product {
   unit: string;
   imageUrl?: string;
   dietary: DietaryType;
+  foodType?: FoodType;
   inStock: boolean;
+  isInStock?: boolean;
   isAvailable?: boolean;
   trackStock?: boolean;
+  unitType?: ProductUnitType;
+  unitValue?: number;
   stockQty?: number;
+  stockQuantity?: number;
   lowStockThreshold?: number;
   isBestseller?: boolean;
   searchTags?: string[];
@@ -720,6 +736,7 @@ export type DashboardTab =
   | 'orders'
   | 'analytics'
   | 'products'
+  | 'stock'
   | 'staff'
   | 'reviews'
   | 'delivery'

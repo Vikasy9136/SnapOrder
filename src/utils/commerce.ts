@@ -654,6 +654,27 @@ export function buildOfferWhatsAppMessage(
     .replaceAll('{LINK}', storeUrl);
 }
 
+const ORDER_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+function randomOrderCodeSuffix(length = 4): string {
+  const chars: string[] = [];
+  if (
+    typeof globalThis.crypto !== 'undefined' &&
+    typeof globalThis.crypto.getRandomValues === 'function'
+  ) {
+    const bytes = new Uint8Array(length);
+    globalThis.crypto.getRandomValues(bytes);
+    for (let i = 0; i < length; i++) {
+      chars.push(ORDER_CODE_ALPHABET[bytes[i] % ORDER_CODE_ALPHABET.length]);
+    }
+    return chars.join('');
+  }
+  for (let i = 0; i < length; i++) {
+    chars.push(ORDER_CODE_ALPHABET[Math.floor(Math.random() * ORDER_CODE_ALPHABET.length)]);
+  }
+  return chars.join('');
+}
+
 export function generateOrderCode(shopSlug: string, existingCount: number): string {
   const prefix = shopSlug
     .split('-')
@@ -661,7 +682,8 @@ export function generateOrderCode(shopSlug: string, existingCount: number): stri
     .join('')
     .toUpperCase()
     .slice(0, 3) || 'SO';
-  return `${prefix}-${1001 + existingCount}`;
+  const safeCount = Number.isFinite(existingCount) ? Math.max(0, Math.floor(existingCount)) : 0;
+  return `${prefix}-${1001 + safeCount}-${randomOrderCodeSuffix(4)}`;
 }
 
 export function computeDailySalesSeries(

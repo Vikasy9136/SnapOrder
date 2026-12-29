@@ -50,6 +50,10 @@ function isMissingStockSchemaError(error: { code?: string; message?: string } | 
   );
 }
 
+function round3(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}
+
 export async function adjustProductStockInSupabase(params: {
   product: Product;
   changeQty: number;
@@ -57,14 +61,24 @@ export async function adjustProductStockInSupabase(params: {
   note?: string;
 }): Promise<{ product: Product; log: StockLog; syncedToDb: boolean }> {
   const { product, changeQty, reason, note } = params;
-  const currentQty = Math.max(0, Math.floor(Number(product.stockQty ?? 0)));
-  const newQty = Math.max(0, currentQty + Math.floor(changeQty));
+  const currentQty = Math.max(
+    0,
+    round3(
+      typeof product.stockQuantity === 'number'
+        ? product.stockQuantity
+        : Number(product.stockQty ?? 0)
+    )
+  );
+  const delta = round3(Number(changeQty) || 0);
+  const newQty = Math.max(0, round3(currentQty + delta));
   const trackStock = product.trackStock !== false;
   const newAvailable = trackStock
-    ? newQty === 0
+    ? newQty <= 0
       ? false
-      : changeQty > 0 && newQty > 0
+      : delta > 0 && newQty > 0
       ? true
+      : typeof product.isInStock === 'boolean'
+      ? product.isInStock
       : typeof product.isAvailable === 'boolean'
       ? product.isAvailable
       : product.inStock
@@ -73,7 +87,9 @@ export async function adjustProductStockInSupabase(params: {
   const optimisticProduct: Product = {
     ...product,
     trackStock,
-    stockQty: newQty,
+    stockQuantity: newQty,
+    stockQty: Math.floor(newQty),
+    isInStock: newAvailable,
     isAvailable: newAvailable,
     inStock: newAvailable,
   };
@@ -83,7 +99,7 @@ export async function adjustProductStockInSupabase(params: {
     storeId: product.shopId,
     productId: product.id,
     productName: product.name,
-    changeQty: Math.floor(changeQty),
+    changeQty: delta,
     reason,
     note: note?.trim() || undefined,
     createdAt: new Date().toISOString(),
@@ -97,17 +113,22 @@ export async function adjustProductStockInSupabase(params: {
   try {
     const { data, error } = await supabase.rpc('adjust_product_stock', {
       p_product_id: product.id,
-      p_change_qty: Math.floor(changeQty),
+      p_change_qty: delta,
       p_reason: reason,
       p_note: note?.trim() || null,
     });
 
     if (error) {
       if (isMissingStockSchemaError(error)) {
-        // Fallback: keep basic in_stock toggle working before migration is run
+        // Fallback: keep direct column update working before migration is run
         await supabase
           .from('products')
-          .update({ in_stock: newAvailable, updated_at: new Date().toISOString() })
+          .update({
+            stock_qty: Math.floor(newQty),
+            in_stock: newAvailable,
+            is_available: newAvailable,
+            updated_at: new Date().toISOString(),
+          })
           .eq('id', product.id);
         appendLocalLog(localLog);
         invalidateCachePrefix('stores:');
@@ -125,6 +146,102 @@ export async function adjustProductStockInSupabase(params: {
     if (err instanceof Error) throw err;
     throw new Error('Could not update stock quantity.');
   }
+}
+
+export async function setProductExactStockInSupabase(params: {
+  product: Product;
+  exactQty: number;
+  note?: string;
+}): Promise<{ product: Product; syncedToDb: boolean }> {
+  const { product, exactQty, note } = params;
+  const targetQty = Math.max(0, round3(Number(exactQty) || 0));
+  const currentQty = Math.max(
+    0,
+    round3(
+      typeof product.stockQuantity === 'number'
+        ? product.stockQuantity
+        : Number(product.stockQty ?? 0)
+    )
+  );
+  const delta = round3(targetQty - currentQty);
+  const newAvailable = targetQty > 0;
+
+  const optimisticProduct: Product = {
+    ...product,
+    trackStock: true,
+    stockQuantity: targetQty,
+    stockQty: Math.floor(targetQty),
+    isInStock: newAvailable,
+    isAvailable: newAvailable,
+    inStock: newAvailable,
+  };
+
+  const localLog: StockLog = {
+    id: `sl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    storeId: product.shopId,
+    productId: product.id,
+    productName: product.name,
+    changeQty: delta,
+    reason: 'manual_adjustment',
+    note: note?.trim() || `Set exact stock to ${targetQty}`,
+    createdAt: new Date().toISOString(),
+  };
+
+  if (!isSupabaseConfigured || !supabase || !isUuid(product.id)) {
+    appendLocalLog(localLog);
+    return { product: optimisticProduct, syncedToDb: false };
+  }
+
+  const { data, error } = await supabase.rpc('set_product_exact_stock', {
+    p_product_id: product.id,
+    p_exact_qty: targetQty,
+    p_note: note?.trim() || null,
+  });
+
+  if (error) {
+    if (isMissingStockSchemaError(error) || String(error.message || '').includes('set_product_exact_stock')) {
+      const updatePayload: Record<string, unknown> = {
+        track_stock: true,
+        stock_quantity: targetQty,
+        stock_qty: Math.floor(targetQty),
+        is_in_stock: newAvailable,
+        is_available: newAvailable,
+        in_stock: newAvailable,
+        updated_at: new Date().toISOString(),
+      };
+      let res = await supabase.from('products').update(updatePayload).eq('id', product.id).select('*').single();
+      if (res.error) {
+        // Retry with legacy columns only
+        res = await supabase
+          .from('products')
+          .update({
+            track_stock: true,
+            stock_qty: Math.floor(targetQty),
+            is_available: newAvailable,
+            in_stock: newAvailable,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', product.id)
+          .select('*')
+          .single();
+      }
+      appendLocalLog(localLog);
+      invalidateCachePrefix('stores:');
+      invalidateCachePrefix('menu:');
+      return {
+        product: res.data ? mapProductRow(res.data as Row) : optimisticProduct,
+        syncedToDb: !res.error,
+      };
+    }
+    throw new Error(error.message || 'Could not set exact stock.');
+  }
+
+  invalidateCachePrefix('stores:');
+  invalidateCachePrefix('menu:');
+  return {
+    product: data ? mapProductRow(data as Row) : optimisticProduct,
+    syncedToDb: true,
+  };
 }
 
 /**

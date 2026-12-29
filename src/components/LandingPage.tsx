@@ -557,15 +557,25 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <PWAInstallButton />
             </div>
             {currentUser ? (
+              <div className="hidden sm:flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => handleLaunchStore()}
-                  className="hidden sm:inline-flex items-center gap-1.5 rounded-full btn-brand-orange px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-semibold shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-full btn-brand-orange px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-semibold shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <span>{currentUser.name.split(' ')[0]} · Console</span>
                   <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
-              ) : (
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 hover:bg-red-100 px-3.5 py-2 text-xs font-semibold text-red-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Logout</span>
+                </button>
+              </div>
+            ) : (
                 <>
                   <button
                     type="button"

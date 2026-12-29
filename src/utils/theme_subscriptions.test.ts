@@ -26,6 +26,16 @@ describe('SnapOrder branding & security validation', () => {
     assert.ok(code.startsWith('SO-'), `Expected SO- prefix, got ${code}`);
   });
 
+  it('generates distinct order codes when anonymous shoppers all pass existingCount = 0', () => {
+    const codes = new Set<string>();
+    for (let i = 0; i < 50; i++) {
+      const code = generateOrderCode('deep-dairy-farm', 0);
+      assert.match(code, /^DDF-1001-[2-9A-HJ-NP-Z]{4}$/);
+      codes.add(code);
+    }
+    assert.equal(codes.size, 50);
+  });
+
   it('blocks legal, support, default admin, and secret admin routes in RESERVED_SLUGS', () => {
     assert.ok(RESERVED_SLUGS.includes('refund-policy'));
     assert.ok(RESERVED_SLUGS.includes('contact'));

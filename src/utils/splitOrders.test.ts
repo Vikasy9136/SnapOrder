@@ -4,6 +4,7 @@ import type { Order, Product, Shop } from '../types';
 import {
   buildStoreUpiUri,
   buildSubOrderCode,
+  generateGroupOrderId,
   getOrderStepperIndex,
   groupCartByStore,
   groupOrdersByGroupId,
@@ -107,6 +108,14 @@ test('groups multi-store cart items with separate subtotals and delivery fees', 
 test('builds linked sub-order codes, store-specific UPI URIs, and tracking step indexes', () => {
   assert.equal(buildSubOrderCode('SO-1082', 0), 'SO-1082-A');
   assert.equal(buildSubOrderCode('#SO-1082', 1), 'SO-1082-B');
+
+  const groupIds = new Set<string>();
+  for (let i = 0; i < 30; i++) {
+    const gid = generateGroupOrderId(0, 1700000000000);
+    assert.match(gid, /^SO-\d+-[2-9A-HJ-NP-Z]{4}$/);
+    groupIds.add(gid);
+  }
+  assert.equal(groupIds.size, 30);
 
   const uri = buildStoreUpiUri({ upiId: 'spicehub@ybl', storeName: 'Spice Hub', amount: 290, orderCode: 'SO-1082-B' });
   assert.equal(

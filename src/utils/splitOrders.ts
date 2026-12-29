@@ -110,12 +110,32 @@ export function isCombinedMultiStoreCart(cart: CartItem[]): boolean {
   return unique.size >= 2;
 }
 
+const GROUP_ID_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
 /**
- * Generates a readable group order ID such as "SO-1082".
+ * Generates a readable, collision-resistant group order ID such as "SO-1082-7K4M".
  */
 export function generateGroupOrderId(existingOrderCount: number, nowMs = Date.now()): string {
-  const seq = 1001 + existingOrderCount + (Math.floor(nowMs / 1000) % 900);
-  return `SO-${seq}`;
+  const safeCount = Number.isFinite(existingOrderCount)
+    ? Math.max(0, Math.floor(existingOrderCount))
+    : 0;
+  const seq = 1001 + safeCount + (Math.floor(nowMs / 1000) % 900);
+  let suffix = '';
+  if (
+    typeof globalThis.crypto !== 'undefined' &&
+    typeof globalThis.crypto.getRandomValues === 'function'
+  ) {
+    const bytes = new Uint8Array(4);
+    globalThis.crypto.getRandomValues(bytes);
+    for (let i = 0; i < 4; i++) {
+      suffix += GROUP_ID_ALPHABET[bytes[i] % GROUP_ID_ALPHABET.length];
+    }
+  } else {
+    for (let i = 0; i < 4; i++) {
+      suffix += GROUP_ID_ALPHABET[Math.floor(Math.random() * GROUP_ID_ALPHABET.length)];
+    }
+  }
+  return `SO-${seq}-${suffix}`;
 }
 
 /**

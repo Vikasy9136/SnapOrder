@@ -50,13 +50,30 @@ do $$ begin
     check (food_type is null or food_type in ('veg', 'non_veg', 'egg', 'none'));
 exception when others then null; end $$;
 
--- Allow 'egg' in legacy dietary column too so both columns stay 100% synced
+-- Safely keep legacy dietary column synced whether it is enum dietary_type or text.
+-- NOTE: Using dietary::text in comparisons and checking pg_enum in the trigger avoids
+-- PostgreSQL 22P02 ("invalid input value for enum") and 55P04 (unsafe new enum value
+-- in same transaction) errors in Supabase SQL Editor.
 do $$ begin
-  alter table public.products drop constraint if exists products_dietary_check;
-  alter table public.products
-    add constraint products_dietary_check
-    check (dietary in ('veg', 'non_veg', 'egg', 'na'));
+  if exists (
+    select 1
+    from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'products'
+      and column_name = 'dietary'
+      and data_type = 'text'
+  ) then
+    alter table public.products drop constraint if exists products_dietary_check;
+    alter table public.products
+      add constraint products_dietary_check
+      check (dietary in ('veg', 'non_veg', 'egg', 'na'));
+  end if;
 exception when others then null; end $$;
+
+-- Ensure idempotency flags exist on public.orders (safe if already added earlier)
+alter table public.orders
+  add column if not exists stock_deducted boolean not null default false,
+  add column if not exists stock_restored boolean not null default false;
 
 -- 2. Backfill unit_type, unit_value, stock_quantity, is_in_stock, and food_type cleanly
 --    For legacy products with unit like '500 ml' or '500 g' and stock_qty = 10 packs,
@@ -97,9 +114,9 @@ where is_in_stock is distinct from coalesce(is_available, in_stock, true);
 
 update public.products
 set food_type = case
-  when dietary = 'veg' then 'veg'
-  when dietary = 'non_veg' then 'non_veg'
-  when dietary = 'egg' then 'egg'
+  when dietary::text = 'veg' then 'veg'
+  when dietary::text = 'non_veg' then 'non_veg'
+  when dietary::text = 'egg' then 'egg'
   else 'none'
 end
 where food_type is null;
@@ -152,32 +169,72 @@ begin
     new.is_available := false;
   end if;
 
-  -- Sync food_type & legacy dietary
-  if tg_op = 'UPDATE' then
-    if new.food_type is distinct from old.food_type then
-      new.dietary := case
-        when new.food_type in ('veg', 'non_veg', 'egg') then new.food_type
-        else 'na'
-      end;
-    elsif new.dietary is distinct from old.dietary then
-      new.food_type := case
-        when new.dietary in ('veg', 'non_veg', 'egg') then new.dietary
-        else 'none'
-      end;
+  -- Sync food_type & legacy dietary (safe for both enum dietary_type and text columns)
+  declare
+    v_old_dietary text := null;
+    v_new_dietary text := new.dietary::text;
+    v_dietary_is_enum boolean := false;
+    v_enum_has_egg boolean := false;
+    v_target_dietary text := null;
+  begin
+    select exists (
+      select 1
+      from pg_attribute a
+      join pg_class c on c.oid = a.attrelid
+      join pg_namespace n on n.oid = c.relnamespace
+      join pg_type t on t.oid = a.atttypid
+      where n.nspname = 'public'
+        and c.relname = 'products'
+        and a.attname = 'dietary'
+        and t.typtype = 'e'
+    ) into v_dietary_is_enum;
+
+    if v_dietary_is_enum then
+      select exists (
+        select 1
+        from pg_enum e
+        join pg_type t on t.oid = e.enumtypid
+        join pg_namespace n on n.oid = t.typnamespace
+        where n.nspname = 'public'
+          and t.typname = 'dietary_type'
+          and e.enumlabel = 'egg'
+      ) into v_enum_has_egg;
     end if;
-  else
-    if new.food_type is null then
-      new.food_type := case
-        when new.dietary in ('veg', 'non_veg', 'egg') then new.dietary
-        else 'none'
-      end;
+
+    if tg_op = 'UPDATE' then
+      v_old_dietary := old.dietary::text;
+      if new.food_type is distinct from old.food_type then
+        v_target_dietary := case
+          when new.food_type = 'egg' then (case when (not v_dietary_is_enum) or v_enum_has_egg then 'egg' else 'non_veg' end)
+          when new.food_type in ('veg', 'non_veg') then new.food_type
+          else 'na'
+        end;
+      elsif v_new_dietary is distinct from v_old_dietary then
+        new.food_type := case
+          when v_new_dietary in ('veg', 'non_veg', 'egg') then v_new_dietary
+          else 'none'
+        end;
+      end if;
     else
-      new.dietary := case
-        when new.food_type in ('veg', 'non_veg', 'egg') then new.food_type
-        else 'na'
-      end;
+      if new.food_type is null then
+        new.food_type := case
+          when v_new_dietary in ('veg', 'non_veg', 'egg') then v_new_dietary
+          else 'none'
+        end;
+      else
+        v_target_dietary := case
+          when new.food_type = 'egg' then (case when (not v_dietary_is_enum) or v_enum_has_egg then 'egg' else 'non_veg' end)
+          when new.food_type in ('veg', 'non_veg') then new.food_type
+          else 'na'
+        end;
+      end if;
     end if;
-  end if;
+
+    if v_target_dietary is not null then
+      -- jsonb_populate_record converts text -> dietary_type enum (or text) safely at runtime
+      new := jsonb_populate_record(new, jsonb_build_object('dietary', v_target_dietary));
+    end if;
+  end;
 
   return new;
 end;
@@ -559,12 +616,12 @@ set search_path = public
 as $$
 begin
   if tg_op = 'INSERT' then
-    if new.status <> 'cancelled' and not coalesce(new.stock_deducted, false) then
+    if new.status::text <> 'cancelled' and not coalesce(new.stock_deducted, false) then
       perform public.deduct_order_stock_internal(new.id, false, 'online_order');
     end if;
   elsif tg_op = 'UPDATE' then
-    if old.status <> 'cancelled'
-       and new.status = 'cancelled'
+    if old.status::text <> 'cancelled'
+       and new.status::text = 'cancelled'
        and coalesce(new.stock_deducted, false)
        and not coalesce(new.stock_restored, false)
     then

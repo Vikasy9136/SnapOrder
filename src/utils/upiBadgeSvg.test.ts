@@ -5,7 +5,8 @@ import { buildUpiAcceptanceStripSvg, UPI_BADGE_BRANDS } from './upiBadgeSvg';
 test('buildUpiAcceptanceStripSvg returns self-contained inline SVG with all 5 authentic UPI badges', () => {
   const svg = buildUpiAcceptanceStripSvg();
   assert.match(svg, /^<svg\s+xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
-  assert.match(svg, /ACCEPTED HERE/);
+  assert.match(svg, /PAY AT CHECKOUT VIA/);
+  assert.doesNotMatch(svg, /ACCEPTED HERE/);
   for (const brand of UPI_BADGE_BRANDS) {
     assert.ok(svg.includes(brand === 'GPay' ? 'Pay' : brand), `Expected ${brand} badge in SVG`);
   }

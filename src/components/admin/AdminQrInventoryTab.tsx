@@ -42,6 +42,7 @@ import {
   buildStandeeFooterLines,
   STANDEE_ACTION_BADGE,
   STANDEE_ACTION_TITLE,
+  STANDEE_SCAN_HINT,
   type QrSheetLayout,
   type QrStandeeTheme,
 } from '../../utils/qrStandee';
@@ -192,6 +193,10 @@ const StandeeCardPreview: React.FC<StandeeCardPreviewProps> = ({
           />
           <QRCodeImage value={qrValue} size={qrSize} alt={badgeText} />
         </div>
+
+        <p className="text-[7.5px] font-bold text-slate-600 leading-tight -mt-0.5">
+          {STANDEE_SCAN_HINT}
+        </p>
 
         <span
           className="rounded-full bg-slate-50 border px-3.5 py-0.5 font-mono text-[11px] font-extrabold tracking-wider text-slate-900 max-w-full truncate"

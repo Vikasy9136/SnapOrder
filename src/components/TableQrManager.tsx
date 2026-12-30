@@ -36,7 +36,12 @@ import {
   parseTableLabelsInput,
 } from '../utils/tableQr';
 import { exportTableQrBatchPdf, type QrSheetLayout, type QrStandeeTheme } from '../utils/qrPdfExport';
-import { buildStandeeFooterLines } from '../utils/qrStandee';
+import {
+  buildStandeeFooterLines,
+  STANDEE_ACTION_BADGE,
+  STANDEE_ACTION_TITLE,
+  STANDEE_SCAN_HINT,
+} from '../utils/qrStandee';
 import { QRCodeImage } from './QRCodeCanvas';
 import { UpiPaymentStrip } from './UpiPaymentStrip';
 import { QrScannerModal } from './QrScannerModal';
@@ -536,9 +541,19 @@ export const TableQrManager: React.FC<TableQrManagerProps> = ({
                     TABLE NO.:
                   </div>
                 </div>
-                <div className="text-[10px] font-extrabold text-slate-800">SCAN FOR DINE-IN MENU</div>
+                <div className="flex flex-col items-center gap-0.5">
+                  <div className="text-[10px] font-extrabold text-slate-900 tracking-wide">
+                    {STANDEE_ACTION_TITLE}
+                  </div>
+                  <span className="rounded-full bg-[#0C831F] px-2 py-0.5 text-[6.5px] font-bold text-white leading-none">
+                    {STANDEE_ACTION_BADGE}
+                  </span>
+                </div>
                 <div className="flex justify-center">
                   <QRCodeImage value={buildTableQrRedirectUrl('aB3dEf9G', siteBaseUrl)} size={96} alt="Pre-printed Table QR preview" />
+                </div>
+                <div className="text-[7px] font-bold text-slate-600 leading-tight -mt-1">
+                  {STANDEE_SCAN_HINT}
                 </div>
                 <div className="inline-block rounded-full border border-[#FF6B00] bg-slate-50 px-2.5 py-0.5 font-mono text-[10px] font-bold text-slate-800">
                   aB3dEf9G
@@ -696,9 +711,19 @@ export const TableQrManager: React.FC<TableQrManagerProps> = ({
                       {previewLabels[0] || 'Table 1'}
                     </span>
                   </div>
-                  <div className="text-[10px] font-extrabold text-slate-800">SCAN FOR DINE-IN MENU</div>
+                  <div className="flex flex-col items-center gap-0.5">
+                    <div className="text-[10px] font-extrabold text-slate-900 tracking-wide">
+                      {STANDEE_ACTION_TITLE}
+                    </div>
+                    <span className="rounded-full bg-[#0C831F] px-2 py-0.5 text-[6.5px] font-bold text-white leading-none">
+                      {STANDEE_ACTION_BADGE}
+                    </span>
+                  </div>
                   <div className="flex justify-center">
                     <QRCodeImage value={buildTableQrRedirectUrl('kP9mNx4Q', siteBaseUrl)} size={96} alt="Custom Table QR preview" />
+                  </div>
+                  <div className="text-[7px] font-bold text-slate-600 leading-tight -mt-1">
+                    {STANDEE_SCAN_HINT}
                   </div>
                   <div className="inline-block rounded-full border border-[#FF6B00] bg-slate-50 px-2.5 py-0.5 font-mono text-[10px] font-bold text-slate-800">
                     kP9mNx4Q

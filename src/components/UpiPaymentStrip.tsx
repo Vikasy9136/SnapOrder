@@ -19,14 +19,14 @@ export const UpiPaymentStrip: React.FC<UpiPaymentStripProps> = ({
       className={`w-full rounded-lg border border-slate-200 bg-slate-50/90 ${
         compact ? 'px-1.5 py-1.5' : 'px-2.5 py-2'
       } ${className}`}
-      aria-label="Accepted here: GPay, PhonePe, Paytm, BHIM, UPI"
+      aria-label="Pay at checkout via: GPay, PhonePe, Paytm, BHIM, UPI"
     >
       <div
-        className={`text-center font-extrabold tracking-[0.14em] text-slate-600 uppercase ${
+        className={`text-center font-extrabold tracking-[0.12em] text-slate-600 uppercase ${
           compact ? 'text-[6.5px] pb-1 mb-1 border-b border-slate-200/80' : 'text-[8px] pb-1.5 mb-1.5 border-b border-slate-200'
         }`}
       >
-        Accepted Here
+        Pay at Checkout via
       </div>
       <div className={`flex items-center justify-center flex-wrap ${compact ? 'gap-1' : 'gap-1.5'}`}>
         {/* Google Pay */}

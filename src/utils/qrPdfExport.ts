@@ -14,6 +14,7 @@ import {
   STANDEE_ACCEPTED_PAYMENTS,
   STANDEE_ACTION_BADGE,
   STANDEE_ACTION_TITLE,
+  STANDEE_SCAN_HINT,
   type QrSheetLayout,
   type QrStandeeMode,
   type QrStandeeTheme,
@@ -360,7 +361,7 @@ export async function exportQrBatchPdf(params: ExportQrBatchPdfParams): Promise<
     doc.setTextColor(15, 23, 42);
     doc.text(STANDEE_ACTION_TITLE, cx, actionY, { align: 'center' });
 
-    const subBadgeW = Math.min(grid.cardW - 10 * s, 39 * s);
+    const subBadgeW = Math.min(grid.cardW - 8 * s, 44 * s);
     const subBadgeH = 4.4 * s;
     const subBadgeX = cx - subBadgeW / 2;
     const subBadgeY = actionY + 1.3 * s;
@@ -369,9 +370,9 @@ export async function exportQrBatchPdf(params: ExportQrBatchPdfParams): Promise<
     doc.roundedRect(subBadgeX, subBadgeY, subBadgeW, subBadgeH, subBadgeH / 2, subBadgeH / 2, 'F');
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(3.9 * s);
+    doc.setFontSize(3.6 * s);
     doc.setTextColor(255, 255, 255);
-    doc.text(STANDEE_ACTION_BADGE, cx, subBadgeY + subBadgeH / 2 + 0.65 * s, { align: 'center' });
+    doc.text(STANDEE_ACTION_BADGE, cx, subBadgeY + subBadgeH / 2 + 0.6 * s, { align: 'center' });
 
     // 6) Centered High-Contrast QR Code (900×900 PNG = 300+ DPI equivalent) + sleek corner brackets
     const qrUrl = qrUrlOverride?.trim() || buildQrRedirectUrl(item.code, siteBaseUrl);
@@ -385,19 +386,20 @@ export async function exportQrBatchPdf(params: ExportQrBatchPdfParams): Promise<
       },
     });
 
-    const footerBlockH = (footerLines.phoneLine ? 7.6 : 5.4) * s;
+    const footerBlockH = (footerLines.phoneLine ? 7.4 : 5.2) * s;
     const stripW = grid.cardW - 6.0 * s;
     const stripH = stripW * (108 / 600);
-    const stripY = y + grid.cardH - footerBlockH - stripH - 1.4 * s;
-    const pillH = 6.0 * s;
-    const pillY = stripY - pillH - 2.2 * s;
-    const qrTopSpace = subBadgeY + subBadgeH + 2.4 * s;
-    const availQrH = Math.max(15, pillY - qrTopSpace - 2.2 * s);
-    const maxQrSize = Math.min(grid.cardW - 14 * s, availQrH);
+    const stripY = y + grid.cardH - footerBlockH - stripH - 1.3 * s;
+    const pillH = 5.6 * s;
+    const pillY = stripY - pillH - 2.0 * s;
+    const scanHintY = pillY - 1.7 * s;
+    const qrTopSpace = subBadgeY + subBadgeH + 2.0 * s;
+    const availQrH = Math.max(14, scanHintY - qrTopSpace - 3.0 * s);
+    const maxQrSize = Math.min(grid.cardW - 15 * s, availQrH);
 
     const qrX = cx - maxQrSize / 2;
     const qrY = qrTopSpace + (availQrH - maxQrSize) / 2;
-    const framePad = 1.6 * s;
+    const framePad = 1.4 * s;
 
     doc.setFillColor(255, 255, 255);
     doc.setDrawColor(241, 245, 249);
@@ -417,11 +419,17 @@ export async function exportQrBatchPdf(params: ExportQrBatchPdfParams): Promise<
       qrY - framePad,
       maxQrSize + framePad * 2,
       maxQrSize + framePad * 2,
-      4.2 * s,
+      4.0 * s,
       headerAccentRgb,
       0.55 * Math.min(1.25, s)
     );
     doc.addImage(qrDataUrl, 'PNG', qrX, qrY, maxQrSize, maxQrSize, undefined, 'FAST');
+
+    // Camera / Google Lens helper hint directly below QR code (above 8-char ID badge)
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(3.55 * s);
+    doc.setTextColor(71, 85, 105);
+    doc.text(truncateToFit(doc, STANDEE_SCAN_HINT, grid.cardW - 6 * s), cx, scanHintY, { align: 'center' });
 
     // 7) Prominent pill badge below QR showing ONLY the clean 8-char alphanumeric ID (no prefix, no batch)
     const pillLabel = (badgeTextOverride?.trim() || item.code).slice(0, 18);
@@ -774,12 +782,23 @@ export async function exportTableQrBatchPdf(
       doc.text('TABLE NO.:', boxX + 2.2 * s, boxY + 10.2 * s);
     }
 
-    // Call-to-action header
-    const actionY = boxY + boxH + 4.4 * s;
+    // Call-to-action header: SCAN TO ORDER + subtitle
+    const actionY = boxY + boxH + 4.1 * s;
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.2 * s);
     doc.setTextColor(15, 23, 42);
-    doc.text('SCAN FOR DINE-IN MENU', cx, actionY, { align: 'center' });
+    doc.text(STANDEE_ACTION_TITLE, cx, actionY, { align: 'center' });
+
+    const subBadgeW = Math.min(grid.cardW - 8 * s, 44 * s);
+    const subBadgeH = 4.0 * s;
+    const subBadgeX = cx - subBadgeW / 2;
+    const subBadgeY = actionY + 1.1 * s;
+    doc.setFillColor(sr, sg, sb);
+    doc.roundedRect(subBadgeX, subBadgeY, subBadgeW, subBadgeH, subBadgeH / 2, subBadgeH / 2, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(3.45 * s);
+    doc.setTextColor(255, 255, 255);
+    doc.text(STANDEE_ACTION_BADGE, cx, subBadgeY + subBadgeH / 2 + 0.55 * s, { align: 'center' });
 
     // QR Code
     const qrUrl = buildTableQrRedirectUrl(item.qrCode, siteBaseUrl);
@@ -790,24 +809,31 @@ export async function exportTableQrBatchPdf(
       color: { dark: '#0F172A', light: '#FFFFFF' },
     });
 
-    const footerBlockH = (footerLines.phoneLine ? 7.4 : 5.2) * s;
-    const footerBottomY = y + grid.cardH - 1.8 * s;
+    const footerBlockH = (footerLines.phoneLine ? 7.2 : 5.0) * s;
+    const footerBottomY = y + grid.cardH - 1.6 * s;
     const stripW = grid.cardW - 6.0 * s;
     const stripH = stripW * (108 / 600);
-    const stripY = footerBottomY - footerBlockH - stripH - 1.0 * s;
-    const codePillH = 5.0 * s;
-    const codePillY = stripY - codePillH - 1.8 * s;
-    const qrTop = actionY + 2.0 * s;
-    const availQrH = Math.max(15, codePillY - qrTop - 1.8 * s);
-    const maxQrSize = Math.min(grid.cardW - 14 * s, availQrH);
+    const stripY = footerBottomY - footerBlockH - stripH - 0.9 * s;
+    const codePillH = 4.8 * s;
+    const codePillY = stripY - codePillH - 1.7 * s;
+    const scanHintY = codePillY - 1.6 * s;
+    const qrTop = subBadgeY + subBadgeH + 1.8 * s;
+    const availQrH = Math.max(13, scanHintY - qrTop - 2.6 * s);
+    const maxQrSize = Math.min(grid.cardW - 15 * s, availQrH);
     const qrX = cx - maxQrSize / 2;
     const qrY = qrTop + (availQrH - maxQrSize) / 2;
-    const pad = 1.4 * s;
+    const pad = 1.2 * s;
 
     doc.setFillColor(255, 255, 255);
     doc.roundedRect(qrX - pad, qrY - pad, maxQrSize + pad * 2, maxQrSize + pad * 2, 2.0 * s, 2.0 * s, 'F');
-    drawCornerBrackets(doc, qrX - pad, qrY - pad, maxQrSize + pad * 2, maxQrSize + pad * 2, 3.8 * s, bracketRgb, 0.55 * Math.min(1.25, s));
+    drawCornerBrackets(doc, qrX - pad, qrY - pad, maxQrSize + pad * 2, maxQrSize + pad * 2, 3.6 * s, bracketRgb, 0.55 * Math.min(1.25, s));
     doc.addImage(qrDataUrl, 'PNG', qrX, qrY, maxQrSize, maxQrSize, undefined, 'FAST');
+
+    // Camera / Google Lens helper hint directly below QR code (above 8-char ID badge)
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(3.4 * s);
+    doc.setTextColor(71, 85, 105);
+    doc.text(truncateToFit(doc, STANDEE_SCAN_HINT, grid.cardW - 6 * s), cx, scanHintY, { align: 'center' });
 
     // Case-sensitive 8-char ID badge
     const badgeW = Math.min(grid.cardW - 12 * s, 29 * s);

@@ -15,7 +15,9 @@ export interface QrStandeeGridConfig {
 
 export const STANDEE_ACCEPTED_PAYMENTS = 'GPay • PhonePe • Paytm • BHIM • UPI';
 export const STANDEE_ACTION_TITLE = 'SCAN TO ORDER';
-export const STANDEE_ACTION_BADGE = 'DIRECT UPI • NO APP NEEDED';
+export const STANDEE_ACTION_BADGE = 'Menu • Online Order • Zero Waiting';
+export const STANDEE_SCAN_HINT = 'Scan with Phone Camera or Google Lens';
+export const STANDEE_PAYMENT_STRIP_LABEL = 'PAY AT CHECKOUT VIA';
 
 /**
  * Computes A4 (210 × 297 mm) print grid geometry with balanced cut-mark margins.

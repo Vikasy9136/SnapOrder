@@ -12,9 +12,9 @@ export type UpiBadgeBrand = (typeof UPI_BADGE_BRANDS)[number];
  * featuring GPay, PhonePe, Paytm, BHIM, and UPI vector marks.
  */
 export function buildUpiAcceptanceStripSvg(): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 108" width="600" height="108" role="img" aria-label="Accepted here: GPay, PhonePe, Paytm, BHIM, UPI">
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 108" width="600" height="108" role="img" aria-label="Pay at checkout via: GPay, PhonePe, Paytm, BHIM, UPI">
   <rect x="1" y="1" width="598" height="106" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="2"/>
-  <text x="300" y="26" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="14" font-weight="800" letter-spacing="2.2" fill="#475569">ACCEPTED HERE</text>
+  <text x="300" y="26" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="14" font-weight="800" letter-spacing="1.8" fill="#475569">PAY AT CHECKOUT VIA</text>
   <line x1="28" y1="36" x2="572" y2="36" stroke="#E2E8F0" stroke-width="1.2"/>
 
   <!-- 1. Google Pay (GPay) -->

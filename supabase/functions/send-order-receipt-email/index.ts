@@ -374,74 +374,89 @@ function buildReceiptEmailTemplate(params: {
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>${esc(subject)}</title>
-    <style>
-      @media only screen and (max-width: 520px) {
-        .so-card-pad { padding: 20px 18px !important; }
-        .so-btn { display: block !important; width: 100% !important; text-align: center !important; box-sizing: border-box !important; }
-      }
-    </style>
   </head>
-  <body style="margin:0;padding:0;background:#FFF5EB;font-family:Arial,Helvetica,sans-serif;color:#111827;-webkit-text-size-adjust:100%;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#FFF5EB;padding:24px 12px;">
+  <body style="margin:0;padding:0;background-color:#f3f4f6;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;color:#374151;-webkit-text-size-adjust:100%;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f3f4f6;padding:28px 12px;">
       <tr>
         <td align="center">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#FFFFFF;border-radius:18px;overflow:hidden;border:1px solid #FED7AA;box-shadow:0 4px 18px rgba(17,24,39,0.06);">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;width:100%;background-color:#ffffff;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;">
             <tr>
-              <td style="background:${esc(params.primaryColor)};padding:24px 28px;color:#FFFFFF;" class="so-card-pad">
-                <div style="font-size:24px;font-weight:800;letter-spacing:-0.02em;line-height:1.1;">${esc(params.brandName)}</div>
-                <div style="font-size:13px;opacity:0.95;margin-top:6px;">
-                  ${params.audience === 'owner' ? 'New Order Alert · PDF Receipt Attached' : 'Order Confirmation · PDF Receipt Attached'}
-                </div>
+              <td style="padding:18px 28px;background-color:#ffffff;border-bottom:3px solid ${esc(params.primaryColor)};">
+                <div style="font-size:18px;font-weight:700;color:#111827;line-height:1.2;">${esc(params.brandName)}</div>
               </td>
             </tr>
             <tr>
-              <td style="padding:26px 28px;" class="so-card-pad">
-                <h1 style="margin:0 0 8px;font-size:20px;line-height:1.3;color:#111827;">${esc(headline)}</h1>
-                <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#4B5563;">${esc(intro)}</p>
+              <td style="padding:28px 28px 24px;">
+                <h1 style="margin:0 0 10px;font-size:20px;line-height:1.35;font-weight:700;color:#111827;">${esc(headline)}</h1>
+                <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#374151;">${esc(intro)}</p>
 
-                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#FFFBF7;border:1px solid #FED7AA;border-radius:12px;padding:6px 16px;margin-bottom:16px;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f9fafb;border:1px solid #e5e7eb;border-radius:6px;margin-bottom:16px;">
                   <tr>
-                    <td style="padding:8px 0;color:#6B7280;font-size:13px;width:40%;">Order ID</td>
-                    <td style="padding:8px 0;font-family:'Courier New',monospace;font-weight:700;font-size:13px;color:#111827;">#${esc(params.orderCode)}</td>
-                  </tr>
-                  <tr>
-                    <td style="padding:8px 0;color:#6B7280;font-size:13px;border-top:1px solid #FDE7D2;">Store</td>
-                    <td style="padding:8px 0;font-size:13px;font-weight:700;color:#111827;border-top:1px solid #FDE7D2;">${esc(params.shopName)}</td>
-                  </tr>
-                  <tr>
-                    <td style="padding:8px 0;color:#6B7280;font-size:13px;border-top:1px solid #FDE7D2;">Customer</td>
-                    <td style="padding:8px 0;font-size:13px;color:#111827;border-top:1px solid #FDE7D2;">${esc(params.customerName)} (${esc(params.customerPhone)})</td>
-                  </tr>
-                  <tr>
-                    <td style="padding:8px 0;color:#6B7280;font-size:13px;border-top:1px solid #FDE7D2;">Order Mode</td>
-                    <td style="padding:8px 0;font-size:13px;color:#111827;border-top:1px solid #FDE7D2;">${esc(params.fulfillmentLabel)}</td>
-                  </tr>
-                  <tr>
-                    <td style="padding:8px 0;color:#6B7280;font-size:13px;border-top:1px solid #FDE7D2;">Payment</td>
-                    <td style="padding:8px 0;font-size:13px;font-weight:700;color:#0C831F;border-top:1px solid #FDE7D2;">${esc(params.paymentLabel)}</td>
+                    <td style="padding:12px 16px;">
+                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:13px;">
+                        <tr>
+                          <td style="padding:4px 0;color:#6b7280;width:40%;">Order ID</td>
+                          <td align="right" style="padding:4px 0;font-family:'Courier New',Courier,monospace;font-weight:700;color:#111827;">#${esc(params.orderCode)}</td>
+                        </tr>
+                        <tr>
+                          <td style="padding:4px 0;color:#6b7280;border-top:1px solid #e5e7eb;">Store</td>
+                          <td align="right" style="padding:4px 0;font-weight:600;color:#111827;border-top:1px solid #e5e7eb;">${esc(params.shopName)}</td>
+                        </tr>
+                        <tr>
+                          <td style="padding:4px 0;color:#6b7280;border-top:1px solid #e5e7eb;">Customer</td>
+                          <td align="right" style="padding:4px 0;color:#111827;border-top:1px solid #e5e7eb;">${esc(params.customerName)} (${esc(params.customerPhone)})</td>
+                        </tr>
+                        <tr>
+                          <td style="padding:4px 0;color:#6b7280;border-top:1px solid #e5e7eb;">Order Type</td>
+                          <td align="right" style="padding:4px 0;color:#111827;border-top:1px solid #e5e7eb;">${esc(params.fulfillmentLabel)}</td>
+                        </tr>
+                        <tr>
+                          <td style="padding:4px 0;color:#6b7280;border-top:1px solid #e5e7eb;">Payment Status</td>
+                          <td align="right" style="padding:4px 0;font-weight:600;color:#0c831f;border-top:1px solid #e5e7eb;">${esc(params.paymentLabel)}</td>
+                        </tr>
+                      </table>
+                    </td>
                   </tr>
                 </table>
 
-                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F9FAFB;border:1px solid #E5E7EB;border-radius:12px;padding:6px 16px;margin-bottom:18px;">
-                  ${itemRows}
-                  <tr>
-                    <td style="padding:10px 0 6px;font-size:14px;font-weight:800;color:#111827;border-top:2px solid #E5E7EB;">Grand Total</td>
-                    <td style="padding:10px 0 6px;font-size:15px;font-family:'Courier New',monospace;font-weight:800;color:#111827;text-align:right;border-top:2px solid #E5E7EB;">${esc(formatInrPlain(params.totalAmount))}</td>
-                  </tr>
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:14px;">
+                  <thead>
+                    <tr>
+                      <th align="left" style="padding:0 8px 6px 0;border-bottom:2px solid #e5e7eb;font-size:12px;font-weight:600;color:#6b7280;">Item</th>
+                      <th align="right" style="padding:0 0 6px 8px;border-bottom:2px solid #e5e7eb;font-size:12px;font-weight:600;color:#6b7280;">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${itemRows}
+                    <tr>
+                      <td style="padding:10px 0 0;font-size:15px;font-weight:700;color:#111827;border-top:2px solid #111827;">Total Amount</td>
+                      <td align="right" style="padding:10px 0 0;font-size:15px;font-family:'Courier New',Courier,monospace;font-weight:700;color:#111827;border-top:2px solid #111827;">${esc(formatInrPlain(params.totalAmount))}</td>
+                    </tr>
+                  </tbody>
                 </table>
 
-                <div style="background:#ECFDF5;border:1px solid #A7F3D0;border-radius:10px;padding:11px 14px;margin-bottom:20px;font-size:12px;color:#065F46;">
-                  📎 <strong>Attached Invoice:</strong> ${esc(params.pdfFilename)}
-                </div>
+                <p style="margin:0 0 18px;font-size:12px;color:#4b5563;">
+                  Attached PDF invoice: <strong style="color:#111827;">${esc(params.pdfFilename)}</strong>
+                </p>
 
-                <a href="${esc(ctaUrl)}" class="so-btn" style="display:inline-block;background:${esc(params.secondaryColor)};color:#FFFFFF;text-decoration:none;font-weight:700;font-size:14px;padding:13px 24px;border-radius:10px;">${esc(ctaLabel)}</a>
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                  <tr>
+                    <td align="center" bgcolor="${esc(params.primaryColor)}" style="border-radius:6px;">
+                      <a href="${esc(ctaUrl)}" style="display:inline-block;padding:12px 24px;font-size:14px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:6px;">${esc(ctaLabel)}</a>
+                    </td>
+                  </tr>
+                </table>
+                <p style="margin:12px 0 0;font-size:12px;line-height:1.5;color:#6b7280;word-break:break-all;">
+                  If the button does not work, copy and paste this link into your browser:<br />
+                  <a href="${esc(ctaUrl)}" style="color:#c2410c;text-decoration:underline;">${esc(ctaUrl)}</a>
+                </p>
               </td>
             </tr>
             <tr>
-              <td style="background:#F9FAFB;padding:16px 28px;border-top:1px solid #E5E7EB;font-size:12px;line-height:1.5;color:#6B7280;" class="so-card-pad">
-                Need help? Contact ${esc(params.brandName)} Support at
-                <a href="mailto:${esc(params.supportEmail)}" style="color:${esc(params.primaryColor)};font-weight:600;text-decoration:none;">${esc(params.supportEmail)}</a>.
-                <div style="margin-top:6px;font-size:11px;color:#9CA3AF;">${esc(params.developerCredit)}</div>
+              <td style="background-color:#f9fafb;padding:16px 28px;border-top:1px solid #e5e7eb;font-size:12px;line-height:1.5;color:#374151;">
+                Need help? Contact <a href="mailto:${esc(params.supportEmail)}" style="color:#111827;font-weight:600;text-decoration:underline;">${esc(params.supportEmail)}</a>
+                <p style="margin:6px 0 0;font-size:11px;color:#6b7280;">You received this transactional receipt regarding order #${esc(params.orderCode)} on ${esc(params.brandName)}.</p>
+                <p style="margin:8px 0 0;font-size:11px;color:#9ca3af;">&copy; 2026 ${esc(params.brandName)}. All rights reserved.</p>
               </td>
             </tr>
           </table>

@@ -18,6 +18,7 @@ import {
   type QrStandeeMode,
   type QrStandeeTheme,
 } from './qrStandee';
+import { rasterizeUpiStripToPngDataUrl } from './upiBadgeSvg';
 
 export type { QrSheetLayout, QrStandeeMode, QrStandeeTheme };
 
@@ -197,10 +198,11 @@ export async function exportQrBatchPdf(params: ExportQrBatchPdfParams): Promise<
 
   // Pre-load brand logo (always falling back to the existing built-in app logo asset)
   // & optional custom store logo once as base64 PNG dataURLs (zero CORS issues)
-  const [primaryLogoPng, fallbackLogoPng, customStoreLogoPng] = await Promise.all([
+  const [primaryLogoPng, fallbackLogoPng, customStoreLogoPng, upiStripPng] = await Promise.all([
     brand.logoUrl ? loadImageAsPngDataUrl(brand.logoUrl) : Promise.resolve(null),
     loadImageAsPngDataUrl(DEFAULT_APP_LOGO_URL),
     mode === 'custom' ? loadImageAsPngDataUrl(customStoreLogoUrl) : Promise.resolve(null),
+    rasterizeUpiStripToPngDataUrl(2),
   ]);
   const brandLogoPng = primaryLogoPng || fallbackLogoPng;
 
@@ -383,17 +385,19 @@ export async function exportQrBatchPdf(params: ExportQrBatchPdfParams): Promise<
       },
     });
 
-    const footerBlockH = (footerLines.phoneLine ? 8.2 : 5.8) * s;
-    const paymentsY = y + grid.cardH - footerBlockH - 2.2 * s;
-    const pillH = 6.6 * s;
-    const pillY = paymentsY - pillH - 3.6 * s;
-    const qrTopSpace = subBadgeY + subBadgeH + 3.0 * s;
-    const availQrH = Math.max(18, pillY - qrTopSpace - 2.8 * s);
+    const footerBlockH = (footerLines.phoneLine ? 7.6 : 5.4) * s;
+    const stripW = grid.cardW - 6.0 * s;
+    const stripH = stripW * (108 / 600);
+    const stripY = y + grid.cardH - footerBlockH - stripH - 1.4 * s;
+    const pillH = 6.0 * s;
+    const pillY = stripY - pillH - 2.2 * s;
+    const qrTopSpace = subBadgeY + subBadgeH + 2.4 * s;
+    const availQrH = Math.max(15, pillY - qrTopSpace - 2.2 * s);
     const maxQrSize = Math.min(grid.cardW - 14 * s, availQrH);
 
     const qrX = cx - maxQrSize / 2;
     const qrY = qrTopSpace + (availQrH - maxQrSize) / 2;
-    const framePad = 1.9 * s;
+    const framePad = 1.6 * s;
 
     doc.setFillColor(255, 255, 255);
     doc.setDrawColor(241, 245, 249);
@@ -413,7 +417,7 @@ export async function exportQrBatchPdf(params: ExportQrBatchPdfParams): Promise<
       qrY - framePad,
       maxQrSize + framePad * 2,
       maxQrSize + framePad * 2,
-      4.5 * s,
+      4.2 * s,
       headerAccentRgb,
       0.55 * Math.min(1.25, s)
     );
@@ -421,23 +425,27 @@ export async function exportQrBatchPdf(params: ExportQrBatchPdfParams): Promise<
 
     // 7) Prominent pill badge below QR showing ONLY the clean 8-char alphanumeric ID (no prefix, no batch)
     const pillLabel = (badgeTextOverride?.trim() || item.code).slice(0, 18);
-    const pillW = Math.min(grid.cardW - 10 * s, Math.max(31 * s, (pillLabel.length * 2.5 + 8) * s));
+    const pillW = Math.min(grid.cardW - 10 * s, Math.max(30 * s, (pillLabel.length * 2.4 + 7) * s));
     const pillX = cx - pillW / 2;
     doc.setFillColor(248, 250, 252);
     doc.setDrawColor(headerRgb[0], headerRgb[1], headerRgb[2]);
-    doc.setLineWidth(0.45);
+    doc.setLineWidth(0.4);
     doc.roundedRect(pillX, pillY, pillW, pillH, pillH / 2, pillH / 2, 'FD');
 
     doc.setFont('courier', 'bold');
-    doc.setFontSize((badgeTextOverride ? 6.6 : 8.8) * s);
+    doc.setFontSize((badgeTextOverride ? 6.2 : 8.2) * s);
     doc.setTextColor(15, 23, 42);
-    doc.text(pillLabel, cx, pillY + pillH / 2 + 1.15 * s, { align: 'center' });
+    doc.text(pillLabel, cx, pillY + pillH / 2 + 1.05 * s, { align: 'center' });
 
-    // 8) Accepted Payments Row
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(4.2 * s);
-    doc.setTextColor(71, 85, 105);
-    doc.text(STANDEE_ACCEPTED_PAYMENTS, cx, paymentsY, { align: 'center' });
+    // 8) Accepted Here UPI App Strip (inline-SVG rasterized crisp vector badges: GPay, PhonePe, Paytm, BHIM, UPI)
+    if (upiStripPng) {
+      doc.addImage(upiStripPng, 'PNG', cx - stripW / 2, stripY, stripW, stripH, undefined, 'FAST');
+    } else {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(4.0 * s);
+      doc.setTextColor(71, 85, 105);
+      doc.text(STANDEE_ACCEPTED_PAYMENTS, cx, stripY + stripH / 2 + 1.0 * s, { align: 'center' });
+    }
 
     // 9) Clean Mini-Footer Divider + strictly support_phone (optional) & "Powered by " + app_name
     const footDividerY = y + grid.cardH - footerBlockH + 0.6 * s;
@@ -639,7 +647,10 @@ export async function exportTableQrBatchPdf(
     appName,
   });
 
-  const appLogoPng = await loadImageAsPngDataUrl(brand.logoUrl || DEFAULT_APP_LOGO_URL);
+  const [appLogoPng, tableUpiStripPng] = await Promise.all([
+    loadImageAsPngDataUrl(brand.logoUrl || DEFAULT_APP_LOGO_URL),
+    rasterizeUpiStripToPngDataUrl(2),
+  ]);
   const grid = getStandeeGridConfig(layout);
   const s = layout === 'standee_4' ? 1.42 : layout === 'sticker_16' ? 0.74 : 1.0;
 
@@ -779,34 +790,50 @@ export async function exportTableQrBatchPdf(
       color: { dark: '#0F172A', light: '#FFFFFF' },
     });
 
-    const footerBlockH = (footerLines.phoneLine ? 7.8 : 5.5) * s;
-    const footerBottomY = y + grid.cardH - 2.0 * s;
-    const codePillH = 5.4 * s;
-    const codePillY = footerBottomY - footerBlockH - codePillH - 1.8 * s;
-    const qrTop = actionY + 2.5 * s;
-    const availQrH = Math.max(18, codePillY - qrTop - 2.2 * s);
+    const footerBlockH = (footerLines.phoneLine ? 7.4 : 5.2) * s;
+    const footerBottomY = y + grid.cardH - 1.8 * s;
+    const stripW = grid.cardW - 6.0 * s;
+    const stripH = stripW * (108 / 600);
+    const stripY = footerBottomY - footerBlockH - stripH - 1.0 * s;
+    const codePillH = 5.0 * s;
+    const codePillY = stripY - codePillH - 1.8 * s;
+    const qrTop = actionY + 2.0 * s;
+    const availQrH = Math.max(15, codePillY - qrTop - 1.8 * s);
     const maxQrSize = Math.min(grid.cardW - 14 * s, availQrH);
     const qrX = cx - maxQrSize / 2;
     const qrY = qrTop + (availQrH - maxQrSize) / 2;
-    const pad = 1.6 * s;
+    const pad = 1.4 * s;
 
     doc.setFillColor(255, 255, 255);
     doc.roundedRect(qrX - pad, qrY - pad, maxQrSize + pad * 2, maxQrSize + pad * 2, 2.0 * s, 2.0 * s, 'F');
-    drawCornerBrackets(doc, qrX - pad, qrY - pad, maxQrSize + pad * 2, maxQrSize + pad * 2, 4.2 * s, bracketRgb, 0.55 * Math.min(1.25, s));
+    drawCornerBrackets(doc, qrX - pad, qrY - pad, maxQrSize + pad * 2, maxQrSize + pad * 2, 3.8 * s, bracketRgb, 0.55 * Math.min(1.25, s));
     doc.addImage(qrDataUrl, 'PNG', qrX, qrY, maxQrSize, maxQrSize, undefined, 'FAST');
 
     // Case-sensitive 8-char ID badge
-    const badgeW = Math.min(grid.cardW - 12 * s, 30 * s);
+    const badgeW = Math.min(grid.cardW - 12 * s, 29 * s);
     doc.setFillColor(248, 250, 252);
-    doc.setDrawColor(203, 213, 225);
-    doc.setLineWidth(0.25);
-    doc.roundedRect(cx - badgeW / 2, codePillY, badgeW, codePillH, 1.5 * s, 1.5 * s, 'FD');
+    doc.setDrawColor(headerRgb[0], headerRgb[1], headerRgb[2]);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(cx - badgeW / 2, codePillY, badgeW, codePillH, codePillH / 2, codePillH / 2, 'FD');
     doc.setFont('courier', 'bold');
-    doc.setFontSize(6.6 * s);
+    doc.setFontSize(6.2 * s);
     doc.setTextColor(15, 23, 42);
-    doc.text(item.qrCode, cx, codePillY + codePillH / 2 + 1.1 * s, { align: 'center' });
+    doc.text(item.qrCode, cx, codePillY + codePillH / 2 + 1.0 * s, { align: 'center' });
+
+    // Accepted Here UPI App Strip (inline-SVG rasterized vector icons)
+    if (tableUpiStripPng) {
+      doc.addImage(tableUpiStripPng, 'PNG', cx - stripW / 2, stripY, stripW, stripH, undefined, 'FAST');
+    } else {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(3.9 * s);
+      doc.setTextColor(71, 85, 105);
+      doc.text(STANDEE_ACCEPTED_PAYMENTS, cx, stripY + stripH / 2 + 0.8 * s, { align: 'center' });
+    }
 
     // Clean Footer (no dev credit)
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.2);
+    doc.line(x + 4 * s, footerBottomY - footerBlockH + 0.4 * s, x + grid.cardW - 4 * s, footerBottomY - footerBlockH + 0.4 * s);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(3.9 * s);
     doc.setTextColor(100, 116, 139);

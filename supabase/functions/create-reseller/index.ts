@@ -143,6 +143,9 @@ function buildResellerWelcomeEmail(params: {
         </div>`
       : '';
 
+  const primaryActionUrl = params.resetLink || params.loginUrl;
+  const primaryActionLabel = params.resetLink ? 'Set Password & Get Started' : 'Sign In to Portal';
+
   const html = `<!doctype html>
 <html lang="en">
   <head>
@@ -150,64 +153,83 @@ function buildResellerWelcomeEmail(params: {
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>${esc(subject)}</title>
   </head>
-  <body style="margin:0;padding:0;background:#F9FAFB;font-family:Arial,Helvetica,sans-serif;color:#111827;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F9FAFB;padding:24px 12px;">
+  <body style="margin:0;padding:0;background-color:#f3f4f6;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;color:#374151;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f3f4f6;padding:28px 12px;">
       <tr>
         <td align="center">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px;background:#FFFFFF;border-radius:18px;overflow:hidden;border:1px solid #E5E7EB;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;width:100%;background-color:#ffffff;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;">
             <tr>
-              <td style="background:${esc(params.primaryColor)};padding:24px 26px;color:#FFFFFF;">
-                <div style="font-size:22px;font-weight:800;line-height:1.2;">
+              <td style="padding:18px 28px;background-color:#ffffff;border-bottom:3px solid ${esc(params.primaryColor)};">
+                <div style="font-size:18px;font-weight:700;color:#111827;line-height:1.2;">
                   ${logoHtml}<span style="vertical-align:middle;">${esc(params.brandName)}</span>
                 </div>
-                <div style="font-size:12px;opacity:0.95;margin-top:6px;">Reseller &amp; Sales Partner Portal</div>
               </td>
             </tr>
             <tr>
-              <td style="padding:26px;">
-                <h1 style="margin:0 0 8px;font-size:19px;color:#111827;">Welcome, ${esc(params.resellerName)}!</h1>
-                <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#4B5563;">
-                  Your <strong>${esc(params.brandName)}</strong> reseller account is ready. Use the details below to sign in, onboard local shops, and activate QR standees.
+              <td style="padding:28px 28px 24px;">
+                <h1 style="margin:0 0 12px;font-size:20px;line-height:1.35;font-weight:700;color:#111827;">Welcome to ${esc(params.brandName)}</h1>
+                <p style="margin:0 0 14px;font-size:14px;line-height:1.6;color:#374151;">Hello ${esc(params.resellerName)},</p>
+                <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#374151;">
+                  Your <strong style="color:#111827;">${esc(params.brandName)}</strong> Sales Partner account is ready. Use the details below to sign in, manage stores, and activate QR standees.
                 </p>
 
-                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F9FAFB;border:1px solid #E5E7EB;border-radius:12px;padding:6px 16px;margin-bottom:16px;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #e5e7eb;border-radius:6px;background-color:#f9fafb;margin-bottom:16px;">
                   <tr>
-                    <td style="padding:9px 0;color:#6B7280;font-size:13px;width:40%;">Login URL</td>
-                    <td style="padding:9px 0;font-size:12px;font-family:'Courier New',monospace;word-break:break-all;">
-                      <a href="${esc(params.loginUrl)}" style="color:${esc(params.primaryColor)};font-weight:700;text-decoration:none;">${esc(params.loginUrl)}</a>
+                    <td style="padding:12px 16px;">
+                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:13px;">
+                        <tr>
+                          <td style="padding:5px 0;color:#6b7280;width:40%;">Assigned Role</td>
+                          <td align="right" style="padding:5px 0;font-weight:600;color:#111827;">Sales Partner</td>
+                        </tr>
+                        <tr>
+                          <td style="padding:5px 0;color:#6b7280;border-top:1px solid #e5e7eb;">Registered Email</td>
+                          <td align="right" style="padding:5px 0;font-family:'Courier New',Courier,monospace;font-weight:600;color:#111827;border-top:1px solid #e5e7eb;word-break:break-all;">${esc(params.email)}</td>
+                        </tr>
+                        <tr>
+                          <td style="padding:5px 0;color:#6b7280;border-top:1px solid #e5e7eb;">Portal URL</td>
+                          <td align="right" style="padding:5px 0;font-size:12px;border-top:1px solid #e5e7eb;word-break:break-all;">
+                            <a href="${esc(params.loginUrl)}" style="color:#c2410c;text-decoration:underline;">${esc(params.loginUrl)}</a>
+                          </td>
+                        </tr>
+                        ${
+                          params.referralCode
+                            ? `<tr>
+                                <td style="padding:5px 0;color:#6b7280;border-top:1px solid #e5e7eb;">Partner Code</td>
+                                <td align="right" style="padding:5px 0;font-family:'Courier New',Courier,monospace;font-weight:700;color:#0c831f;border-top:1px solid #e5e7eb;">${esc(params.referralCode)}</td>
+                              </tr>`
+                            : ''
+                        }
+                      </table>
                     </td>
                   </tr>
-                  <tr>
-                    <td style="padding:9px 0;color:#6B7280;font-size:13px;border-top:1px solid #E5E7EB;">Registered Email</td>
-                    <td style="padding:9px 0;font-size:13px;font-family:'Courier New',monospace;font-weight:700;color:#111827;border-top:1px solid #E5E7EB;word-break:break-all;">${esc(params.email)}</td>
-                  </tr>
-                  ${
-                    params.referralCode
-                      ? `<tr>
-                          <td style="padding:9px 0;color:#6B7280;font-size:13px;border-top:1px solid #E5E7EB;">Partner Code</td>
-                          <td style="padding:9px 0;font-size:13px;font-family:'Courier New',monospace;font-weight:700;color:#0C831F;border-top:1px solid #E5E7EB;">${esc(params.referralCode)}</td>
-                        </tr>`
-                      : ''
-                  }
                 </table>
 
                 ${credentialBlock}
 
-                <div style="text-align:center;margin-bottom:18px;">
-                  <a href="${esc(params.loginUrl)}" style="display:inline-block;background:${esc(params.primaryColor)};color:#FFFFFF;text-decoration:none;font-weight:700;font-size:14px;padding:12px 26px;border-radius:10px;">
-                    Open Reseller Portal
-                  </a>
-                </div>
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0 0;">
+                  <tr>
+                    <td align="center" bgcolor="${esc(params.primaryColor)}" style="border-radius:6px;">
+                      <a href="${esc(primaryActionUrl)}" style="display:inline-block;padding:12px 24px;font-size:14px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:6px;">
+                        ${esc(primaryActionLabel)}
+                      </a>
+                    </td>
+                  </tr>
+                </table>
+                <p style="margin:12px 0 16px;font-size:12px;line-height:1.5;color:#6b7280;word-break:break-all;">
+                  If the button does not work, copy and paste this link into your browser:<br />
+                  <a href="${esc(primaryActionUrl)}" style="color:#c2410c;text-decoration:underline;">${esc(primaryActionUrl)}</a>
+                </p>
 
-                <p style="margin:0;font-size:12px;line-height:1.5;color:#6B7280;">
-                  Security reminder: Please change your temporary password on first login and never share your portal credentials.
+                <p style="margin:0;font-size:12px;line-height:1.5;color:#4b5563;">
+                  Please change your password on your first sign-in and keep your credentials confidential.
                 </p>
               </td>
             </tr>
             <tr>
-              <td style="background:#F9FAFB;padding:14px 26px;border-top:1px solid #E5E7EB;font-size:12px;color:#6B7280;">
-                Need help? Contact ${esc(params.brandName)} Support at
-                <a href="mailto:${esc(params.supportEmail)}" style="color:${esc(params.primaryColor)};font-weight:600;text-decoration:none;">${esc(params.supportEmail)}</a>.
+              <td style="background-color:#f9fafb;padding:16px 28px;border-top:1px solid #e5e7eb;font-size:12px;color:#374151;line-height:1.5;">
+                Need help? Contact <a href="mailto:${esc(params.supportEmail)}" style="color:#111827;font-weight:600;text-decoration:underline;">${esc(params.supportEmail)}</a>
+                <p style="margin:6px 0 0;font-size:11px;color:#6b7280;">You received this email because an administrator created a ${esc(params.brandName)} Sales Partner account for ${esc(params.email)}.</p>
+                <p style="margin:8px 0 0;font-size:11px;color:#9ca3af;">&copy; 2026 ${esc(params.brandName)}. All rights reserved.</p>
               </td>
             </tr>
           </table>

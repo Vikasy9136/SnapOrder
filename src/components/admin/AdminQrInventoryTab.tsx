@@ -40,13 +40,13 @@ import {
 } from '../../utils/qrPdfExport';
 import {
   buildStandeeFooterLines,
-  STANDEE_ACCEPTED_PAYMENTS,
   STANDEE_ACTION_BADGE,
   STANDEE_ACTION_TITLE,
   type QrSheetLayout,
   type QrStandeeTheme,
 } from '../../utils/qrStandee';
 import { QRCodeImage } from '../QRCodeCanvas';
+import { UpiPaymentStrip } from '../UpiPaymentStrip';
 import { useToast } from '../Toast';
 import { usePlatformSettings } from '../../contexts/PlatformSettingsContext';
 import { DEFAULT_APP_LOGO_URL } from '../../utils/platformSettings';
@@ -200,9 +200,7 @@ const StandeeCardPreview: React.FC<StandeeCardPreviewProps> = ({
           {badgeText}
         </span>
 
-        <div className="text-[8px] font-bold text-slate-600 tracking-tight pt-0.5">
-          {STANDEE_ACCEPTED_PAYMENTS}
-        </div>
+        <UpiPaymentStrip compact className="mt-0.5" />
       </div>
 
       {/* Clean Mini-Footer: ONLY support_phone + "Powered by " + appName (NO dev credit, NO batch name) */}

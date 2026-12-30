@@ -36,7 +36,9 @@ import {
   parseTableLabelsInput,
 } from '../utils/tableQr';
 import { exportTableQrBatchPdf, type QrSheetLayout, type QrStandeeTheme } from '../utils/qrPdfExport';
+import { buildStandeeFooterLines } from '../utils/qrStandee';
 import { QRCodeImage } from './QRCodeCanvas';
+import { UpiPaymentStrip } from './UpiPaymentStrip';
 import { QrScannerModal } from './QrScannerModal';
 import { SearchableSelect } from './SearchableSelect';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
@@ -538,9 +540,30 @@ export const TableQrManager: React.FC<TableQrManagerProps> = ({
                 <div className="flex justify-center">
                   <QRCodeImage value={buildTableQrRedirectUrl('aB3dEf9G', siteBaseUrl)} size={96} alt="Pre-printed Table QR preview" />
                 </div>
-                <div className="inline-block rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-700">
+                <div className="inline-block rounded-full border border-[#FF6B00] bg-slate-50 px-2.5 py-0.5 font-mono text-[10px] font-bold text-slate-800">
                   aB3dEf9G
                 </div>
+                <UpiPaymentStrip compact />
+              </div>
+              <div className="border-t border-slate-200 bg-slate-50/70 px-2 py-1.5 text-center">
+                {(() => {
+                  const foot = buildStandeeFooterLines({
+                    appName: brandSettings.brandName,
+                    supportPhone: brandSettings.supportPhone,
+                  });
+                  return (
+                    <>
+                      {foot.phoneLine && (
+                        <div className="text-[7.5px] font-bold text-slate-700 leading-tight">
+                          {foot.phoneLine}
+                        </div>
+                      )}
+                      <div className="text-[7px] font-semibold text-slate-500 leading-tight">
+                        {foot.poweredByLine}
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
             </div>
           </div>
@@ -677,6 +700,30 @@ export const TableQrManager: React.FC<TableQrManagerProps> = ({
                   <div className="flex justify-center">
                     <QRCodeImage value={buildTableQrRedirectUrl('kP9mNx4Q', siteBaseUrl)} size={96} alt="Custom Table QR preview" />
                   </div>
+                  <div className="inline-block rounded-full border border-[#FF6B00] bg-slate-50 px-2.5 py-0.5 font-mono text-[10px] font-bold text-slate-800">
+                    kP9mNx4Q
+                  </div>
+                  <UpiPaymentStrip compact />
+                </div>
+                <div className="border-t border-slate-200 bg-slate-50/70 px-2 py-1.5 text-center">
+                  {(() => {
+                    const foot = buildStandeeFooterLines({
+                      appName: brandSettings.brandName,
+                      supportPhone: brandSettings.supportPhone,
+                    });
+                    return (
+                      <>
+                        {foot.phoneLine && (
+                          <div className="text-[7.5px] font-bold text-slate-700 leading-tight">
+                            {foot.phoneLine}
+                          </div>
+                        )}
+                        <div className="text-[7px] font-semibold text-slate-500 leading-tight">
+                          {foot.poweredByLine}
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
             </div>

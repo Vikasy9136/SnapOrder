@@ -311,21 +311,25 @@ function buildBrandedWelcomeEmail(params: {
   const storeUrl = `${params.siteUrl}/${params.slug}`;
   const loginUrl = `${params.siteUrl}/${params.slug}/login`;
   const subject = params.isPasswordReset
-    ? `Your new temporary password for ${params.shopName} — SnapOrder`
-    : `Welcome to SnapOrder — ${params.shopName} is live!`;
+    ? `Your temporary password for ${params.shopName} — Duklo`
+    : `Welcome to Duklo — ${params.shopName} is ready`;
 
   const passwordHighlightBox = params.tempPassword
-    ? `<div style="margin:0 0 18px;background:#FFF5EB;border:2px dashed #FF6B00;border-radius:14px;padding:16px 18px;text-align:center;">
-        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#C2410C;margin-bottom:6px;">
-          ${params.isPasswordReset ? 'Your New Temporary Password' : 'One-Time Temporary Password'}
-        </div>
-        <div style="display:inline-block;background:#FFFFFF;border:1px solid #FED7AA;border-radius:10px;padding:10px 18px;font-family:'Courier New',Courier,monospace;font-size:20px;font-weight:800;letter-spacing:0.08em;color:#111827;user-select:all;-webkit-user-select:all;word-break:break-all;">
-          ${esc(params.tempPassword)}
-        </div>
-        <div style="font-size:11px;color:#9A3412;margin-top:8px;">
-          Tap/select the password above to copy &middot; Change it immediately after your first login.
-        </div>
-      </div>`
+    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #e5e7eb;border-left:3px solid #FF6B00;border-radius:6px;background-color:#f9fafb;margin:0 0 18px;">
+        <tr>
+          <td style="padding:14px 16px;font-size:13px;">
+            <div style="font-size:12px;font-weight:700;color:#111827;margin-bottom:6px;">
+              ${params.isPasswordReset ? 'New Temporary Password' : 'One-Time Temporary Password'}
+            </div>
+            <div style="display:inline-block;background-color:#ffffff;border:1px solid #d1d5db;border-radius:4px;padding:6px 12px;font-family:'Courier New',Courier,monospace;font-size:16px;font-weight:700;letter-spacing:0.04em;color:#111827;">
+              ${esc(params.tempPassword)}
+            </div>
+            <div style="font-size:12px;color:#4b5563;margin-top:8px;">
+              Please change this password immediately after your first sign-in.
+            </div>
+          </td>
+        </tr>
+      </table>`
     : '';
 
   const html = `<!doctype html>
@@ -334,117 +338,65 @@ function buildBrandedWelcomeEmail(params: {
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>${esc(subject)}</title>
-    <style>
-      @media only screen and (max-width: 520px) {
-        .so-card-pad { padding: 20px 18px !important; }
-        .so-btn { display: block !important; width: 100% !important; text-align: center !important; box-sizing: border-box !important; }
-        .so-btn-cell { display: block !important; width: 100% !important; padding: 0 0 10px 0 !important; }
-      }
-    </style>
   </head>
-  <body style="margin:0;padding:0;background:#FFF5EB;font-family:Arial,Helvetica,sans-serif;color:#111827;-webkit-text-size-adjust:100%;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#FFF5EB;padding:24px 12px;">
+  <body style="margin:0;padding:0;background-color:#f3f4f6;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;color:#374151;-webkit-text-size-adjust:100%;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f3f4f6;padding:28px 12px;">
       <tr>
         <td align="center">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#FFFFFF;border-radius:18px;overflow:hidden;border:1px solid #FED7AA;box-shadow:0 4px 18px rgba(17,24,39,0.06);">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;width:100%;background-color:#ffffff;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;">
             <tr>
-              <td style="background:#FF6B00;padding:26px 28px;color:#FFFFFF;" class="so-card-pad">
-                <div style="font-size:24px;font-weight:800;letter-spacing:-0.02em;line-height:1.1;">SnapOrder</div>
-                <div style="font-size:13px;opacity:0.95;margin-top:6px;">Your store is officially live &amp; ready for QR orders</div>
+              <td style="padding:18px 28px;background-color:#ffffff;border-bottom:3px solid #FF6B00;">
+                <div style="font-size:18px;font-weight:700;color:#111827;line-height:1.2;">Duklo</div>
               </td>
             </tr>
             <tr>
-              <td style="padding:28px;" class="so-card-pad">
-                <h1 style="margin:0 0 8px;font-size:20px;line-height:1.3;color:#111827;">Welcome aboard, ${esc(params.ownerName || params.shopName)}!</h1>
-                <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#4B5563;">
-                  <strong>${esc(params.shopName)}</strong> is now active on SnapOrder. Below is your store summary, live storefront link, and one-time owner login credentials.
+              <td style="padding:28px 28px 24px;">
+                <h1 style="margin:0 0 12px;font-size:20px;line-height:1.35;font-weight:700;color:#111827;">Welcome to Duklo</h1>
+                <p style="margin:0 0 14px;font-size:14px;line-height:1.6;color:#374151;">Hello ${esc(params.ownerName || params.shopName)},</p>
+                <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#374151;">
+                  Your store <strong style="color:#111827;">${esc(params.shopName)}</strong> is now active on Duklo. Below is your store summary and owner login details.
                 </p>
 
-                <!-- Store Summary Card -->
-                <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#9A3412;margin-bottom:8px;">Store Summary</div>
-                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#FFFBF7;border:1px solid #FED7AA;border-radius:12px;padding:6px 16px;margin-bottom:18px;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f9fafb;border:1px solid #e5e7eb;border-radius:6px;margin-bottom:16px;">
                   <tr>
-                    <td style="padding:9px 0;color:#6B7280;font-size:13px;width:38%;">Store Name</td>
-                    <td style="padding:9px 0;font-size:13px;font-weight:700;color:#111827;">${esc(params.shopName)}</td>
-                  </tr>
-                  <tr>
-                    <td style="padding:9px 0;color:#6B7280;font-size:13px;border-top:1px solid #FDE7D2;">Category</td>
-                    <td style="padding:9px 0;font-size:13px;color:#111827;border-top:1px solid #FDE7D2;">${esc(params.categoryLabel)}</td>
-                  </tr>
-                  <tr>
-                    <td style="padding:9px 0;color:#6B7280;font-size:13px;border-top:1px solid #FDE7D2;">Mobile / WhatsApp</td>
-                    <td style="padding:9px 0;font-size:13px;font-family:'Courier New',monospace;color:#111827;border-top:1px solid #FDE7D2;">${esc(params.mobileNumber)}</td>
-                  </tr>
-                  <tr>
-                    <td style="padding:9px 0;color:#6B7280;font-size:13px;border-top:1px solid #FDE7D2;">Address</td>
-                    <td style="padding:9px 0;font-size:13px;color:#111827;border-top:1px solid #FDE7D2;line-height:1.4;">${esc(params.registeredAddress)}</td>
-                  </tr>
-                </table>
-
-                <!-- Owner Login Credentials Box -->
-                <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#065F46;margin-bottom:8px;">Owner Login Credentials</div>
-                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F9FAFB;border:1px solid #E5E7EB;border-radius:12px;padding:6px 16px;margin-bottom:14px;">
-                  <tr>
-                    <td style="padding:9px 0;color:#6B7280;font-size:13px;width:38%;">Storefront URL</td>
-                    <td style="padding:9px 0;font-size:12px;font-family:'Courier New',monospace;word-break:break-all;">
-                      <a href="${esc(storeUrl)}" style="color:#0C831F;text-decoration:none;font-weight:700;">${esc(storeUrl)}</a>
+                    <td style="padding:12px 16px;">
+                      <div style="font-size:12px;font-weight:700;color:#111827;margin-bottom:6px;">Store Summary</div>
+                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:13px;">
+                        <tr><td style="padding:4px 0;color:#6b7280;width:38%;">Store Name</td><td align="right" style="padding:4px 0;font-weight:600;color:#111827;">${esc(params.shopName)}</td></tr>
+                        <tr><td style="padding:4px 0;color:#6b7280;border-top:1px solid #e5e7eb;">Assigned Role</td><td align="right" style="padding:4px 0;font-weight:600;color:#111827;border-top:1px solid #e5e7eb;">Store Owner</td></tr>
+                        <tr><td style="padding:4px 0;color:#6b7280;border-top:1px solid #e5e7eb;">Category</td><td align="right" style="padding:4px 0;color:#111827;border-top:1px solid #e5e7eb;">${esc(params.categoryLabel)}</td></tr>
+                        <tr><td style="padding:4px 0;color:#6b7280;border-top:1px solid #e5e7eb;">Mobile</td><td align="right" style="padding:4px 0;font-family:'Courier New',Courier,monospace;color:#111827;border-top:1px solid #e5e7eb;">${esc(params.mobileNumber)}</td></tr>
+                        <tr><td style="padding:4px 0;color:#6b7280;border-top:1px solid #e5e7eb;vertical-align:top;">Address</td><td align="right" style="padding:4px 0;color:#111827;border-top:1px solid #e5e7eb;">${esc(params.registeredAddress)}</td></tr>
+                        <tr><td style="padding:4px 0;color:#6b7280;border-top:1px solid #e5e7eb;">Login Email</td><td align="right" style="padding:4px 0;font-family:'Courier New',Courier,monospace;color:#111827;border-top:1px solid #e5e7eb;word-break:break-all;">${esc(params.ownerEmail)}</td></tr>
+                        <tr><td style="padding:4px 0;color:#6b7280;border-top:1px solid #e5e7eb;">Live Storefront</td><td align="right" style="padding:4px 0;border-top:1px solid #e5e7eb;word-break:break-all;"><a href="${esc(storeUrl)}" style="color:#c2410c;text-decoration:underline;">${esc(storeUrl)}</a></td></tr>
+                      </table>
                     </td>
-                  </tr>
-                  <tr>
-                    <td style="padding:9px 0;color:#6B7280;font-size:13px;border-top:1px solid #F3F4F6;">Dashboard Login URL</td>
-                    <td style="padding:9px 0;font-size:12px;font-family:'Courier New',monospace;border-top:1px solid #F3F4F6;word-break:break-all;">
-                      <a href="${esc(loginUrl)}" style="color:#FF6B00;text-decoration:none;font-weight:700;">${esc(loginUrl)}</a>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td style="padding:9px 0;color:#6B7280;font-size:13px;border-top:1px solid #F3F4F6;">Registered Email</td>
-                    <td style="padding:9px 0;font-family:'Courier New',monospace;font-weight:700;font-size:13px;color:#111827;border-top:1px solid #F3F4F6;word-break:break-all;">${esc(params.ownerEmail)}</td>
                   </tr>
                 </table>
 
                 ${passwordHighlightBox}
 
-                ${
-                  params.tempPassword
-                    ? `<div style="background:#ECFDF5;border:1px solid #A7F3D0;border-radius:10px;padding:12px 14px;margin-bottom:20px;font-size:12px;line-height:1.5;color:#065F46;">
-                        <strong>Security Note:</strong> For your protection, please change this temporary password immediately after your first login. You will also be prompted automatically on sign-in.
-                      </div>`
-                    : ''
-                }
-
-                <!-- Action Buttons -->
-                <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin-bottom:24px;">
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0 0;">
                   <tr>
-                    <td class="so-btn-cell" style="padding-right:10px;vertical-align:top;">
-                      <a href="${esc(loginUrl)}" class="so-btn" style="display:inline-block;background:#0C831F;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:14px;padding:13px 22px;border-radius:10px;">Open Owner Dashboard</a>
-                    </td>
-                    <td class="so-btn-cell" style="vertical-align:top;">
-                      <a href="${esc(storeUrl)}" class="so-btn" style="display:inline-block;background:#FF6B00;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:14px;padding:13px 22px;border-radius:10px;">View Live Store URL</a>
+                    <td align="center" bgcolor="#FF6B00" style="border-radius:6px;">
+                      <a href="${esc(loginUrl)}" style="display:inline-block;padding:12px 24px;font-size:14px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:6px;">Set Password &amp; Get Started</a>
                     </td>
                   </tr>
                 </table>
-
-                <!-- 3-Step Quick Start Tips -->
-                <div style="border-top:1px solid #E5E7EB;padding-top:18px;">
-                  <h2 style="margin:0 0 10px;font-size:15px;color:#111827;">3-Step Quick Start Guide</h2>
-                  <ol style="margin:0;padding-left:18px;font-size:13px;line-height:1.75;color:#4B5563;">
-                    <li>Sign in at <a href="${esc(loginUrl)}" style="color:#FF6B00;text-decoration:none;font-weight:600;">${esc(loginUrl)}</a> and set your new password.</li>
-                    <li>Add your catalog/menu items, verify your UPI ID, and set your opening hours.</li>
-                    <li>Download and print your QR code from <strong>QR Codes</strong> to start receiving direct orders.</li>
-                  </ol>
-                </div>
+                <p style="margin:12px 0 0;font-size:12px;line-height:1.5;color:#6b7280;word-break:break-all;">
+                  If the button does not work, copy and paste this link into your browser:<br />
+                  <a href="${esc(loginUrl)}" style="color:#c2410c;text-decoration:underline;">${esc(loginUrl)}</a>
+                </p>
               </td>
             </tr>
             <tr>
-              <td style="background:#F9FAFB;padding:16px 28px;border-top:1px solid #E5E7EB;font-size:12px;line-height:1.5;color:#6B7280;" class="so-card-pad">
-                Need help setting up? Contact SnapOrder Support at
-                <a href="mailto:${esc(params.supportEmail)}" style="color:#FF6B00;font-weight:600;text-decoration:none;">${esc(params.supportEmail)}</a>.
+              <td style="background-color:#f9fafb;padding:16px 28px;border-top:1px solid #e5e7eb;font-size:12px;line-height:1.5;color:#374151;">
+                Need help? Contact <a href="mailto:${esc(params.supportEmail)}" style="color:#111827;font-weight:600;text-decoration:underline;">${esc(params.supportEmail)}</a>
+                <p style="margin:6px 0 0;font-size:11px;color:#6b7280;">You received this email because a Duklo store owner account was created for ${esc(params.ownerEmail)}.</p>
+                <p style="margin:8px 0 0;font-size:11px;color:#9ca3af;">&copy; 2026 Duklo. All rights reserved.</p>
               </td>
             </tr>
           </table>
-          <div style="max-width:600px;margin:12px auto 0;font-size:11px;color:#9CA3AF;text-align:center;">
-            Zero-commission QR ordering · SnapOrder
-          </div>
         </td>
       </tr>
     </table>

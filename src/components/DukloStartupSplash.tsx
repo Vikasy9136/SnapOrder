@@ -15,14 +15,14 @@ export const DukloStartupSplash: React.FC<DukloStartupSplashProps> = ({
 }) => {
   return (
     <div
-      className="min-h-screen w-full bg-[#FFF5EB] dark:bg-[#0B1120] flex flex-col items-center justify-center p-6 text-center select-none"
+      className="min-h-screen w-full bg-[#F0FDF4] dark:bg-[#0B1120] flex flex-col items-center justify-center p-6 text-center select-none"
       role="status"
       aria-live="polite"
     >
       <div className="flex flex-col items-center gap-5">
-        <SnapOrderLogo size="lg" />
-        <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
-          <Loader2 className="w-4 h-4 text-[#FF6B00] animate-spin" aria-hidden="true" />
+        <SnapOrderLogo size="lg" variant="stacked" />
+        <div className="flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
+          <Loader2 className="w-4 h-4 text-[#0C831F] animate-spin" aria-hidden="true" />
           <span>{label}</span>
         </div>
       </div>

@@ -41,6 +41,8 @@ test('all corporate Duklo email templates render clean table-safe HTML with fall
   assert.match(invite.html, /Set Password &amp; Get Started/);
   assert.match(invite.html, /https:\/\/duklo\.in\/sales\?invite=abc/);
   assert.match(invite.html, /\+91 98765 43210/);
+  assert.match(invite.html, /\/brand\/logo-full\.png/);
+  assert.match(invite.html, /#0C831F/);
   assert.match(invite.html, /Duklo &mdash; Smart QR Ordering for Every Shop &amp; Restaurant/);
   assert.match(invite.html, /&copy; 2026 Duklo\. All rights reserved\./);
 
@@ -56,6 +58,7 @@ test('all corporate Duklo email templates render clean table-safe HTML with fall
     recipientName: 'Vikash',
     resetUrl: 'https://duklo.in/auth?mode=reset',
   });
+  assert.match(reset.html, /#0C831F/);
   assert.match(reset.html, /#FF6B00/);
   assert.match(reset.html, /Reset Password/);
   assert.match(reset.html, /safely ignore this email/);

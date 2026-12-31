@@ -116,9 +116,15 @@ function buildResellerWelcomeEmail(params: {
   resetLink?: string;
 }): { subject: string; html: string; text: string } {
   const subject = `Welcome to ${params.brandName} — Your Reseller Portal Login`;
-  const logoHtml = params.logoUrl
-    ? `<img src="${esc(params.logoUrl)}" alt="${esc(params.brandName)}" width="40" height="40" style="display:inline-block;vertical-align:middle;border-radius:10px;background:#FFFFFF;padding:4px;margin-right:10px;object-fit:contain;" />`
-    : '';
+  const fallbackSite = (() => {
+    try {
+      return new URL(params.loginUrl).origin;
+    } catch {
+      return 'https://duklo.in';
+    }
+  })();
+  const resolvedHeaderLogo = params.logoUrl || `${fallbackSite}/brand/logo-full.png`;
+  const logoHtml = `<img src="${esc(resolvedHeaderLogo)}" alt="${esc(params.brandName)}" height="52" style="display:block;height:52px;width:auto;max-width:220px;object-fit:contain;border:0;outline:none;" />`;
 
   const credentialBlock = params.tempPassword
     ? `<div style="margin:0 0 18px;background:#FFF5EB;border:2px dashed ${esc(params.primaryColor)};border-radius:14px;padding:16px;text-align:center;">
@@ -159,10 +165,8 @@ function buildResellerWelcomeEmail(params: {
         <td align="center">
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;width:100%;background-color:#ffffff;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;">
             <tr>
-              <td style="padding:18px 28px;background-color:#ffffff;border-bottom:3px solid ${esc(params.primaryColor)};">
-                <div style="font-size:18px;font-weight:700;color:#111827;line-height:1.2;">
-                  ${logoHtml}<span style="vertical-align:middle;">${esc(params.brandName)}</span>
-                </div>
+              <td style="padding:16px 28px;background-color:#ffffff;border-bottom:3px solid ${esc(params.primaryColor)};">
+                ${logoHtml}
               </td>
             </tr>
             <tr>
@@ -634,7 +638,7 @@ Deno.serve(async (req: Request) => {
     // Load dynamic brand settings from platform_settings
     let brandName = 'Duklo';
     let logoUrl: string | null = null;
-    let primaryColor = '#FF6B00';
+    let primaryColor = '#0C831F';
     let supportEmail = (Deno.env.get('SUPPORT_EMAIL') || 'vikashometv91@gmail.com').trim();
     try {
       const { data: pRow } = await admin

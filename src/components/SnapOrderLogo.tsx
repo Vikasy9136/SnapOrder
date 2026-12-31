@@ -1,13 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { useAppPreferences } from '../contexts/AppPreferencesContext';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
-import { DEFAULT_APP_LOGO_URL, splitBrandWordmark } from '../utils/platformSettings';
+import {
+  DEFAULT_APP_LOGO_URL,
+  DEFAULT_FULL_LOGO_URL,
+  splitBrandWordmark,
+} from '../utils/platformSettings';
 
 interface SnapOrderLogoProps {
   size?: 'sm' | 'md' | 'lg';
   inverted?: boolean;
   showWordmark?: boolean;
-  variant?: 'horizontal' | 'stacked';
+  variant?: 'horizontal' | 'stacked' | 'full';
+  className?: string;
 }
 
 export const SnapOrderLogo: React.FC<SnapOrderLogoProps> = ({
@@ -15,13 +20,15 @@ export const SnapOrderLogo: React.FC<SnapOrderLogoProps> = ({
   inverted = false,
   showWordmark = true,
   variant = 'horizontal',
+  className = '',
 }) => {
   const { settings } = usePlatformSettings();
   const { isDark } = useAppPreferences();
   const isLightText = inverted || isDark;
   const [logoFailed, setLogoFailed] = useState(false);
   const [firstPart, secondPart] = splitBrandWordmark(settings.brandName);
-  const resolvedLogoUrl = settings.logoUrl || DEFAULT_APP_LOGO_URL;
+  const isFullVariant = variant === 'full';
+  const resolvedLogoUrl = settings.logoUrl || (isFullVariant ? DEFAULT_FULL_LOGO_URL : DEFAULT_APP_LOGO_URL);
   const customLogo = !logoFailed ? resolvedLogoUrl : '';
   const initial = (settings.brandName || 'D').trim().charAt(0).toUpperCase() || 'D';
 
@@ -29,13 +36,58 @@ export const SnapOrderLogo: React.FC<SnapOrderLogoProps> = ({
     setLogoFailed(false);
   }, [resolvedLogoUrl]);
 
+  const isDefaultFullLogo = isFullVariant && resolvedLogoUrl === DEFAULT_FULL_LOGO_URL;
+  const isDefaultIconLogo = !isFullVariant && resolvedLogoUrl === DEFAULT_APP_LOGO_URL;
+
+  if (isFullVariant && customLogo) {
+    const fullSizeClass =
+      size === 'sm'
+        ? 'h-16 w-16 sm:h-20 sm:w-20'
+        : size === 'lg'
+          ? 'h-28 w-28 sm:h-32 sm:w-32'
+          : 'h-24 w-24 sm:h-28 sm:w-28';
+    const customHeightClass =
+      size === 'sm' ? 'h-12 sm:h-14' : size === 'lg' ? 'h-20 sm:h-24' : 'h-16 sm:h-20';
+
+    return (
+      <span
+        data-no-translate="true"
+        translate="no"
+        className={`inline-flex items-center justify-center shrink-0 select-none overflow-hidden ${
+          isDefaultFullLogo ? fullSizeClass : customHeightClass
+        } ${
+          isLightText
+            ? 'qr-preserve-light rounded-2xl bg-white'
+            : ''
+        } ${className}`}
+      >
+        <img
+          src={customLogo}
+          alt={`${settings.brandName} — Smart QR Ordering for Every Shop & Restaurant`}
+          className={
+            isDefaultFullLogo
+              ? `w-full h-full object-contain ${
+                  isLightText ? 'scale-[1.45]' : 'scale-[1.62] mix-blend-multiply'
+                }`
+              : `${customHeightClass} w-auto max-w-full object-contain ${
+                  isLightText ? '' : 'mix-blend-multiply'
+                }`
+          }
+          loading="eager"
+          decoding="async"
+          onError={() => setLogoFailed(true)}
+        />
+      </span>
+    );
+  }
+
   const iconSize =
     variant === 'stacked'
       ? size === 'sm'
-        ? 'w-14 h-14'
+        ? 'w-16 h-16'
         : size === 'lg'
           ? 'w-24 h-24'
-          : 'w-18 h-18'
+          : 'w-20 h-20'
       : size === 'sm'
         ? 'w-8 h-8'
         : size === 'lg'
@@ -51,18 +103,26 @@ export const SnapOrderLogo: React.FC<SnapOrderLogoProps> = ({
       translate="no"
       className={`inline-flex shrink-0 select-none ${
         variant === 'stacked' ? 'flex-col items-center gap-1.5' : 'items-center gap-2'
-      }`}
+      } ${className}`}
     >
       {customLogo ? (
         <span
-          className={`${iconSize} flex items-center justify-center shrink-0 overflow-hidden rounded-xl ${
-            inverted ? 'bg-white p-0.5 shadow-sm' : ''
+          className={`${iconSize} flex items-center justify-center shrink-0 overflow-hidden ${
+            isLightText ? 'qr-preserve-light rounded-xl bg-white' : ''
           }`}
         >
           <img
             src={customLogo}
             alt={settings.brandName}
-            className="w-full h-full object-contain"
+            className={`w-full h-full object-contain ${
+              isDefaultIconLogo
+                ? isLightText
+                  ? 'scale-[1.68]'
+                  : 'scale-[1.78] mix-blend-multiply'
+                : isLightText
+                  ? ''
+                  : 'mix-blend-multiply'
+            }`}
             loading="eager"
             decoding="async"
             onError={() => setLogoFailed(true)}
@@ -76,8 +136,8 @@ export const SnapOrderLogo: React.FC<SnapOrderLogoProps> = ({
           } ${inverted ? 'bg-white' : 'text-white'}`}
           style={
             inverted
-              ? { color: settings.primaryColor || '#FF6B00' }
-              : { backgroundColor: settings.primaryColor || '#FF6B00' }
+              ? { color: settings.primaryColor || '#0C831F' }
+              : { backgroundColor: settings.primaryColor || '#0C831F' }
           }
         >
           {initial}
@@ -91,7 +151,7 @@ export const SnapOrderLogo: React.FC<SnapOrderLogoProps> = ({
         >
           {firstPart}
           {secondPart && (
-            <span style={{ color: settings.primaryColor || '#FF6B00' }}>{secondPart}</span>
+            <span style={{ color: settings.primaryColor || '#0C831F' }}>{secondPart}</span>
           )}
         </span>
       )}

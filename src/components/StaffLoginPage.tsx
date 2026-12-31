@@ -90,18 +90,15 @@ export const StaffLoginPage: React.FC<StaffLoginPageProps> = ({
           <SnapOrderLogo size="sm" />
         </div>
 
-        <div className="text-center space-y-1.5">
-          <div className="w-12 h-12 mx-auto rounded-2xl bg-[#FFF5EB] text-[#FF6B00] flex items-center justify-center">
-            <KeyRound className="w-6 h-6" aria-hidden="true" />
+        <div className="text-center space-y-2">
+          <div className="flex justify-center">
+            <SnapOrderLogo variant="full" size="sm" />
           </div>
           <h1 className="text-xl sm:text-2xl font-extrabold text-[#111827] font-display">
             Staff Quick Login
           </h1>
           <p className="text-xs sm:text-sm text-slate-500">
             <span className="font-semibold text-[#111827]">{shop.name}</span> · Chef KDS &amp; Waiter Panel
-          </p>
-          <p className="text-[11px] font-medium text-slate-400">
-            {brandSettings.brandName} — {brandSettings.brandTagline || OFFICIAL_BRAND_TAGLINE}
           </p>
         </div>
 

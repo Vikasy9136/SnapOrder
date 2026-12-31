@@ -505,7 +505,7 @@ export const AdminBrandSettingsTab: React.FC = () => {
               type="submit"
               disabled={saving}
               className="inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold text-white shadow-sm cursor-pointer disabled:opacity-60"
-              style={{ backgroundColor: draft.primaryColor || '#FF6B00' }}
+              style={{ backgroundColor: draft.primaryColor || '#0C831F' }}
             >
               {saving ? (
                 <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -532,21 +532,25 @@ export const AdminBrandSettingsTab: React.FC = () => {
 
             <div className="p-4 bg-white border-b border-slate-200 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2 min-w-0">
-                <img
-                  src={draft.logoUrl || DEFAULT_APP_LOGO_URL}
-                  alt={draft.brandName}
-                  className="w-8 h-8 rounded-lg object-contain bg-white border border-slate-200 p-0.5 shrink-0"
-                />
+                <span className="w-9 h-9 overflow-hidden flex items-center justify-center shrink-0">
+                  <img
+                    src={draft.logoUrl || DEFAULT_APP_LOGO_URL}
+                    alt={draft.brandName}
+                    className={`w-full h-full object-contain mix-blend-multiply ${
+                      !draft.logoUrl ? 'scale-[1.78]' : ''
+                    }`}
+                  />
+                </span>
                 <span className="text-sm font-bold font-display leading-none text-[#0B1220] truncate">
                   {wordFirst}
                   {wordSecond && (
-                    <span style={{ color: draft.primaryColor || '#FF6B00' }}>{wordSecond}</span>
+                    <span style={{ color: draft.primaryColor || '#0C831F' }}>{wordSecond}</span>
                   )}
                 </span>
               </div>
               <span
                 className="inline-flex items-center rounded-full px-3 py-1.5 text-[11px] font-bold text-white shrink-0"
-                style={{ backgroundColor: draft.primaryColor || '#FF6B00' }}
+                style={{ backgroundColor: draft.primaryColor || '#0C831F' }}
               >
                 Order Now
               </span>
@@ -562,7 +566,7 @@ export const AdminBrandSettingsTab: React.FC = () => {
                 </div>
                 <span
                   className="inline-flex items-center rounded-md px-2 py-0.5 text-[10px] font-bold text-white shrink-0"
-                  style={{ backgroundColor: draft.secondaryColor || '#0C831F' }}
+                  style={{ backgroundColor: draft.secondaryColor || '#FF6B00' }}
                 >
                   Open
                 </span>

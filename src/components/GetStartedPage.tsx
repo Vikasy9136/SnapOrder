@@ -560,16 +560,14 @@ export const GetStartedPage: React.FC<GetStartedPageProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           {/* Left: Onboarding Form */}
           <div className="lg:col-span-7 bg-white rounded-3xl border border-[#E5E7EB] shadow-xl p-6 sm:p-8 space-y-6">
-            <div className="space-y-2">
+            <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
+                <SnapOrderLogo variant="full" size="sm" />
                 <div className="inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] px-3 py-1 text-xs font-bold text-[#065F46]">
                   <ShieldCheck className="w-3.5 h-3.5 text-[#0C831F]" aria-hidden="true" />
                   {trialDays}-Day Free Trial · Zero Commission
                 </div>
               </div>
-              <p className="text-xs font-medium text-[#6B7280]">
-                {brandSettings.brandName} — {brandSettings.brandTagline || OFFICIAL_BRAND_TAGLINE}
-              </p>
               <h1 className="mt-3 text-2xl sm:text-3xl font-extrabold text-[#111827] tracking-tight">
                 Launch your online store
               </h1>

@@ -8,6 +8,11 @@
 }
 
 :root {
+  --brand-primary: #0C831F;
+  --brand-primary-hover: #096B19;
+  --brand-secondary: #FF6B00;
+  --brand-secondary-hover: #E65A00;
+
   --brand-orange: #FF6B00;
   --brand-orange-hover: #E65A00;
   --brand-orange-soft: #FFF5EB;
@@ -15,6 +20,7 @@
   --brand-orange-border: #FED7AA;
 
   --brand-green: #0C831F;
+  --brand-green-hover: #096B19;
   --brand-green-accent: #16A34A;
   --brand-green-bg: #ECFDF5;
   --brand-green-text: #065F46;
@@ -93,26 +99,26 @@ html.dark {
 
 .hero-peach-glow {
   background:
-    radial-gradient(62% 55% at 72% 28%, rgba(255, 224, 194, 0.58) 0%, rgba(255, 245, 235, 0.45) 45%, rgba(255, 255, 255, 0) 78%),
-    radial-gradient(45% 50% at 15% 10%, rgba(255, 245, 235, 0.85) 0%, rgba(255, 255, 255, 0) 70%),
+    radial-gradient(60% 52% at 74% 26%, rgba(16, 185, 129, 0.14) 0%, rgba(236, 253, 245, 0.52) 44%, rgba(255, 255, 255, 0) 78%),
+    radial-gradient(46% 50% at 14% 12%, rgba(255, 107, 0, 0.08) 0%, rgba(255, 255, 255, 0) 72%),
     #FFFFFF;
 }
 
 html.dark .hero-peach-glow {
   background:
-    radial-gradient(62% 55% at 72% 28%, rgba(255, 107, 0, 0.18) 0%, rgba(255, 107, 0, 0.06) 45%, rgba(11, 17, 32, 0) 78%),
-    radial-gradient(45% 50% at 15% 10%, rgba(16, 185, 129, 0.10) 0%, rgba(11, 17, 32, 0) 70%),
+    radial-gradient(62% 55% at 72% 28%, rgba(16, 185, 129, 0.18) 0%, rgba(16, 185, 129, 0.06) 45%, rgba(11, 17, 32, 0) 78%),
+    radial-gradient(45% 50% at 15% 10%, rgba(255, 107, 0, 0.10) 0%, rgba(11, 17, 32, 0) 70%),
     #0B1120;
 }
 
 .auth-peach-glow {
   background:
-    radial-gradient(55% 50% at 50% 0%, rgba(255, 224, 194, 0.55) 0%, rgba(255, 245, 235, 0.45) 48%, #FFFFFF 100%);
+    radial-gradient(55% 50% at 50% 0%, rgba(16, 185, 129, 0.13) 0%, rgba(255, 107, 0, 0.05) 48%, #FFFFFF 100%);
 }
 
 html.dark .auth-peach-glow {
   background:
-    radial-gradient(55% 50% at 50% 0%, rgba(255, 107, 0, 0.16) 0%, rgba(15, 23, 42, 0.92) 52%, #0B1120 100%);
+    radial-gradient(55% 50% at 50% 0%, rgba(16, 185, 129, 0.16) 0%, rgba(15, 23, 42, 0.92) 52%, #0B1120 100%);
 }
 
 .saas-card {
@@ -126,13 +132,13 @@ html.dark .auth-peach-glow {
 }
 
 .btn-brand-orange {
-  background-color: var(--brand-orange);
+  background-color: var(--brand-green);
   color: #FFFFFF;
   transition: background-color 160ms ease, transform 160ms ease, box-shadow 160ms ease;
 }
 
 .btn-brand-orange:hover {
-  background-color: var(--brand-orange-hover);
+  background-color: var(--brand-green-hover);
 }
 
 /* ==========================================================================

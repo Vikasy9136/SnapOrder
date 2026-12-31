@@ -381,8 +381,8 @@ function buildReceiptEmailTemplate(params: {
         <td align="center">
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;width:100%;background-color:#ffffff;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;">
             <tr>
-              <td style="padding:18px 28px;background-color:#ffffff;border-bottom:3px solid ${esc(params.primaryColor)};">
-                <div style="font-size:18px;font-weight:700;color:#111827;line-height:1.2;">${esc(params.brandName)}</div>
+              <td style="padding:16px 28px;background-color:#ffffff;border-bottom:3px solid ${esc(params.primaryColor)};">
+                <img src="${esc(`${params.siteUrl.replace(/\/+$/, '')}/brand/logo-full.png`)}" alt="${esc(params.brandName)}" height="52" style="display:block;height:52px;width:auto;max-width:220px;object-fit:contain;border:0;outline:none;" />
               </td>
             </tr>
             <tr>
@@ -733,10 +733,10 @@ Deno.serve(async (req: Request) => {
     const brandName = String(pRow.brand_name || pRow.app_name || 'Duklo').trim();
     const primaryColor = /^#[0-9a-fA-F]{6}$/.test(String(pRow.primary_color || '').trim())
       ? String(pRow.primary_color).trim()
-      : '#FF6B00';
+      : '#0C831F';
     const secondaryColor = /^#[0-9a-fA-F]{6}$/.test(String(pRow.secondary_color || '').trim())
       ? String(pRow.secondary_color).trim()
-      : '#0C831F';
+      : '#FF6B00';
     const developerCredit = String(
       pRow.developer_credit_text || pRow.developer_credit || 'Developed by Vikas Yadav'
     ).trim();

@@ -23,7 +23,9 @@ export interface PlatformSettings {
   updatedAt?: string;
 }
 
-export const DEFAULT_APP_LOGO_URL = '/brand/snaporder-mark.png';
+export const DEFAULT_APP_LOGO_URL = '/brand/logo-icon.png';
+export const DEFAULT_FULL_LOGO_URL = '/brand/logo-full.png';
+export const DEFAULT_APP_ICON_URL = '/brand/app-icon-512.png';
 
 export const OFFICIAL_BRAND_TAGLINE = 'Smart QR Ordering for Every Shop & Restaurant';
 export const OFFICIAL_SHORT_TAGLINE = 'Scan. Order. Pay.';
@@ -49,8 +51,8 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   },
   developerCreditText: 'Developed by Vikas Yadav',
   developerCreditUrl: '',
-  primaryColor: '#FF6B00',
-  secondaryColor: '#0C831F',
+  primaryColor: '#0C831F',
+  secondaryColor: '#FF6B00',
 };
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -96,6 +98,9 @@ export function normalizePlatformSettings(
 ): PlatformSettings {
   const d = DEFAULT_PLATFORM_SETTINGS;
   const rawSocial = input?.socialLinks || {};
+  const rawPrimary = sanitizeHexColor(input?.primaryColor, d.primaryColor);
+  const rawSecondary = sanitizeHexColor(input?.secondaryColor, d.secondaryColor);
+  const isLegacyDefaultPalette = rawPrimary === '#FF6B00' && rawSecondary === '#0C831F';
   return {
     id: 1,
     brandName: cleanStr(input?.brandName) || d.brandName,
@@ -114,8 +119,8 @@ export function normalizePlatformSettings(
     },
     developerCreditText: cleanStr(input?.developerCreditText) || d.developerCreditText,
     developerCreditUrl: sanitizeExternalUrl(input?.developerCreditUrl),
-    primaryColor: sanitizeHexColor(input?.primaryColor, d.primaryColor),
-    secondaryColor: sanitizeHexColor(input?.secondaryColor, d.secondaryColor),
+    primaryColor: isLegacyDefaultPalette ? d.primaryColor : rawPrimary,
+    secondaryColor: isLegacyDefaultPalette ? d.secondaryColor : rawSecondary,
     updatedAt: input?.updatedAt,
   };
 }

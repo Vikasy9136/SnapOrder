@@ -144,7 +144,7 @@ Deno.serve(async (req: Request) => {
       'Duklo'
     ).trim();
     const logoUrl = String(
-      (platformRow as Record<string, unknown> | null)?.logo_url || '/pwa-192x192.png'
+      (platformRow as Record<string, unknown> | null)?.logo_url || '/brand/app-icon-512.png'
     ).trim();
     const supportEmail = String(
       (platformRow as Record<string, unknown> | null)?.support_email || 'vikashometv91@gmail.com'
@@ -162,7 +162,7 @@ Deno.serve(async (req: Request) => {
     const notificationPayload = JSON.stringify({
       title: `${appName}: New Order #${orderCode}`,
       body: `${String(orderRow.customer_name || 'Customer')} · ₹${amount.toLocaleString('en-IN')} (${paymentTag})`,
-      icon: logoUrl || '/pwa-192x192.png',
+      icon: logoUrl || '/brand/app-icon-512.png',
       data: {
         url: targetUrl,
         orderId: String(orderRow.id),

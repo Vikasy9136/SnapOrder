@@ -465,12 +465,9 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
           <AppearanceControls compact />
         </div>
         <div className="w-full max-w-md bg-white rounded-3xl border border-[#FED7AA] shadow-lg p-6 sm:p-8 space-y-6">
-          <div className="flex flex-col items-center text-center space-y-2">
-            <SnapOrderLogo size="md" />
-            <p className="text-xs font-medium text-[#6B7280]">
-              {brandSettings.brandTagline || OFFICIAL_BRAND_TAGLINE}
-            </p>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FFF5EB] border border-[#FED7AA] px-3 py-1 text-[11px] font-bold text-[#C2410C]">
+          <div className="flex flex-col items-center text-center space-y-2.5">
+            <SnapOrderLogo variant="full" size="md" />
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] px-3 py-1 text-[11px] font-bold text-[#065F46]">
               <Briefcase className="w-3.5 h-3.5" />
               Sales Agent &amp; Reseller Portal
             </span>

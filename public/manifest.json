@@ -6,27 +6,21 @@
   "display": "standalone",
   "start_url": "/dashboard",
   "scope": "/",
-  "background_color": "#0B1324",
-  "theme_color": "#FF6B00",
+  "background_color": "#FFFFFF",
+  "theme_color": "#0C831F",
   "orientation": "portrait-primary",
   "icons": [
     {
-      "src": "/pwa-192x192.png",
+      "src": "/brand/app-icon-512.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any"
+      "purpose": "any maskable"
     },
     {
-      "src": "/pwa-512x512.png",
+      "src": "/brand/app-icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "/pwa-maskable-512x512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "maskable"
+      "purpose": "any maskable"
     }
   ]
 }

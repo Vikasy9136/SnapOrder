@@ -4,7 +4,11 @@ import type { QrCodeRecord, TableQrRecord } from '../types';
 import { buildQrRedirectUrl } from './qrInventory';
 import { buildTableQrFilename, buildTableQrRedirectUrl } from './tableQr';
 import { getPlatformSettingsSnapshot } from '../contexts/PlatformSettingsContext';
-import { DEFAULT_APP_LOGO_URL, OFFICIAL_BRAND_TAGLINE } from './platformSettings';
+import {
+  DEFAULT_APP_LOGO_URL,
+  DEFAULT_FULL_LOGO_URL,
+  OFFICIAL_BRAND_TAGLINE,
+} from './platformSettings';
 import {
   buildSimpleQrFilename,
   buildStandeeFooterLines,
@@ -175,8 +179,8 @@ export async function exportQrBatchPdf(params: ExportQrBatchPdfParams): Promise<
   const brand = getPlatformSettingsSnapshot();
   const appName = (brand.brandName || 'Duklo').trim();
   const tagline = (brand.brandTagline || OFFICIAL_BRAND_TAGLINE).trim();
-  const [pr, pg, pb] = hexToRgb(brand.primaryColor, [255, 107, 0]);
-  const [sr, sg, sb] = hexToRgb(brand.secondaryColor, [12, 131, 31]);
+  const [pr, pg, pb] = hexToRgb(brand.primaryColor, [12, 131, 31]);
+  const [sr, sg, sb] = hexToRgb(brand.secondaryColor, [255, 107, 0]);
 
   const {
     items,
@@ -200,13 +204,17 @@ export async function exportQrBatchPdf(params: ExportQrBatchPdfParams): Promise<
 
   // Pre-load brand logo (always falling back to the existing built-in app logo asset)
   // & optional custom store logo once as base64 PNG dataURLs (zero CORS issues)
-  const [primaryLogoPng, fallbackLogoPng, customStoreLogoPng, upiStripPng] = await Promise.all([
+  const [primaryLogoPng, fallbackFullLogoPng, customStoreLogoPng, upiStripPng] = await Promise.all([
     brand.logoUrl ? loadImageAsPngDataUrl(brand.logoUrl) : Promise.resolve(null),
-    loadImageAsPngDataUrl(DEFAULT_APP_LOGO_URL),
+    loadImageAsPngDataUrl(DEFAULT_FULL_LOGO_URL),
     mode === 'custom' ? loadImageAsPngDataUrl(customStoreLogoUrl) : Promise.resolve(null),
     rasterizeUpiStripToPngDataUrl(2),
   ]);
-  const brandLogoPng = primaryLogoPng || fallbackLogoPng;
+  const fallbackIconPng = !primaryLogoPng && !fallbackFullLogoPng
+    ? await loadImageAsPngDataUrl(DEFAULT_APP_LOGO_URL)
+    : null;
+  const usingFullLogo = !primaryLogoPng && Boolean(fallbackFullLogoPng);
+  const brandLogoPng = primaryLogoPng || fallbackFullLogoPng || fallbackIconPng;
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
   const grid = getStandeeGridConfig(layout);
@@ -261,8 +269,17 @@ export async function exportQrBatchPdf(params: ExportQrBatchPdfParams): Promise<
       doc.rect(x, y + headerH - 0.9 * s, grid.cardW, 0.9 * s, 'F');
     }
 
-    // Dynamic brand logo (prominent rounded white plate) + bold app_name + short tagline inside header
-    if (brandLogoPng) {
+    // Dynamic brand logo (prominent rounded white plate) inside header
+    if (brandLogoPng && usingFullLogo) {
+      const logoSize = 12.6 * s;
+      const plateW = logoSize + 4.4 * s;
+      const plateH = logoSize + 0.8 * s;
+      const plateX = cx - plateW / 2;
+      const plateY = y + (headerH - plateH) / 2 - 0.25 * s;
+      doc.setFillColor(255, 255, 255);
+      doc.roundedRect(plateX, plateY, plateW, plateH, 2.2 * s, 2.2 * s, 'F');
+      doc.addImage(brandLogoPng, 'PNG', cx - logoSize / 2, plateY + 0.4 * s, logoSize, logoSize, undefined, 'FAST');
+    } else if (brandLogoPng) {
       const logoSize = 9.8 * s;
       const logoBoxX = x + 3.8 * s;
       const logoBoxY = y + (headerH - logoSize) / 2 - 0.35 * s;
@@ -661,11 +678,11 @@ export async function exportTableQrBatchPdf(
   const brand = getPlatformSettingsSnapshot();
   const appName = (brand.brandName || 'Duklo').trim();
   const tagline = 'Dine-In Table QR Ordering';
-  const primaryHex = brand.primaryColor || '#FF6B00';
-  const secondaryHex = brand.secondaryColor || '#0C831F';
+  const primaryHex = brand.primaryColor || '#0C831F';
+  const secondaryHex = brand.secondaryColor || '#FF6B00';
   const isDarkMatte = mode === 'custom' && theme === 'dark_matte';
-  const [pr, pg, pb] = hexToRgb(primaryHex, [255, 107, 0]);
-  const [sr, sg, sb] = hexToRgb(secondaryHex, [12, 131, 31]);
+  const [pr, pg, pb] = hexToRgb(primaryHex, [12, 131, 31]);
+  const [sr, sg, sb] = hexToRgb(secondaryHex, [255, 107, 0]);
   const headerRgb: [number, number, number] = isDarkMatte ? [15, 23, 42] : [pr, pg, pb];
   const bracketRgb: [number, number, number] = isDarkMatte ? [pr, pg, pb] : [sr, sg, sb];
   const footerLines = buildStandeeFooterLines({
@@ -674,7 +691,9 @@ export async function exportTableQrBatchPdf(
   });
 
   const [appLogoPng, tableUpiStripPng] = await Promise.all([
-    loadImageAsPngDataUrl(brand.logoUrl || DEFAULT_APP_LOGO_URL),
+    loadImageAsPngDataUrl(brand.logoUrl || DEFAULT_FULL_LOGO_URL).then(
+      (img) => img || loadImageAsPngDataUrl(DEFAULT_APP_LOGO_URL)
+    ),
     rasterizeUpiStripToPngDataUrl(2),
   ]);
   const grid = getStandeeGridConfig(layout);
@@ -716,7 +735,17 @@ export async function exportTableQrBatchPdf(
       doc.rect(x, y + headerH - 0.9 * s, grid.cardW, 0.9 * s, 'F');
     }
 
-    if (appLogoPng) {
+    const usingFullTableLogo = !brand.logoUrl && Boolean(appLogoPng);
+    if (appLogoPng && usingFullTableLogo) {
+      const logoSize = 11.6 * s;
+      const plateW = logoSize + 4.0 * s;
+      const plateH = logoSize + 0.8 * s;
+      const plateX = cx - plateW / 2;
+      const plateY = y + (headerH - plateH) / 2 - 0.2 * s;
+      doc.setFillColor(255, 255, 255);
+      doc.roundedRect(plateX, plateY, plateW, plateH, 2.0 * s, 2.0 * s, 'F');
+      doc.addImage(appLogoPng, 'PNG', cx - logoSize / 2, plateY + 0.4 * s, logoSize, logoSize, undefined, 'FAST');
+    } else if (appLogoPng) {
       const logoSize = 8.4 * s;
       const logoX = x + 3.8 * s;
       const logoY = y + (headerH - logoSize) / 2;

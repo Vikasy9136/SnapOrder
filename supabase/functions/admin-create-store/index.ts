@@ -345,8 +345,8 @@ function buildBrandedWelcomeEmail(params: {
         <td align="center">
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;width:100%;background-color:#ffffff;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;">
             <tr>
-              <td style="padding:18px 28px;background-color:#ffffff;border-bottom:3px solid #FF6B00;">
-                <div style="font-size:18px;font-weight:700;color:#111827;line-height:1.2;">Duklo</div>
+              <td style="padding:16px 28px;background-color:#ffffff;border-bottom:3px solid #0C831F;">
+                <img src="${esc(`${params.siteUrl.replace(/\/+$/, '')}/brand/logo-full.png`)}" alt="Duklo" height="52" style="display:block;height:52px;width:auto;max-width:220px;object-fit:contain;border:0;outline:none;" />
               </td>
             </tr>
             <tr>
@@ -378,7 +378,7 @@ function buildBrandedWelcomeEmail(params: {
 
                 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0 0;">
                   <tr>
-                    <td align="center" bgcolor="#FF6B00" style="border-radius:6px;">
+                    <td align="center" bgcolor="#0C831F" style="border-radius:6px;">
                       <a href="${esc(loginUrl)}" style="display:inline-block;padding:12px 24px;font-size:14px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:6px;">Set Password &amp; Get Started</a>
                     </td>
                   </tr>

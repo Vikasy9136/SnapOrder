@@ -48,6 +48,7 @@ import { UpiPaymentStrip } from './UpiPaymentStrip';
 import { QrScannerModal } from './QrScannerModal';
 import { SearchableSelect } from './SearchableSelect';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
+import { DEFAULT_FULL_LOGO_URL } from '../utils/platformSettings';
 import { useToast } from './Toast';
 
 interface TableQrManagerProps {
@@ -532,8 +533,17 @@ export const TableQrManager: React.FC<TableQrManagerProps> = ({
           <div className="lg:col-span-4 rounded-xl border border-slate-200 bg-slate-50 p-3 flex flex-col items-center text-center">
             <div className="text-[11px] font-bold text-slate-500 mb-2">Blank Standee Preview</div>
             <div className="qr-preserve-light w-48 rounded-xl border border-slate-200 bg-white overflow-hidden shadow-xs">
-              <div className="bg-[#FF6B00] text-white px-2.5 py-2 text-xs font-extrabold">
-                {brandSettings.brandName} · Dine-In
+              <div className="bg-[#0C831F] text-white px-2.5 py-2 flex flex-col items-center gap-1">
+                <div className="bg-white rounded-xl overflow-hidden h-12 w-12 flex items-center justify-center">
+                  <img
+                    src={brandSettings.logoUrl || DEFAULT_FULL_LOGO_URL}
+                    alt={brandSettings.brandName}
+                    className={`w-full h-full object-contain ${!brandSettings.logoUrl ? 'scale-[1.42]' : 'p-1'}`}
+                  />
+                </div>
+                <span className="text-[9px] font-bold tracking-wider uppercase text-white/95">
+                  Dine-In Table QR
+                </span>
               </div>
               <div className="p-2.5 space-y-2">
                 <div className="rounded-lg border border-dashed border-slate-400 px-2 py-1.5 text-left">
@@ -700,11 +710,20 @@ export const TableQrManager: React.FC<TableQrManagerProps> = ({
               <div className="text-[11px] font-bold text-slate-500 mb-2">Live Custom Preview</div>
               <div className="qr-preserve-light w-48 rounded-xl border border-slate-200 bg-white overflow-hidden shadow-xs">
                 <div
-                  className={`px-2.5 py-2 text-xs font-extrabold text-white ${
-                    customTheme === 'dark_matte' ? 'bg-slate-900 border-b-2 border-[#FF6B00]' : 'bg-[#FF6B00]'
+                  className={`px-2.5 py-2 flex flex-col items-center gap-1 text-white ${
+                    customTheme === 'dark_matte' ? 'bg-slate-900 border-b-2 border-[#0C831F]' : 'bg-[#0C831F]'
                   }`}
                 >
-                  {brandSettings.brandName} · Dine-In
+                  <div className="bg-white rounded-xl overflow-hidden h-12 w-12 flex items-center justify-center">
+                    <img
+                      src={brandSettings.logoUrl || DEFAULT_FULL_LOGO_URL}
+                      alt={brandSettings.brandName}
+                      className={`w-full h-full object-contain ${!brandSettings.logoUrl ? 'scale-[1.42]' : 'p-1'}`}
+                    />
+                  </div>
+                  <span className="text-[9px] font-bold tracking-wider uppercase text-white/95">
+                    Dine-In Table QR
+                  </span>
                 </div>
                 <div className="p-2.5 space-y-2">
                   <div className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 space-y-1">

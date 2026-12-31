@@ -719,7 +719,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
     const storeTitle = `${shop.name} — Order Online on ${brandSettings.brandName}`;
     const storeDesc =
       shop.tagline || `Order directly from ${shop.name} with zero commission and direct UPI checkout.`;
-    const ogImg = shop.themeConfig?.bannerUrl || shop.heroImageUrl || '/og-image.png';
+    const ogImg = shop.themeConfig?.bannerUrl || shop.heroImageUrl || '/brand/app-icon-512.png';
 
     document.title = storeTitle;
     const setMeta = (selector: string, content: string) => {

@@ -110,13 +110,11 @@ function syncDocumentBrandMeta(settings: PlatformSettings): void {
     const mime = isSvg ? 'image/svg+xml' : 'image/png';
     updateFaviconLink('link[rel="icon"][sizes="32x32"]', cleanUrl, mime);
     updateFaviconLink('link[rel="icon"][sizes="16x16"]', cleanUrl, mime);
-    updateFaviconLink('link[rel="icon"][type="image/svg+xml"]', cleanUrl, mime);
+    updateFaviconLink('link[rel="icon"][type="image/png"]', cleanUrl, mime);
     updateFaviconLink('link[rel="apple-touch-icon"]', cleanUrl);
   } else {
-    updateFaviconLink('link[rel="icon"][sizes="32x32"]', '/favicon-32x32.png', 'image/png');
-    updateFaviconLink('link[rel="icon"][sizes="16x16"]', '/favicon-16x16.png', 'image/png');
-    updateFaviconLink('link[rel="icon"][type="image/svg+xml"]', '/icon.svg', 'image/svg+xml');
-    updateFaviconLink('link[rel="apple-touch-icon"]', '/apple-touch-icon.png');
+    updateFaviconLink('link[rel="icon"][type="image/png"]', '/brand/logo-icon.png', 'image/png');
+    updateFaviconLink('link[rel="apple-touch-icon"]', '/brand/app-icon-512.png');
   }
 
   document.documentElement.style.setProperty('--brand-primary', settings.primaryColor);

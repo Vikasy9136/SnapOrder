@@ -8,12 +8,12 @@ import {
   LogOut,
   Mail,
   ShieldCheck,
-  Store,
 } from 'lucide-react';
 import type { AuthUser, PortalRoute, Shop } from '../types';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 import { OFFICIAL_BRAND_TAGLINE } from '../utils/platformSettings';
 import { BrandFooterCredit } from './BrandFooterCredit';
+import { SnapOrderLogo } from './SnapOrderLogo';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
   sendSupabasePasswordReset,
@@ -276,14 +276,14 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
             </div>
 
             <div className="relative z-10 mt-8 pt-4 border-t border-white/15 space-y-2 text-xs text-white/80">
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-2 font-medium">
-                  <Store className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>Powered by {brandSettings.brandName}</span>
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-white/70">
+                  Powered by
                 </div>
-                <p className="text-[11px] text-white/70 pl-6">
-                  {brandSettings.brandTagline || OFFICIAL_BRAND_TAGLINE}
-                </p>
+                <SnapOrderLogo variant="full" size="sm" inverted />
+                {brandSettings.brandTagline && brandSettings.brandTagline !== OFFICIAL_BRAND_TAGLINE && (
+                  <p className="text-[11px] text-white/75">{brandSettings.brandTagline}</p>
+                )}
               </div>
               {showLocalHint && assignedOwner && (
                 <div className="mt-2 rounded-lg bg-black/25 border border-white/15 p-3 space-y-1.5">

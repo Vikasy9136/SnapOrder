@@ -197,14 +197,8 @@ export const AdminLoginGate: React.FC<AdminLoginGateProps> = ({
               aria-hidden="true"
             />
             <div className="relative z-10">
-              <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-[#FF6B00] text-white shadow-lg shadow-orange-950/40 mb-5">
-                <ShieldCheck className="w-6 h-6" aria-hidden="true" />
-              </div>
-              <div className="mb-3">
-                <SnapOrderLogo size="sm" inverted />
-                <p className="mt-1.5 text-xs font-medium text-orange-200/95">
-                  {brandSettings.brandTagline || OFFICIAL_BRAND_TAGLINE}
-                </p>
+              <div className="mb-5">
+                <SnapOrderLogo variant="full" size="md" inverted />
               </div>
               <h1 className="text-2xl sm:text-3xl font-bold text-white leading-tight font-display">
                 Super Admin Console

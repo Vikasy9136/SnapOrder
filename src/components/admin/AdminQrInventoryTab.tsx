@@ -51,7 +51,11 @@ import { QRCodeImage } from '../QRCodeCanvas';
 import { UpiPaymentStrip } from '../UpiPaymentStrip';
 import { useToast } from '../Toast';
 import { usePlatformSettings } from '../../contexts/PlatformSettingsContext';
-import { DEFAULT_APP_LOGO_URL, OFFICIAL_BRAND_TAGLINE } from '../../utils/platformSettings';
+import {
+  DEFAULT_APP_LOGO_URL,
+  DEFAULT_FULL_LOGO_URL,
+  OFFICIAL_BRAND_TAGLINE,
+} from '../../utils/platformSettings';
 import { AdminLinkQrModal, AdminQrUnlinkConfirmModal } from './AdminQrLinkModal';
 import { SearchableSelect } from '../SearchableSelect';
 
@@ -116,28 +120,31 @@ const StandeeCardPreview: React.FC<StandeeCardPreviewProps> = ({
     <div className="qr-preserve-light rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col text-center shadow-xs h-full">
       {/* Header Band */}
       <div
-        className="w-full px-3 py-2.5 flex items-center justify-center gap-2.5 text-white"
+        className="w-full px-3 py-2 flex items-center justify-center text-white"
         style={{
           backgroundColor: headerColor,
           borderBottom: isDarkMatte ? `3px solid ${primaryHex}` : undefined,
         }}
       >
-        {showLogo && (
-          <div className="w-8 h-8 rounded-lg bg-white p-0.5 shrink-0 flex items-center justify-center shadow-xs">
+        {showLogo ? (
+          <div className="qr-preserve-light rounded-xl bg-white overflow-hidden flex items-center justify-center h-14 w-14">
             <img
-              src={headerLogoUrl}
-              alt={brandName}
-              className="w-full h-full object-contain"
+              src={headerLogoUrl === DEFAULT_APP_LOGO_URL ? DEFAULT_FULL_LOGO_URL : headerLogoUrl}
+              alt={`${brandName} — ${brandTagline || OFFICIAL_BRAND_TAGLINE}`}
+              className={`w-full h-full object-contain ${
+                headerLogoUrl === DEFAULT_APP_LOGO_URL ? 'scale-[1.42]' : 'p-1'
+              }`}
               onError={onHeaderLogoError}
             />
           </div>
-        )}
-        <div className={showLogo ? 'text-left min-w-0' : 'text-center min-w-0'}>
-          <div className="text-xs font-extrabold leading-tight truncate">{brandName}</div>
-          <div className="text-[9px] text-slate-100/90 leading-tight truncate">
-            {brandTagline || OFFICIAL_BRAND_TAGLINE}
+        ) : (
+          <div className="text-center min-w-0">
+            <div className="text-xs font-extrabold leading-tight truncate">{brandName}</div>
+            <div className="text-[9px] text-slate-100/90 leading-tight truncate">
+              {brandTagline || OFFICIAL_BRAND_TAGLINE}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Body */}
@@ -806,8 +813,8 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
     }
   };
 
-  const primaryHex = brandSettings.primaryColor || '#FF6B00';
-  const secondaryHex = brandSettings.secondaryColor || '#0C831F';
+  const primaryHex = brandSettings.primaryColor || '#0C831F';
+  const secondaryHex = brandSettings.secondaryColor || '#FF6B00';
 
   return (
     <div className="space-y-6">

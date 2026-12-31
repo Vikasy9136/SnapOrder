@@ -21,7 +21,7 @@ export const BrandFooterCredit: React.FC<BrandFooterCreditProps> = ({ className 
           target="_blank"
           rel="noopener noreferrer"
           className="font-semibold hover:underline"
-          style={{ color: settings.primaryColor || '#FF6B00' }}
+          style={{ color: settings.primaryColor || '#0C831F' }}
         >
           {credit}
         </a>

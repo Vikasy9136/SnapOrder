@@ -687,13 +687,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-8 items-center">
               {/* Left Column — Copy & CTAs */}
               <div className="lg:col-span-5 space-y-5">
-                <div>
+                <div className="space-y-3">
+                  <SnapOrderLogo variant="full" size="md" />
                   <h1 className="font-extrabold tracking-tight text-[#111827] leading-[1.04]">
                     {t('hero.titleLine1')}
                     <br />
                     {t('hero.titleLine2')}
                   </h1>
-                  <p className="mt-3 text-xl sm:text-2xl font-bold font-display text-[#FF6B00] leading-snug tracking-tight">
+                  <p className="text-xl sm:text-2xl font-bold font-display text-[#0C831F] dark:text-[#4ADE80] leading-snug tracking-tight">
                     {brandSettings.brandTagline || OFFICIAL_BRAND_TAGLINE}
                   </p>
                 </div>
@@ -1890,7 +1891,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-9 space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
             <div className="md:col-span-5 space-y-2.5">
-              <SnapOrderLogo size="sm" />
+              <SnapOrderLogo size="sm" variant="full" />
               <p className="text-xs text-[#6B7280] max-w-sm leading-relaxed">
                 {brandSettings.brandTagline || OFFICIAL_BRAND_TAGLINE}
               </p>

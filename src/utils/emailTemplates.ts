@@ -87,8 +87,8 @@ function renderEmailShell(params: {
   const brandTagline = (params.options?.brandTagline || DEFAULT_EMAIL_TAGLINE).trim() || DEFAULT_EMAIL_TAGLINE;
   const site = cleanSiteUrl(params.options?.siteUrl);
   const logoUrl = safeEmailUrl(
-    params.options?.logoUrl || `${site}/pwa-192x192.png`,
-    `${site}/pwa-192x192.png`
+    params.options?.logoUrl || `${site}/brand/logo-full.png`,
+    `${site}/brand/logo-full.png`
   );
   const supportEmail = (params.options?.supportEmail || 'support@duklo.in').trim();
   const supportPhone = (params.options?.supportPhone || '').trim();
@@ -107,7 +107,7 @@ function renderEmailShell(params: {
     params.ctaLabel && ctaSafeUrl
       ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0 0;">
           <tr>
-            <td align="center" bgcolor="#FF6B00" style="border-radius:6px;">
+            <td align="center" bgcolor="#0C831F" style="border-radius:6px;">
               <a href="${escapeHtml(ctaSafeUrl)}" target="_blank" rel="noopener noreferrer"
                 style="display:inline-block;padding:12px 24px;font-size:14px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:6px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;">
                 ${escapeHtml(params.ctaLabel)}
@@ -147,20 +147,11 @@ function renderEmailShell(params: {
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;width:100%;background-color:#ffffff;border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;">
           <!-- Header -->
           <tr>
-            <td style="padding:18px 28px;background-color:#ffffff;border-bottom:3px solid #FF6B00;">
+            <td style="padding:16px 28px;background-color:#ffffff;border-bottom:3px solid #0C831F;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                 <tr>
                   <td align="left" valign="middle">
-                    <table role="presentation" cellpadding="0" cellspacing="0" border="0">
-                      <tr>
-                        <td style="line-height:0;padding-right:10px;">
-                          <img src="${escapeHtml(logoUrl)}" width="28" height="28" alt="${escapeHtml(brandName)}" style="display:block;border:0;outline:none;border-radius:6px;" />
-                        </td>
-                        <td style="font-size:18px;font-weight:700;color:#111827;letter-spacing:-0.01em;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;">
-                          ${escapeHtml(brandName)}
-                        </td>
-                      </tr>
-                    </table>
+                    <img src="${escapeHtml(logoUrl)}" height="54" alt="${escapeHtml(brandName)}" style="display:block;border:0;outline:none;height:54px;width:auto;max-width:220px;object-fit:contain;" />
                   </td>
                 </tr>
               </table>

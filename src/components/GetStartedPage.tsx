@@ -49,9 +49,11 @@ import {
 } from '../utils/subscriptions';
 import { buildWaMeUrl } from '../utils/whatsapp';
 import { SnapOrderLogo } from './SnapOrderLogo';
+import { AppearanceControls } from './AppearanceControls';
 import { ImageUploadCameraField } from './ImageUploadCameraField';
 import { isSafeHttpOrRelativeUrl } from '../utils/theme';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
+import { OFFICIAL_BRAND_TAGLINE } from '../utils/platformSettings';
 
 export interface CompleteOnboardingPayload {
   shop: Shop;
@@ -541,13 +543,16 @@ export const GetStartedPage: React.FC<GetStartedPageProps> = ({
             <SnapOrderLogo size="sm" />
           </button>
 
-          <button
-            type="button"
-            onClick={() => onNavigate({ view: 'auth', mode: 'login' })}
-            className="text-xs sm:text-sm font-semibold text-[#FF6B00] hover:text-[#E65A00] whitespace-nowrap cursor-pointer"
-          >
-            Sign In
-          </button>
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <AppearanceControls compact />
+            <button
+              type="button"
+              onClick={() => onNavigate({ view: 'auth', mode: 'login' })}
+              className="text-xs sm:text-sm font-semibold text-[#FF6B00] hover:text-[#E65A00] whitespace-nowrap cursor-pointer"
+            >
+              Sign In
+            </button>
+          </div>
         </div>
       </header>
 
@@ -555,11 +560,16 @@ export const GetStartedPage: React.FC<GetStartedPageProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           {/* Left: Onboarding Form */}
           <div className="lg:col-span-7 bg-white rounded-3xl border border-[#E5E7EB] shadow-xl p-6 sm:p-8 space-y-6">
-            <div>
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] px-3 py-1 text-xs font-bold text-[#065F46]">
-                <ShieldCheck className="w-3.5 h-3.5 text-[#0C831F]" aria-hidden="true" />
-                {trialDays}-Day Free Trial · Zero Commission
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] px-3 py-1 text-xs font-bold text-[#065F46]">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#0C831F]" aria-hidden="true" />
+                  {trialDays}-Day Free Trial · Zero Commission
+                </div>
               </div>
+              <p className="text-xs font-medium text-[#6B7280]">
+                {brandSettings.brandName} — {brandSettings.brandTagline || OFFICIAL_BRAND_TAGLINE}
+              </p>
               <h1 className="mt-3 text-2xl sm:text-3xl font-extrabold text-[#111827] tracking-tight">
                 Launch your online store
               </h1>

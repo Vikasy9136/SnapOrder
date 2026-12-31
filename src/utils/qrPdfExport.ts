@@ -4,7 +4,7 @@ import type { QrCodeRecord, TableQrRecord } from '../types';
 import { buildQrRedirectUrl } from './qrInventory';
 import { buildTableQrFilename, buildTableQrRedirectUrl } from './tableQr';
 import { getPlatformSettingsSnapshot } from '../contexts/PlatformSettingsContext';
-import { DEFAULT_APP_LOGO_URL } from './platformSettings';
+import { DEFAULT_APP_LOGO_URL, OFFICIAL_BRAND_TAGLINE } from './platformSettings';
 import {
   buildSimpleQrFilename,
   buildStandeeFooterLines,
@@ -15,6 +15,7 @@ import {
   STANDEE_ACTION_BADGE,
   STANDEE_ACTION_TITLE,
   STANDEE_SCAN_HINT,
+  STANDEE_TAGLINE_COMPACT,
   type QrSheetLayout,
   type QrStandeeMode,
   type QrStandeeTheme,
@@ -173,7 +174,7 @@ export interface ExportQrBatchPdfParams {
 export async function exportQrBatchPdf(params: ExportQrBatchPdfParams): Promise<string> {
   const brand = getPlatformSettingsSnapshot();
   const appName = (brand.brandName || 'Duklo').trim();
-  const tagline = (brand.brandTagline || 'Smart QR Menu & Ordering').trim();
+  const tagline = (brand.brandTagline || OFFICIAL_BRAND_TAGLINE).trim();
   const [pr, pg, pb] = hexToRgb(brand.primaryColor, [255, 107, 0]);
   const [sr, sg, sb] = hexToRgb(brand.secondaryColor, [12, 131, 31]);
 
@@ -386,7 +387,7 @@ export async function exportQrBatchPdf(params: ExportQrBatchPdfParams): Promise<
       },
     });
 
-    const footerBlockH = (footerLines.phoneLine ? 7.4 : 5.2) * s;
+    const footerBlockH = (footerLines.phoneLine ? 9.8 : 7.6) * s;
     const stripW = grid.cardW - 6.0 * s;
     const stripH = stripW * (108 / 600);
     const stripY = y + grid.cardH - footerBlockH - stripH - 1.3 * s;
@@ -463,19 +464,29 @@ export async function exportQrBatchPdf(params: ExportQrBatchPdfParams): Promise<
 
     if (footerLines.phoneLine) {
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(4.4 * s);
+      doc.setFontSize(4.2 * s);
       doc.setTextColor(51, 65, 85);
-      doc.text(footerLines.phoneLine, cx, footDividerY + 3.0 * s, { align: 'center' });
+      doc.text(footerLines.phoneLine, cx, footDividerY + 2.7 * s, { align: 'center' });
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(4.0 * s);
+      doc.setTextColor(71, 85, 105);
+      doc.text(footerLines.poweredByLine, cx, footDividerY + 5.4 * s, { align: 'center' });
 
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(4.2 * s);
+      doc.setFontSize(3.4 * s);
       doc.setTextColor(100, 116, 139);
-      doc.text(footerLines.poweredByLine, cx, footDividerY + 6.0 * s, { align: 'center' });
+      doc.text(truncateToFit(doc, STANDEE_TAGLINE_COMPACT, grid.cardW - 6 * s), cx, footDividerY + 8.0 * s, { align: 'center' });
     } else {
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(4.4 * s);
+      doc.setFontSize(4.2 * s);
+      doc.setTextColor(71, 85, 105);
+      doc.text(footerLines.poweredByLine, cx, footDividerY + 3.1 * s, { align: 'center' });
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(3.4 * s);
       doc.setTextColor(100, 116, 139);
-      doc.text(footerLines.poweredByLine, cx, footDividerY + 3.5 * s, { align: 'center' });
+      doc.text(truncateToFit(doc, STANDEE_TAGLINE_COMPACT, grid.cardW - 6 * s), cx, footDividerY + 5.9 * s, { align: 'center' });
     }
   }
 
@@ -548,9 +559,12 @@ export async function exportSimpleStoreQrPng(params: ExportSimpleStoreQrParams):
   ctx.font = '700 28px system-ui, -apple-system, sans-serif';
   ctx.fillText('SCAN TO ORDER', canvas.width / 2, 1094);
 
+  ctx.fillStyle = '#475569';
+  ctx.font = '600 22px system-ui, -apple-system, sans-serif';
+  ctx.fillText(`Powered by ${appName}`, canvas.width / 2, 1152);
   ctx.fillStyle = '#64748B';
-  ctx.font = '500 22px system-ui, -apple-system, sans-serif';
-  ctx.fillText(`Powered by ${appName}`, canvas.width / 2, 1170);
+  ctx.font = '500 18px system-ui, -apple-system, sans-serif';
+  ctx.fillText(STANDEE_TAGLINE_COMPACT, canvas.width / 2, 1184);
 
   const filename = buildSimpleQrFilename({
     appName,
@@ -603,10 +617,14 @@ export async function exportSimpleStoreQrPdf(params: ExportSimpleStoreQrParams):
   doc.setTextColor(15, 23, 42);
   doc.text('SCAN TO ORDER', cx, 220, { align: 'center' });
 
-  doc.setFont('helvetica', 'normal');
+  doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
+  doc.setTextColor(71, 85, 105);
+  doc.text(`Powered by ${appName}`, cx, 230, { align: 'center' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
   doc.setTextColor(100, 116, 139);
-  doc.text(`Powered by ${appName}`, cx, 232, { align: 'center' });
+  doc.text(STANDEE_TAGLINE_COMPACT, cx, 236, { align: 'center' });
 
   const filename = buildSimpleQrFilename({
     appName,
@@ -809,7 +827,7 @@ export async function exportTableQrBatchPdf(
       color: { dark: '#0F172A', light: '#FFFFFF' },
     });
 
-    const footerBlockH = (footerLines.phoneLine ? 7.2 : 5.0) * s;
+    const footerBlockH = (footerLines.phoneLine ? 9.6 : 7.4) * s;
     const footerBottomY = y + grid.cardH - 1.6 * s;
     const stripW = grid.cardW - 6.0 * s;
     const stripH = stripW * (108 / 600);
@@ -861,15 +879,19 @@ export async function exportTableQrBatchPdf(
     doc.setLineWidth(0.2);
     doc.line(x + 4 * s, footerBottomY - footerBlockH + 0.4 * s, x + grid.cardW - 4 * s, footerBottomY - footerBlockH + 0.4 * s);
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(3.9 * s);
+    doc.setFontSize(3.8 * s);
     doc.setTextColor(100, 116, 139);
     if (footerLines.phoneLine) {
-      doc.text(truncateToFit(doc, footerLines.phoneLine, grid.cardW - 6 * s), cx, footerBottomY - 3.6 * s, { align: 'center' });
+      doc.text(truncateToFit(doc, footerLines.phoneLine, grid.cardW - 6 * s), cx, footerBottomY - 6.1 * s, { align: 'center' });
     }
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(4.2 * s);
+    doc.setFontSize(4.0 * s);
     doc.setTextColor(71, 85, 105);
-    doc.text(truncateToFit(doc, footerLines.poweredByLine, grid.cardW - 6 * s), cx, footerBottomY - 1.1 * s, { align: 'center' });
+    doc.text(truncateToFit(doc, footerLines.poweredByLine, grid.cardW - 6 * s), cx, footerBottomY - 3.6 * s, { align: 'center' });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(3.3 * s);
+    doc.setTextColor(100, 116, 139);
+    doc.text(truncateToFit(doc, STANDEE_TAGLINE_COMPACT, grid.cardW - 6 * s), cx, footerBottomY - 1.1 * s, { align: 'center' });
   }
 
   const filename = buildTableQrFilename([

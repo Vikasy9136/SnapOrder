@@ -28,8 +28,10 @@ import {
 } from '../utils/auth';
 import { useResetCooldown } from '../hooks/useResetCooldown';
 import { SnapOrderLogo } from './SnapOrderLogo';
+import { AppearanceControls } from './AppearanceControls';
 import { BrandFooterCredit } from './BrandFooterCredit';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
+import { OFFICIAL_BRAND_TAGLINE } from '../utils/platformSettings';
 
 interface AuthPageProps {
   initialMode?: AuthMode;
@@ -219,7 +221,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             <span className="h-5 w-px bg-[#E5E7EB] hidden sm:inline-block" aria-hidden="true" />
             <SnapOrderLogo size="sm" />
           </div>
-          <div className="flex items-center gap-4 text-xs font-semibold text-[#4B5563]">
+          <div className="flex items-center gap-3 sm:gap-4 text-xs font-semibold text-[#4B5563]">
+            <AppearanceControls compact />
             <button
               type="button"
               onClick={() => onNavigate({ view: 'contact' })}
@@ -249,6 +252,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         <div className={`w-full ${showLocalDirectory ? 'max-w-4xl lg:grid-cols-12' : 'max-w-md'} grid grid-cols-1 gap-6 items-stretch`}>
           {/* Left Form Card (Sign In / Forgot / Reset) */}
           <div className={`${showLocalDirectory ? 'lg:col-span-7' : ''} bg-white border border-[#E5E7EB] rounded-2xl saas-shadow-lg p-6 sm:p-8 flex flex-col justify-center`}>
+            <div className="mb-4 flex flex-col gap-1">
+              <SnapOrderLogo size="sm" />
+              <p className="text-xs font-medium text-[#6B7280]">
+                {brandSettings.brandTagline || OFFICIAL_BRAND_TAGLINE}
+              </p>
+            </div>
             <div className="mb-5 inline-flex items-center gap-1.5 self-start rounded-full bg-[#ECFDF5] border border-[#A7F3D0] px-3 py-1 text-[11px] font-semibold text-[#065F46]">
               <ShieldCheck className="w-3.5 h-3.5 text-[#0C831F]" aria-hidden="true" />
               Tenant Isolated · Protected Session

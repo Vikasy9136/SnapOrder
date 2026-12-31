@@ -43,6 +43,7 @@ import {
 import { isTableOrder, formatTableBadgeLabel, resolveEnableTableOrdering } from '../utils/tableOrdering';
 import { downloadOrderReceiptPdf, isOrderReceiptExpired } from '../utils/receiptPdf';
 import { CallWaiterWidget } from './CallWaiterWidget';
+import { AppearanceControls } from './AppearanceControls';
 import { OrderReviewCard } from './StoreReviews';
 import { SnapOrderLogo } from './SnapOrderLogo';
 import { BrandFooterCredit } from './BrandFooterCredit';
@@ -323,7 +324,8 @@ export const CustomerOrdersPage: React.FC<CustomerOrdersPageProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <AppearanceControls compact />
             <RealtimeLiveBadge status={ordersLiveStatus} />
             <button
               type="button"

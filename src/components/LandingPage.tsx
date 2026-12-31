@@ -77,6 +77,10 @@ import { StoreLoginFinderModal } from './StoreLoginFinderModal';
 import { StoreRatingBadge } from './StoreReviews';
 import { getShopRatingDisplay, isStorePubliclyAvailable } from '../utils/governance';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
+import { OFFICIAL_BRAND_TAGLINE, OFFICIAL_SHORT_TAGLINE } from '../utils/platformSettings';
+import { useAppPreferences } from '../contexts/AppPreferencesContext';
+import { AppearanceControls } from './AppearanceControls';
+import type { TranslationKey } from '../utils/i18n';
 import {
   MARKETPLACE_SEARCH_PLACEHOLDER,
   matchesProductSearch,
@@ -104,14 +108,15 @@ type CategoryFilterKey = 'all' | 'grocery' | 'restaurant' | 'bakery' | 'dairy' |
 const CATEGORY_PILLS: Array<{
   key: CategoryFilterKey;
   label: string;
+  labelKey: TranslationKey;
   Icon: React.ElementType;
   businessType?: 'retail' | 'restaurant';
 }> = [
-  { key: 'grocery', label: 'Grocery', Icon: ShoppingBasket, businessType: 'retail' },
-  { key: 'restaurant', label: 'Restaurant', Icon: UtensilsCrossed, businessType: 'restaurant' },
-  { key: 'bakery', label: 'Bakery', Icon: CakeSlice, businessType: 'restaurant' },
-  { key: 'dairy', label: 'Dairy', Icon: Milk, businessType: 'retail' },
-  { key: 'pharmacy', label: 'Pharmacy', Icon: Pill, businessType: 'retail' },
+  { key: 'grocery', label: 'Grocery', labelKey: 'category.grocery', Icon: ShoppingBasket, businessType: 'retail' },
+  { key: 'restaurant', label: 'Restaurant', labelKey: 'category.restaurant', Icon: UtensilsCrossed, businessType: 'restaurant' },
+  { key: 'bakery', label: 'Bakery', labelKey: 'category.bakery', Icon: CakeSlice, businessType: 'restaurant' },
+  { key: 'dairy', label: 'Dairy', labelKey: 'category.dairy', Icon: Milk, businessType: 'retail' },
+  { key: 'pharmacy', label: 'Pharmacy', labelKey: 'category.pharmacy', Icon: Pill, businessType: 'retail' },
 ];
 
 const THEME_SHOWCASE_TABS: Array<ThemeCategory> = [
@@ -137,6 +142,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onNavigate,
 }) => {
   const { settings: brandSettings } = usePlatformSettings();
+  const { t } = useAppPreferences();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [marketplaceSearch, setMarketplaceSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilterKey>('all');
@@ -489,26 +495,28 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="max-w-7xl mx-auto px-4 py-2 text-center text-[11px] sm:text-xs font-medium text-[#4B5563] flex items-center justify-center gap-1.5">
           <Sparkles className="w-3.5 h-3.5 text-[#FF6B00] shrink-0" aria-hidden="true" />
           <span className="truncate sm:whitespace-normal">
-            Transform Your Local Shop or Restaurant into an Online Store in 60 Seconds — Zero
-            Commission, Direct UPI
+            {t('announcement.bar')}
           </span>
         </div>
       </div>
 
       {/* 2. Sticky Main Navbar */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-[#E5E7EB]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-4">
           <button
             type="button"
             onClick={() => go({ view: 'landing' })}
-            className="cursor-pointer"
-            aria-label={`${brandSettings.brandName} Home`}
+            className="cursor-pointer shrink-0 flex flex-col items-start leading-tight"
+            aria-label={`${brandSettings.brandName} ${t('nav.home')}`}
           >
             <SnapOrderLogo size="md" />
+            <span className="hidden xl:block text-[10px] font-medium text-[#6B7280] pl-12 -mt-1 truncate max-w-[200px]">
+              {OFFICIAL_SHORT_TAGLINE}
+            </span>
           </button>
 
           <nav
-            className="hidden lg:flex items-center gap-7 text-sm font-medium text-[#4B5563]"
+            className="hidden lg:flex items-center gap-3.5 xl:gap-5 text-[13px] xl:text-sm font-medium text-[#4B5563] min-w-0"
             aria-label="Primary navigation"
           >
             <button
@@ -516,28 +524,28 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               onClick={() => scrollToSection('features')}
               className="hover:text-[#111827] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Features
+              {t('nav.features')}
             </button>
             <button
               type="button"
               onClick={() => scrollToSection('themes')}
               className="hover:text-[#111827] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Themes
+              {t('nav.themes')}
             </button>
             <button
               type="button"
               onClick={() => scrollToSection('how-it-works')}
               className="hover:text-[#111827] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              How it Works
+              {t('nav.howItWorks')}
             </button>
             <button
               type="button"
               onClick={() => scrollToSection('pricing')}
               className="hover:text-[#111827] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Pricing
+              {t('nav.pricing')}
             </button>
             <button
               type="button"
@@ -548,12 +556,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               }
               className="hover:text-[#111827] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Live Demo
+              {t('nav.liveDemo')}
             </button>
           </nav>
 
-          <div className="flex items-center gap-2.5 shrink-0">
-            <div className="hidden xl:block">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <AppearanceControls compact />
+            <div className="hidden 2xl:block">
               <PWAInstallButton />
             </div>
             {currentUser ? (
@@ -561,18 +570,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <button
                   type="button"
                   onClick={() => handleLaunchStore()}
-                  className="inline-flex items-center gap-1.5 rounded-full btn-brand-orange px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-semibold shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-full btn-brand-orange px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-semibold shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <span>{currentUser.name.split(' ')[0]} · Console</span>
+                  <span>{currentUser.name.split(' ')[0]} · {t('nav.console')}</span>
                   <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
                   onClick={onSignOut}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 hover:bg-red-100 px-3.5 py-2 text-xs font-semibold text-red-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 hover:bg-red-100 px-3 py-2 text-xs font-semibold text-red-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Logout</span>
+                  <span>{t('nav.logout')}</span>
                 </button>
               </div>
             ) : (
@@ -580,18 +589,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <button
                     type="button"
                     onClick={() => go({ view: 'auth', mode: 'login' })}
-                    className="hidden sm:inline-flex text-sm font-semibold text-[#4B5563] hover:text-[#111827] px-2.5 py-2 whitespace-nowrap cursor-pointer"
+                    className="hidden sm:inline-flex text-[13px] font-semibold text-[#4B5563] hover:text-[#111827] px-2 py-2 whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    Sign In
+                    {t('nav.signIn')}
                   </button>
                   <button
                     type="button"
                     onClick={() => handleLaunchStore()}
-                    className="inline-flex items-center gap-1.5 rounded-full btn-brand-orange px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-semibold shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+                    className="hidden sm:inline-flex items-center gap-1.5 rounded-full btn-brand-orange px-3.5 xl:px-4 py-2 text-xs xl:text-sm font-semibold shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <span className="hidden sm:inline">Launch Your Store</span>
-                    <span className="sm:hidden">Launch</span>
-                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{t('nav.launchStore')}</span>
+                    <ArrowRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   </button>
               </>
             )}
@@ -614,11 +622,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             aria-label="Mobile navigation"
           >
             {[
-              { label: 'Features', id: 'features' },
-              { label: 'Themes', id: 'themes' },
-              { label: 'How it Works', id: 'how-it-works' },
-              { label: 'Pricing', id: 'pricing' },
-              { label: 'Live Stores', id: 'live-stores' },
+              { label: t('nav.features'), id: 'features' },
+              { label: t('nav.themes'), id: 'themes' },
+              { label: t('nav.howItWorks'), id: 'how-it-works' },
+              { label: t('nav.pricing'), id: 'pricing' },
+              { label: t('nav.liveStores'), id: 'live-stores' },
             ].map((item) => (
               <button
                 key={item.id}
@@ -632,10 +640,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="my-2 border-t border-[#F3F4F6]" />
             <button
               type="button"
+              onClick={() => handleLaunchStore()}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-full btn-brand-orange px-4 py-2.5 text-sm font-semibold shadow-sm cursor-pointer mb-1.5"
+            >
+              <span>{t('nav.launchStore')}</span>
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
               onClick={() => go({ view: 'auth', mode: 'login' })}
               className="w-full text-left px-3 py-2.5 rounded-xl text-sm font-semibold text-[#111827] hover:bg-[#FFF5EB] hover:text-[#FF6B00] cursor-pointer"
             >
-              {currentUser ? `Account (${currentUser.email})` : 'Store Owner Sign In'}
+              {currentUser ? `${currentUser.email}` : t('nav.storeOwnerSignIn')}
             </button>
             {currentUser && (
               <button
@@ -647,15 +663,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 className="w-full flex items-center gap-2 text-left px-3 py-2.5 rounded-xl text-sm font-medium text-red-700 hover:bg-red-50 cursor-pointer"
               >
                 <LogOut className="w-4 h-4" aria-hidden="true" />
-                Sign Out
+                {t('nav.signOut')}
               </button>
             )}
             <div className="my-2 border-t border-[#F3F4F6]" />
             <div className="flex flex-wrap gap-x-3 gap-y-1.5 px-3 pt-1 text-xs font-medium text-[#6B7280]">
-              <button type="button" onClick={() => go({ view: 'privacy' })} className="hover:text-[#111827] cursor-pointer">Privacy</button>
-              <button type="button" onClick={() => go({ view: 'terms' })} className="hover:text-[#111827] cursor-pointer">Terms</button>
-              <button type="button" onClick={() => go({ view: 'refund-policy' })} className="hover:text-[#111827] cursor-pointer">Refunds</button>
-              <button type="button" onClick={() => go({ view: 'contact' })} className="hover:text-[#111827] cursor-pointer">Contact</button>
+              <button type="button" onClick={() => go({ view: 'privacy' })} className="hover:text-[#111827] cursor-pointer">{t('nav.privacy')}</button>
+              <button type="button" onClick={() => go({ view: 'terms' })} className="hover:text-[#111827] cursor-pointer">{t('nav.terms')}</button>
+              <button type="button" onClick={() => go({ view: 'refund-policy' })} className="hover:text-[#111827] cursor-pointer">{t('nav.refunds')}</button>
+              <button type="button" onClick={() => go({ view: 'contact' })} className="hover:text-[#111827] cursor-pointer">{t('nav.contact')}</button>
             </div>
             <div className="pt-3 px-3">
               <PWAInstallButton />
@@ -673,19 +689,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="lg:col-span-5 space-y-5">
                 <div>
                   <h1 className="font-extrabold tracking-tight text-[#111827] leading-[1.04]">
-                    Scan. Order.
+                    {t('hero.titleLine1')}
                     <br />
-                    Deliver.
+                    {t('hero.titleLine2')}
                   </h1>
                   <p className="mt-3 text-xl sm:text-2xl font-bold font-display text-[#FF6B00] leading-snug tracking-tight">
-                    Get Your Custom Store URL &amp; QR Standee in 60 Seconds
+                    {brandSettings.brandTagline || OFFICIAL_BRAND_TAGLINE}
                   </p>
                 </div>
 
                 <p className="text-sm sm:text-base text-[#4B5563] leading-relaxed max-w-lg">
-                  For Kirana, Restaurants, Cafes &amp; Bakeries. Direct customer orders via QR or
-                  WhatsApp, automatic delivery fees, zero platform commissions, and instant
-                  direct-to-owner UPI payments.
+                  {t('hero.subtitle')}
                 </p>
 
                 <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-1">
@@ -694,7 +708,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     onClick={() => handleLaunchStore()}
                     className="inline-flex items-center justify-center gap-2 rounded-full btn-brand-orange px-6 py-3.5 text-sm font-bold shadow-md shadow-orange-500/20 whitespace-nowrap cursor-pointer"
                   >
-                    Create Your Store Free
+                    {t('hero.createFree')}
                     <ArrowRight className="w-4 h-4" aria-hidden="true" />
                   </button>
                   <button
@@ -705,14 +719,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <span className="w-5 h-5 rounded-full bg-[#FFF7ED] border border-[#FED7AA] text-[#FF6B00] flex items-center justify-center">
                       <Play className="w-2.5 h-2.5 fill-current ml-0.5" aria-hidden="true" />
                     </span>
-                    Watch 1-Min Demo
+                    {t('hero.watchDemo')}
                   </button>
                 </div>
 
                 <div className="pt-1">
                   <div className="inline-flex items-center gap-2 rounded-full bg-[#FFF7ED] border border-[#FED7AA] px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold text-[#9A3412]">
                     <Zap className="w-3.5 h-3.5 text-[#FF6B00] shrink-0" aria-hidden="true" />
-                    <span>No Credit Card Required · Instant Activation · Indian Shop-First SaaS</span>
+                    <span>{t('hero.badge')}</span>
                   </div>
                 </div>
               </div>
@@ -930,7 +944,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               &amp; Restaurants across India
             </p>
             <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-              {CATEGORY_PILLS.map(({ key, label, Icon }) => {
+              {CATEGORY_PILLS.map(({ key, labelKey, Icon }) => {
                 const active = categoryFilter === key;
                 return (
                   <button
@@ -944,7 +958,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     }`}
                   >
                     <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    {label}
+                    {t(labelKey)}
                   </button>
                 );
               })}
@@ -1878,7 +1892,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="md:col-span-5 space-y-2.5">
               <SnapOrderLogo size="sm" />
               <p className="text-xs text-[#6B7280] max-w-sm leading-relaxed">
-                {brandSettings.brandTagline || 'Smart QR Menu & Local Ordering'} · Zero-commission QR commerce.
+                {brandSettings.brandTagline || OFFICIAL_BRAND_TAGLINE}
               </p>
               {(brandSettings.socialLinks.instagram ||
                 brandSettings.socialLinks.youtube ||

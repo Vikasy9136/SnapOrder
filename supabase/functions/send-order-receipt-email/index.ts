@@ -456,7 +456,8 @@ function buildReceiptEmailTemplate(params: {
               <td style="background-color:#f9fafb;padding:16px 28px;border-top:1px solid #e5e7eb;font-size:12px;line-height:1.5;color:#374151;">
                 Need help? Contact <a href="mailto:${esc(params.supportEmail)}" style="color:#111827;font-weight:600;text-decoration:underline;">${esc(params.supportEmail)}</a>
                 <p style="margin:6px 0 0;font-size:11px;color:#6b7280;">You received this transactional receipt regarding order #${esc(params.orderCode)} on ${esc(params.brandName)}.</p>
-                <p style="margin:8px 0 0;font-size:11px;color:#9ca3af;">&copy; 2026 ${esc(params.brandName)}. All rights reserved.</p>
+                <p style="margin:8px 0 0;font-size:11px;color:#6b7280;font-weight:600;">${esc(params.brandName)} &mdash; Smart QR Ordering for Every Shop &amp; Restaurant</p>
+                <p style="margin:4px 0 0;font-size:11px;color:#9ca3af;">&copy; 2026 ${esc(params.brandName)}. All rights reserved.</p>
               </td>
             </tr>
           </table>

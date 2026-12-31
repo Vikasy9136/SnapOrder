@@ -70,6 +70,9 @@ import {
   unregisterPushNotifications,
 } from '../utils/soundboxAlerts';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
+import { useAppPreferences } from '../contexts/AppPreferencesContext';
+import { AppearanceControls } from './AppearanceControls';
+import type { TranslationKey } from '../utils/i18n';
 import { resolveEnableTableOrdering } from '../utils/tableOrdering';
 import { isRestaurantShop } from '../utils/tableQr';
 import { useToast } from './Toast';
@@ -155,22 +158,22 @@ interface OwnerDashboardProps {
   onTableQrCodesChange?: (next: TableQrRecord[]) => void;
 }
 
-const NAV_ITEMS: { id: DashboardTab; label: string; Icon: React.ElementType; restaurantOnly?: boolean }[] = [
-  { id: 'orders', label: 'Orders', Icon: ClipboardList },
-  { id: 'live_tables', label: 'Live Tables', Icon: UtensilsCrossed, restaurantOnly: true },
-  { id: 'analytics', label: 'Analytics', Icon: BarChart3 },
-  { id: 'products', label: 'Catalog', Icon: Package },
-  { id: 'stock', label: 'Stock & Analytics', Icon: Boxes },
-  { id: 'staff', label: 'Staff & Roles', Icon: Users },
-  { id: 'reviews', label: 'Ratings & Reviews', Icon: Star },
-  { id: 'delivery', label: 'Delivery', Icon: Truck },
-  { id: 'loyalty', label: 'Loyalty', Icon: Gift },
-  { id: 'referrals', label: 'Refer & Earn', Icon: Gift },
-  { id: 'qr', label: 'QR Codes', Icon: QrCode },
-  { id: 'offers', label: 'Offers', Icon: Megaphone },
-  { id: 'subscription', label: 'Subscription', Icon: CreditCard },
-  { id: 'settings', label: 'Settings', Icon: Settings },
-  { id: 'support', label: 'Support & Feedback', Icon: LifeBuoy },
+const NAV_ITEMS: { id: DashboardTab; label: string; labelKey: TranslationKey; Icon: React.ElementType; restaurantOnly?: boolean }[] = [
+  { id: 'orders', label: 'Orders', labelKey: 'tab.orders', Icon: ClipboardList },
+  { id: 'live_tables', label: 'Live Tables', labelKey: 'tab.liveTables', Icon: UtensilsCrossed, restaurantOnly: true },
+  { id: 'analytics', label: 'Analytics', labelKey: 'tab.analytics', Icon: BarChart3 },
+  { id: 'products', label: 'Catalog', labelKey: 'tab.catalog', Icon: Package },
+  { id: 'stock', label: 'Stock & Analytics', labelKey: 'tab.stock', Icon: Boxes },
+  { id: 'staff', label: 'Staff & Roles', labelKey: 'tab.staff', Icon: Users },
+  { id: 'reviews', label: 'Ratings & Reviews', labelKey: 'tab.reviews', Icon: Star },
+  { id: 'delivery', label: 'Delivery', labelKey: 'tab.delivery', Icon: Truck },
+  { id: 'loyalty', label: 'Loyalty', labelKey: 'tab.loyalty', Icon: Gift },
+  { id: 'referrals', label: 'Refer & Earn', labelKey: 'tab.referrals', Icon: Gift },
+  { id: 'qr', label: 'QR Codes', labelKey: 'tab.qr', Icon: QrCode },
+  { id: 'offers', label: 'Offers', labelKey: 'tab.offers', Icon: Megaphone },
+  { id: 'subscription', label: 'Subscription', labelKey: 'tab.subscription', Icon: CreditCard },
+  { id: 'settings', label: 'Settings', labelKey: 'tab.settings', Icon: Settings },
+  { id: 'support', label: 'Support & Feedback', labelKey: 'tab.support', Icon: LifeBuoy },
 ];
 
 export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
@@ -230,6 +233,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
   const ordersSnapshotRef = useRef<Order[]>(orders);
   ordersSnapshotRef.current = orders;
   const { showToast } = useToast();
+  const { t } = useAppPreferences();
   const newOrderCount = orders.filter((o) => o.status === 'new').length;
   const isRestaurant = isRestaurantShop(activeShop);
   const unassignedOccupiedTableCount = useMemo(
@@ -513,7 +517,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
               className="hidden sm:inline-flex items-center gap-1.5 text-sm font-medium text-[#4B5563] hover:text-[#111827] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-              <span>Home</span>
+              <span>{t('nav.home')}</span>
             </button>
             <span className="hidden sm:inline text-slate-300" aria-hidden="true">/</span>
             {!isAdmin ? (
@@ -553,6 +557,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <AppearanceControls compact />
             <RealtimeLiveBadge status={combinedLiveStatus} />
             <button
               type="button"
@@ -574,8 +579,8 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
               ) : (
                 <VolumeX className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
               )}
-              <span className="hidden md:inline">Soundbox Active Mode:</span>
-              <span className="hidden sm:inline md:hidden">Soundbox</span>
+              <span className="hidden xl:inline">{t('owner.soundboxMode')}</span>
+              <span className="hidden sm:inline xl:hidden">{t('owner.soundboxShort')}</span>
               <span className={soundboxActiveMode ? 'text-[#0C831F]' : 'text-slate-500'}>
                 {soundboxActiveMode ? 'ON' : 'OFF'}
               </span>
@@ -597,7 +602,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
                 className={`w-2 h-2 rounded-full ${activeShop.isOpen ? 'bg-[#0C831F]' : 'bg-slate-400'}`}
                 aria-hidden="true"
               />
-              {activeShop.isOpen ? 'Open for Orders' : 'Closed'}
+              {activeShop.isOpen ? t('nav.open') : t('nav.closed')}
             </button>
             <button
               type="button"
@@ -612,18 +617,18 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
               style={{ backgroundColor: activeShop.themeColor }}
             >
               <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">View Live Store</span>
-              <span className="sm:hidden">Store</span>
+              <span className="hidden sm:inline">{t('nav.viewLiveStore')}</span>
+              <span className="sm:hidden">{t('nav.store')}</span>
             </button>
             {currentUser && (
               <button
                 type="button"
                 onClick={onSignOut}
-                aria-label="Logout"
+                aria-label={t('nav.logout')}
                 className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 hover:bg-red-100 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold text-red-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">Logout</span>
+                <span className="hidden sm:inline">{t('nav.logout')}</span>
               </button>
             )}
           </div>
@@ -651,7 +656,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
               </button>
             </div>
             <nav className="flex-1 overflow-y-auto p-3 space-y-1">
-              {visibleNavItems.map(({ id, label, Icon }) => {
+              {visibleNavItems.map(({ id, labelKey, Icon }) => {
                 const active = activeTab === id;
                 return (
                   <button
@@ -666,7 +671,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
                   >
                     <span className="inline-flex items-center gap-2.5">
                       <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      {label}
+                      {t(labelKey)}
                     </span>
                     {id === 'orders' && newOrderCount > 0 && (
                       <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#FF6B00] text-white">
@@ -765,7 +770,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
               </div>
             </div>
             <nav className="space-y-1" aria-label="Owner Dashboard Sections">
-              {visibleNavItems.map(({ id, label, Icon }) => {
+              {visibleNavItems.map(({ id, labelKey, Icon }) => {
                 const active = activeTab === id;
                 return (
                   <button
@@ -780,7 +785,7 @@ export const OwnerDashboard: React.FC<OwnerDashboardProps> = ({
                   >
                     <span className="inline-flex items-center gap-2.5">
                       <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      {label}
+                      {t(labelKey)}
                     </span>
                     {id === 'orders' && newOrderCount > 0 && (
                       <span

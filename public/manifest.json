@@ -2,7 +2,7 @@
   "id": "/dashboard",
   "name": "Duklo — Smart QR Ordering",
   "short_name": "Duklo",
-  "description": "Multi-tenant QR ordering and merchant Soundbox PWA for local shops and restaurants.",
+  "description": "Smart QR Ordering for Every Shop & Restaurant",
   "display": "standalone",
   "start_url": "/dashboard",
   "scope": "/",

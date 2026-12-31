@@ -130,6 +130,8 @@ import { matchesProductSearch, STOREFRONT_SEARCH_PLACEHOLDER } from '../utils/se
 import { DietaryMark, ProductImage } from './ProductImage';
 import { BrandFooterCredit } from './BrandFooterCredit';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
+import { useAppPreferences } from '../contexts/AppPreferencesContext';
+import { AppearanceControls } from './AppearanceControls';
 import { PWAInstallButton } from './PWAControls';
 import { QRCodeCard, QRCodeImage } from './QRCodeCanvas';
 import { CallWaiterWidget } from './CallWaiterWidget';
@@ -175,6 +177,7 @@ const NearbyAlternativesBox: React.FC<NearbyAlternativesBoxProps> = ({
   onNavigate,
   compact = false,
 }) => {
+  const { t } = useAppPreferences();
   const matches = useMemo(
     () =>
       findNearbyMatchingProducts({
@@ -199,7 +202,7 @@ const NearbyAlternativesBox: React.FC<NearbyAlternativesBoxProps> = ({
     >
       <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#C2410C]">
         <RefreshCw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-        <span>Available nearby:</span>
+        <span>{t('storefront.availableNearby')}</span>
       </div>
       <ul className="space-y-1.5">
         {matches.map(({ shop: nearbyShop, product: nearbyProd, distanceKm }) => (
@@ -338,6 +341,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
 }) => {
   const { settings: brandSettings } = usePlatformSettings();
   const { showToast } = useToast();
+  const { t } = useAppPreferences();
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState(() => generateIdempotencyKey());
@@ -1486,6 +1490,7 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
 
   return (
     <div
+      data-storefront-root="true"
       className="min-h-screen pb-24"
       style={storeCssVars}
     >
@@ -1524,7 +1529,8 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <div className="hidden sm:block">
+            <AppearanceControls compact />
+            <div className="hidden md:block">
               <PWAInstallButton />
             </div>
             <button
@@ -1536,22 +1542,22 @@ export const CustomerStorefront: React.FC<CustomerStorefrontProps> = ({
                   tableNumber: tableOrderingEnabled && isTableLocked ? activeTableFromQr : undefined,
                 })
               }
-              aria-label="My Orders and live tracking"
-              title="My Orders"
+              aria-label={t('nav.myOrders')}
+              title={t('nav.myOrders')}
               className={`inline-flex items-center gap-1.5 ${buttonRadiusClass} border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer`}
             >
               <ClipboardList className="w-4 h-4" aria-hidden="true" />
-              <span className="hidden sm:inline">My Orders</span>
+              <span className="hidden sm:inline">{t('nav.myOrders')}</span>
             </button>
             <button
               type="button"
               onClick={() => setQrModalOpen(true)}
-              aria-label={`Share ${shop.name} QR code`}
-              title="Share Store QR"
+              aria-label={t('nav.shareQr')}
+              title={t('nav.shareQr')}
               className={`inline-flex items-center gap-1.5 ${buttonRadiusClass} border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer`}
             >
               <QrCode className="w-4 h-4" aria-hidden="true" />
-              <span className="hidden md:inline">Share QR</span>
+              <span className="hidden md:inline">{t('nav.shareQr')}</span>
             </button>
             <button
               type="button"

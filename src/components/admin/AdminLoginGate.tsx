@@ -28,6 +28,8 @@ import {
 import { useResetCooldown } from '../../hooks/useResetCooldown';
 import { isPasskeySupported, promptPasskeyQuickSignIn } from '../../utils/passkey';
 import { SnapOrderLogo } from '../SnapOrderLogo';
+import { usePlatformSettings } from '../../contexts/PlatformSettingsContext';
+import { OFFICIAL_BRAND_TAGLINE } from '../../utils/platformSettings';
 
 interface AdminLoginGateProps {
   users: AuthUser[];
@@ -44,6 +46,7 @@ export const AdminLoginGate: React.FC<AdminLoginGateProps> = ({
   onSignOut,
   onNavigate,
 }) => {
+  const { settings: brandSettings } = usePlatformSettings();
   const [mode, setMode] = useState<'login' | 'forgot' | 'reset'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -196,6 +199,12 @@ export const AdminLoginGate: React.FC<AdminLoginGateProps> = ({
             <div className="relative z-10">
               <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-[#FF6B00] text-white shadow-lg shadow-orange-950/40 mb-5">
                 <ShieldCheck className="w-6 h-6" aria-hidden="true" />
+              </div>
+              <div className="mb-3">
+                <SnapOrderLogo size="sm" inverted />
+                <p className="mt-1.5 text-xs font-medium text-orange-200/95">
+                  {brandSettings.brandTagline || OFFICIAL_BRAND_TAGLINE}
+                </p>
               </div>
               <h1 className="text-2xl sm:text-3xl font-bold text-white leading-tight font-display">
                 Super Admin Console

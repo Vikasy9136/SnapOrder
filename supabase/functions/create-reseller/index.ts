@@ -229,7 +229,8 @@ function buildResellerWelcomeEmail(params: {
               <td style="background-color:#f9fafb;padding:16px 28px;border-top:1px solid #e5e7eb;font-size:12px;color:#374151;line-height:1.5;">
                 Need help? Contact <a href="mailto:${esc(params.supportEmail)}" style="color:#111827;font-weight:600;text-decoration:underline;">${esc(params.supportEmail)}</a>
                 <p style="margin:6px 0 0;font-size:11px;color:#6b7280;">You received this email because an administrator created a ${esc(params.brandName)} Sales Partner account for ${esc(params.email)}.</p>
-                <p style="margin:8px 0 0;font-size:11px;color:#9ca3af;">&copy; 2026 ${esc(params.brandName)}. All rights reserved.</p>
+                <p style="margin:8px 0 0;font-size:11px;color:#6b7280;font-weight:600;">${esc(params.brandName)} &mdash; Smart QR Ordering for Every Shop &amp; Restaurant</p>
+                <p style="margin:4px 0 0;font-size:11px;color:#9ca3af;">&copy; 2026 ${esc(params.brandName)}. All rights reserved.</p>
               </td>
             </tr>
           </table>

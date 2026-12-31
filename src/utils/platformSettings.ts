@@ -25,10 +25,16 @@ export interface PlatformSettings {
 
 export const DEFAULT_APP_LOGO_URL = '/brand/snaporder-mark.png';
 
+export const OFFICIAL_BRAND_TAGLINE = 'Smart QR Ordering for Every Shop & Restaurant';
+export const OFFICIAL_SHORT_TAGLINE = 'Scan. Order. Pay.';
+export const OFFICIAL_SEO_DESCRIPTION =
+  'Duklo is a 0% commission Smart QR Ordering platform for Indian kirana stores, cafes, and restaurants. Scan to order with live UPI checkout.';
+export const OFFICIAL_STANDEE_TAGLINE = 'Smart QR Ordering • 0% Commission';
+
 export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   id: 1,
   brandName: 'Duklo',
-  brandTagline: 'Smart QR Menu & Local Ordering',
+  brandTagline: OFFICIAL_BRAND_TAGLINE,
   logoUrl: '',
   supportEmail: 'vikashometv91@gmail.com',
   supportPhone: '',
@@ -73,6 +79,18 @@ function cleanStr(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value.trim() : fallback;
 }
 
+const LEGACY_DEFAULT_TAGLINES = new Set([
+  'smart qr menu & local ordering',
+  'smart qr menu & ordering',
+]);
+
+function resolveTagline(raw: unknown, fallback: string): string {
+  const s = cleanStr(raw);
+  if (!s) return fallback;
+  if (LEGACY_DEFAULT_TAGLINES.has(s.toLowerCase())) return fallback;
+  return s;
+}
+
 export function normalizePlatformSettings(
   input?: Partial<PlatformSettings> | null
 ): PlatformSettings {
@@ -81,7 +99,7 @@ export function normalizePlatformSettings(
   return {
     id: 1,
     brandName: cleanStr(input?.brandName) || d.brandName,
-    brandTagline: cleanStr(input?.brandTagline) || d.brandTagline,
+    brandTagline: resolveTagline(input?.brandTagline, d.brandTagline),
     logoUrl: sanitizeExternalUrl(input?.logoUrl),
     supportEmail: cleanStr(input?.supportEmail) || d.supportEmail,
     supportPhone: cleanStr(input?.supportPhone),

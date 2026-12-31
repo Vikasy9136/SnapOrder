@@ -19,6 +19,7 @@ export interface RenderedEmail {
 
 export interface EmailBrandOptions {
   brandName?: string;
+  brandTagline?: string;
   siteUrl?: string;
   logoUrl?: string;
   unsubscribeUrl?: string;
@@ -26,6 +27,8 @@ export interface EmailBrandOptions {
   supportPhone?: string;
   isEssential?: boolean;
 }
+
+const DEFAULT_EMAIL_TAGLINE = 'Smart QR Ordering for Every Shop & Restaurant';
 
 export type OrderEmailFulfillment = 'home_delivery' | 'self_pickup' | 'dine_in';
 
@@ -81,6 +84,7 @@ function renderEmailShell(params: {
   options?: EmailBrandOptions;
 }): string {
   const brandName = (params.options?.brandName || 'Duklo').trim() || 'Duklo';
+  const brandTagline = (params.options?.brandTagline || DEFAULT_EMAIL_TAGLINE).trim() || DEFAULT_EMAIL_TAGLINE;
   const site = cleanSiteUrl(params.options?.siteUrl);
   const logoUrl = safeEmailUrl(
     params.options?.logoUrl || `${site}/pwa-192x192.png`,
@@ -184,7 +188,10 @@ function renderEmailShell(params: {
                 ${escapeHtml(params.whyReceived)}
               </p>
               ${preferenceLine}
-              <p style="margin:10px 0 0;font-size:11px;line-height:1.5;color:#9ca3af;">
+              <p style="margin:10px 0 0;font-size:11px;line-height:1.5;color:#6b7280;font-weight:600;">
+                ${escapeHtml(brandName)} &mdash; ${escapeHtml(brandTagline)}
+              </p>
+              <p style="margin:4px 0 0;font-size:11px;line-height:1.5;color:#9ca3af;">
                 &copy; 2026 ${escapeHtml(brandName)}. All rights reserved.
                 &nbsp;&middot;&nbsp;
                 <a href="${escapeHtml(`${site}/privacy`)}" style="color:#6b7280;text-decoration:none;">Privacy</a>

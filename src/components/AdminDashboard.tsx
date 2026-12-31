@@ -144,6 +144,9 @@ import { type SetupGuideCategory } from '../utils/setupGuide';
 import { SnapOrderLogo } from './SnapOrderLogo';
 import { RealtimeLiveBadge } from './RealtimeLiveBadge';
 import type { RealtimeStatus } from '../utils/realtime';
+import { useAppPreferences } from '../contexts/AppPreferencesContext';
+import { AppearanceControls } from './AppearanceControls';
+import type { TranslationKey } from '../utils/i18n';
 
 interface AdminDashboardProps {
   shops: Shop[];
@@ -335,22 +338,22 @@ const EMPTY_FORM: ShopFormState = {
   consentChecked: false,
 };
 
-const NAV_ITEMS: { id: AdminTab; label: string; Icon: React.ElementType }[] = [
-  { id: 'overview', label: 'Overview', Icon: LayoutDashboard },
-  { id: 'approvals', label: 'Approvals', Icon: ClipboardCheck },
-  { id: 'stores', label: 'Stores & Tenants', Icon: Store },
-  { id: 'sales_agents', label: 'Sales Team & Agents', Icon: Users },
-  { id: 'qr_inventory', label: 'QR Inventory & Bulk Print', Icon: QrCode },
-  { id: 'referrals', label: 'Referrals & Rewards', Icon: Gift },
-  { id: 'quality', label: 'Reviews & Quality', Icon: Star },
-  { id: 'themes', label: 'Themes', Icon: Palette },
-  { id: 'billing', label: 'Plans & Billing', Icon: CreditCard },
-  { id: 'campaigns', label: 'Campaigns', Icon: Megaphone },
-  { id: 'support', label: 'Support Desk', Icon: LifeBuoy },
-  { id: 'setup_guide', label: 'Setup & Printer Guide', Icon: BookOpen },
-  { id: 'brand_settings', label: 'Brand & Contact', Icon: Palette },
-  { id: 'settings', label: 'Site & Contact', Icon: Settings },
-  { id: 'accounts', label: 'Admin & Access', Icon: ShieldCheck },
+const NAV_ITEMS: { id: AdminTab; label: string; labelKey: TranslationKey; Icon: React.ElementType }[] = [
+  { id: 'overview', label: 'Overview', labelKey: 'admin.overview', Icon: LayoutDashboard },
+  { id: 'approvals', label: 'Approvals', labelKey: 'admin.approvals', Icon: ClipboardCheck },
+  { id: 'stores', label: 'Stores & Tenants', labelKey: 'admin.stores', Icon: Store },
+  { id: 'sales_agents', label: 'Sales Team & Agents', labelKey: 'admin.salesTeam', Icon: Users },
+  { id: 'qr_inventory', label: 'QR Inventory & Bulk Print', labelKey: 'admin.qrInventory', Icon: QrCode },
+  { id: 'referrals', label: 'Referrals & Rewards', labelKey: 'admin.referrals', Icon: Gift },
+  { id: 'quality', label: 'Reviews & Quality', labelKey: 'admin.quality', Icon: Star },
+  { id: 'themes', label: 'Themes', labelKey: 'admin.themes', Icon: Palette },
+  { id: 'billing', label: 'Plans & Billing', labelKey: 'admin.billing', Icon: CreditCard },
+  { id: 'campaigns', label: 'Campaigns', labelKey: 'admin.campaigns', Icon: Megaphone },
+  { id: 'support', label: 'Support Desk', labelKey: 'admin.support', Icon: LifeBuoy },
+  { id: 'setup_guide', label: 'Setup & Printer Guide', labelKey: 'admin.setupGuide', Icon: BookOpen },
+  { id: 'brand_settings', label: 'Brand & Contact', labelKey: 'admin.brandSettings', Icon: Palette },
+  { id: 'settings', label: 'Site & Contact', labelKey: 'admin.siteSettings', Icon: Settings },
+  { id: 'accounts', label: 'Admin & Access', labelKey: 'admin.accounts', Icon: ShieldCheck },
 ];
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
@@ -412,6 +415,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   realtimeStatus = 'live',
 }) => {
   const { showToast } = useToast();
+  const { t } = useAppPreferences();
   const [adminTab, setAdminTab] = useState<AdminTab>(initialTab);
   const [managedShopId, setManagedShopId] = useState<string | null>(null);
   const managedShop = useMemo(
@@ -1026,7 +1030,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               className="hidden sm:inline-flex items-center gap-1.5 text-sm font-medium text-[#4B5563] hover:text-[#111827] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-              <span>Home</span>
+              <span>{t('nav.home')}</span>
             </button>
             <span className="hidden sm:inline text-slate-300" aria-hidden="true">/</span>
             <div className="flex items-center gap-2 min-w-0">
@@ -1034,13 +1038,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <ShieldCheck className="w-4 h-4 text-[#FF6B00]" aria-hidden="true" />
               </span>
               <h1 className="text-sm sm:text-base font-bold text-[#111827] font-display truncate">
-                <span className="sm:hidden">Admin Console</span>
-                <span className="hidden sm:inline">Super Admin Console</span>
+                <span className="sm:hidden">{t('admin.console')}</span>
+                <span className="hidden sm:inline">{t('admin.superConsole')}</span>
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <AppearanceControls compact />
             <RealtimeLiveBadge status={realtimeStatus} />
             {!isSupabaseConfigured && (
               confirmReset ? (
@@ -1080,17 +1085,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               className="inline-flex items-center gap-1 rounded-full btn-brand-orange px-3 sm:px-5 py-1.5 sm:py-2 text-xs font-semibold shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
-              <span className="sm:hidden">Add</span>
-              <span className="hidden sm:inline">Add Store</span>
+              <span className="sm:hidden">{t('nav.add')}</span>
+              <span className="hidden sm:inline">{t('nav.addStore')}</span>
             </button>
             <button
               type="button"
               onClick={onSignOut}
-              aria-label="Logout"
+              aria-label={t('nav.logout')}
               className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 hover:bg-red-100 px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold text-red-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Logout</span>
+              <span className="hidden sm:inline">{t('nav.logout')}</span>
             </button>
           </div>
         </div>
@@ -1103,11 +1108,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <div className="px-2 pb-4 mb-2 border-b border-white/10">
               <SnapOrderLogo size="sm" inverted />
               <div className="mt-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Platform Console
+                {t('admin.platformConsole')}
               </div>
             </div>
             <nav className="space-y-1" aria-label="Admin sections">
-              {NAV_ITEMS.map(({ id, label, Icon }) => {
+              {NAV_ITEMS.map(({ id, labelKey, Icon }) => {
                 const active = adminTab === id;
                 const badge = getBadgeCount(id);
                 return (
@@ -1123,7 +1128,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   >
                     <span className="inline-flex items-center gap-2.5 min-w-0 truncate">
                       <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      <span className="truncate">{label}</span>
+                      <span className="truncate">{t(labelKey)}</span>
                     </span>
                     {badge !== null && (
                       <span
@@ -1210,7 +1215,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </button>
               </div>
               <nav className="mt-4 space-y-1 flex-1">
-                {NAV_ITEMS.map(({ id, label, Icon }) => {
+                {NAV_ITEMS.map(({ id, labelKey, Icon }) => {
                   const active = adminTab === id;
                   const badge = getBadgeCount(id);
                   return (
@@ -1224,7 +1229,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     >
                       <span className="inline-flex items-center gap-2.5">
                         <Icon className="w-4 h-4" aria-hidden="true" />
-                        <span>{label}</span>
+                        <span>{t(labelKey)}</span>
                       </span>
                       {badge !== null && (
                         <span className={`text-[11px] font-mono tabular-nums px-2 py-0.5 rounded-full ${active ? 'bg-white/25' : 'bg-white/10'}`}>

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useAppPreferences } from '../contexts/AppPreferencesContext';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
 import { DEFAULT_APP_LOGO_URL, splitBrandWordmark } from '../utils/platformSettings';
 
@@ -16,6 +17,8 @@ export const SnapOrderLogo: React.FC<SnapOrderLogoProps> = ({
   variant = 'horizontal',
 }) => {
   const { settings } = usePlatformSettings();
+  const { isDark } = useAppPreferences();
+  const isLightText = inverted || isDark;
   const [logoFailed, setLogoFailed] = useState(false);
   const [firstPart, secondPart] = splitBrandWordmark(settings.brandName);
   const resolvedLogoUrl = settings.logoUrl || DEFAULT_APP_LOGO_URL;
@@ -44,6 +47,8 @@ export const SnapOrderLogo: React.FC<SnapOrderLogoProps> = ({
 
   return (
     <span
+      data-no-translate="true"
+      translate="no"
       className={`inline-flex shrink-0 select-none ${
         variant === 'stacked' ? 'flex-col items-center gap-1.5' : 'items-center gap-2'
       }`}
@@ -81,7 +86,7 @@ export const SnapOrderLogo: React.FC<SnapOrderLogoProps> = ({
       {showWordmark && (
         <span
           className={`${textClass} font-bold tracking-tight font-display leading-none ${
-            inverted ? 'text-white' : 'text-[#0B1220]'
+            isLightText ? 'text-white' : 'text-[#0B1220]'
           }`}
         >
           {firstPart}

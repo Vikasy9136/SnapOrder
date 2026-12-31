@@ -41,6 +41,7 @@ test('all corporate Duklo email templates render clean table-safe HTML with fall
   assert.match(invite.html, /Set Password &amp; Get Started/);
   assert.match(invite.html, /https:\/\/duklo\.in\/sales\?invite=abc/);
   assert.match(invite.html, /\+91 98765 43210/);
+  assert.match(invite.html, /Duklo &mdash; Smart QR Ordering for Every Shop &amp; Restaurant/);
   assert.match(invite.html, /&copy; 2026 Duklo\. All rights reserved\./);
 
   const verify = buildEmailVerificationEmail({

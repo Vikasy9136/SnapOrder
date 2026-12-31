@@ -41,6 +41,7 @@ import {
   STANDEE_ACTION_BADGE,
   STANDEE_ACTION_TITLE,
   STANDEE_SCAN_HINT,
+  STANDEE_TAGLINE_COMPACT,
 } from '../utils/qrStandee';
 import { QRCodeImage } from './QRCodeCanvas';
 import { UpiPaymentStrip } from './UpiPaymentStrip';
@@ -530,7 +531,7 @@ export const TableQrManager: React.FC<TableQrManagerProps> = ({
           {/* Sample Pre-Printed Card Preview */}
           <div className="lg:col-span-4 rounded-xl border border-slate-200 bg-slate-50 p-3 flex flex-col items-center text-center">
             <div className="text-[11px] font-bold text-slate-500 mb-2">Blank Standee Preview</div>
-            <div className="w-48 rounded-xl border border-slate-200 bg-white overflow-hidden shadow-xs">
+            <div className="qr-preserve-light w-48 rounded-xl border border-slate-200 bg-white overflow-hidden shadow-xs">
               <div className="bg-[#FF6B00] text-white px-2.5 py-2 text-xs font-extrabold">
                 {brandSettings.brandName} · Dine-In
               </div>
@@ -573,8 +574,11 @@ export const TableQrManager: React.FC<TableQrManagerProps> = ({
                           {foot.phoneLine}
                         </div>
                       )}
-                      <div className="text-[7px] font-semibold text-slate-500 leading-tight">
+                      <div className="text-[7px] font-semibold text-slate-600 leading-tight">
                         {foot.poweredByLine}
+                      </div>
+                      <div className="text-[6px] font-medium text-slate-500 leading-tight mt-0.5">
+                        {STANDEE_TAGLINE_COMPACT}
                       </div>
                     </>
                   );
@@ -694,7 +698,7 @@ export const TableQrManager: React.FC<TableQrManagerProps> = ({
           {selectedCustomShop && (
             <div className="lg:col-span-4 rounded-xl border border-slate-200 bg-slate-50 p-3 flex flex-col items-center text-center">
               <div className="text-[11px] font-bold text-slate-500 mb-2">Live Custom Preview</div>
-              <div className="w-48 rounded-xl border border-slate-200 bg-white overflow-hidden shadow-xs">
+              <div className="qr-preserve-light w-48 rounded-xl border border-slate-200 bg-white overflow-hidden shadow-xs">
                 <div
                   className={`px-2.5 py-2 text-xs font-extrabold text-white ${
                     customTheme === 'dark_matte' ? 'bg-slate-900 border-b-2 border-[#FF6B00]' : 'bg-[#FF6B00]'
@@ -743,8 +747,11 @@ export const TableQrManager: React.FC<TableQrManagerProps> = ({
                             {foot.phoneLine}
                           </div>
                         )}
-                        <div className="text-[7px] font-semibold text-slate-500 leading-tight">
+                        <div className="text-[7px] font-semibold text-slate-600 leading-tight">
                           {foot.poweredByLine}
+                        </div>
+                        <div className="text-[6px] font-medium text-slate-500 leading-tight mt-0.5">
+                          {STANDEE_TAGLINE_COMPACT}
                         </div>
                       </>
                     );

@@ -654,11 +654,14 @@ async function exportStyledPosterPng(params: {
     ctx.fillText(`UPI: ${upiNote}`, width / 2, footerY);
   }
 
-  ctx.fillStyle = isDarkBg ? '#64748B' : '#94A3B8';
-  ctx.font = '500 18px "Manrope", system-ui, sans-serif';
+  ctx.fillStyle = isDarkBg ? '#94A3B8' : '#64748B';
+  ctx.font = '600 18px "Manrope", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'bottom';
-  ctx.fillText('Powered by Duklo', width / 2, height - pad - 28);
+  ctx.fillText('Powered by Duklo', width / 2, height - pad - 38);
+  ctx.fillStyle = isDarkBg ? '#64748B' : '#94A3B8';
+  ctx.font = '500 15px "Manrope", system-ui, sans-serif';
+  ctx.fillText('Smart QR Ordering • 0% Commission', width / 2, height - pad - 16);
 
   const link = document.createElement('a');
   link.href = canvas.toDataURL('image/png');

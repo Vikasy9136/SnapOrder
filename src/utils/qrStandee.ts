@@ -18,6 +18,7 @@ export const STANDEE_ACTION_TITLE = 'SCAN TO ORDER';
 export const STANDEE_ACTION_BADGE = 'Menu • Online Order • Zero Waiting';
 export const STANDEE_SCAN_HINT = 'Scan with Phone Camera or Google Lens';
 export const STANDEE_PAYMENT_STRIP_LABEL = 'PAY AT CHECKOUT VIA';
+export const STANDEE_TAGLINE_COMPACT = 'Smart QR Ordering • 0% Commission';
 
 /**
  * Computes A4 (210 × 297 mm) print grid geometry with balanced cut-mark margins.

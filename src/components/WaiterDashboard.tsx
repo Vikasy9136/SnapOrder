@@ -36,6 +36,7 @@ import {
   getWaiterAssignedTables,
 } from '../utils/waiterAssignment';
 import { useToast } from './Toast';
+import { AppearanceControls } from './AppearanceControls';
 
 interface WaiterDashboardProps {
   shop: Shop;
@@ -292,7 +293,8 @@ export const WaiterDashboard: React.FC<WaiterDashboardProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <AppearanceControls compact onDarkHeader />
             {activeStaff && (
               <button
                 type="button"

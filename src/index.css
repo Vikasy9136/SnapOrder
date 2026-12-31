@@ -1,8 +1,9 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-display: "Bricolage Grotesque", system-ui, -apple-system, sans-serif;
-  --font-sans: "Manrope", system-ui, -apple-system, sans-serif;
+  --font-sans: "Manrope", "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Telugu", "Noto Sans Tamil", "Noto Sans Gujarati", "Noto Sans Kannada", "Noto Sans Malayalam", "Noto Sans Gurmukhi", "Noto Sans Oriya", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
@@ -32,6 +33,28 @@
   --shadow-saas-lg: 0 18px 45px -16px rgba(17, 24, 39, 0.14);
 }
 
+html.dark {
+  --brand-orange-soft: rgba(255, 107, 0, 0.14);
+  --brand-orange-tint: rgba(255, 107, 0, 0.16);
+  --brand-orange-border: rgba(255, 107, 0, 0.35);
+
+  --brand-green-bg: rgba(16, 185, 129, 0.14);
+  --brand-green-text: #6EE7B7;
+
+  --surface-white: #111827;
+  --surface-canvas: #0B1120;
+  --surface-subtle: #0F172A;
+  --border-hairline: #1E293B;
+  --border-soft: #1E293B;
+
+  --ink-primary: #F1F5F9;
+  --ink-body: #CBD5E1;
+  --ink-muted: #94A3B8;
+
+  --shadow-saas: 0 4px 20px -4px rgba(0, 0, 0, 0.45);
+  --shadow-saas-lg: 0 18px 45px -16px rgba(0, 0, 0, 0.65);
+}
+
 @layer base {
   html {
     font-size: clamp(14.5px, 0.2vw + 13.7px, 16px);
@@ -44,6 +67,7 @@
     background-color: var(--surface-canvas);
     color: var(--ink-primary);
     overflow-x: hidden;
+    transition: background-color 200ms ease, color 200ms ease;
   }
 
   h1, h2, h3, h4 {
@@ -74,9 +98,21 @@
     #FFFFFF;
 }
 
+html.dark .hero-peach-glow {
+  background:
+    radial-gradient(62% 55% at 72% 28%, rgba(255, 107, 0, 0.18) 0%, rgba(255, 107, 0, 0.06) 45%, rgba(11, 17, 32, 0) 78%),
+    radial-gradient(45% 50% at 15% 10%, rgba(16, 185, 129, 0.10) 0%, rgba(11, 17, 32, 0) 70%),
+    #0B1120;
+}
+
 .auth-peach-glow {
   background:
     radial-gradient(55% 50% at 50% 0%, rgba(255, 224, 194, 0.55) 0%, rgba(255, 245, 235, 0.45) 48%, #FFFFFF 100%);
+}
+
+html.dark .auth-peach-glow {
+  background:
+    radial-gradient(55% 50% at 50% 0%, rgba(255, 107, 0, 0.16) 0%, rgba(15, 23, 42, 0.92) 52%, #0B1120 100%);
 }
 
 .saas-card {
@@ -99,10 +135,260 @@
   background-color: var(--brand-orange-hover);
 }
 
+/* ==========================================================================
+   Dynamic Global Dark Mode Surfaces (keeps QR codes/standees pure white!)
+   ========================================================================== */
+html.dark {
+  color-scheme: dark;
+  background-color: #0B1120;
+}
+
+/* Primary & elevated light surfaces -> slate dark surfaces */
+html.dark .bg-white:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-white\/95:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-white\/90:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-white\/80:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  background-color: #111827;
+}
+
+html.dark header.bg-white\/95,
+html.dark header.bg-white\/90,
+html.dark header.bg-white {
+  background-color: rgba(15, 23, 42, 0.92);
+}
+
+html.dark .bg-\[\#F9FAFB\]:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-\[\#FAFAFA\]:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-\[\#FFFBF7\]:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-\[\#FFFDFB\]:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-\[\#FFFCFA\]:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-\[\#FFF8F1\]:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-\[\#FFF9F5\]:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-\[\#F8FAFC\]:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-slate-50:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-slate-50\/70:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-slate-50\/50:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-gray-50:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-stone-50:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-neutral-50:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-zinc-50:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  background-color: #0F172A;
+}
+
+/* Soft tinted light gradients (e.g. promo/Hinglish/staff banners) -> refined dark gradient */
+html.dark .bg-gradient-to-r.from-\[\#FFF5EB\],
+html.dark .bg-gradient-to-r.from-\[\#FFF7ED\],
+html.dark .bg-gradient-to-br.from-\[\#FFF5EB\],
+html.dark .bg-gradient-to-br.from-\[\#FFF7ED\] {
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 107, 0, 0.14) 0%,
+    #111827 52%,
+    rgba(16, 185, 129, 0.12) 100%
+  ) !important;
+}
+
+html.dark .via-white:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  --tw-gradient-via: #111827;
+}
+html.dark .to-white:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  --tw-gradient-to: #111827;
+}
+html.dark .to-\[\#ECFDF5\]:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  --tw-gradient-to: rgba(16, 185, 129, 0.14);
+}
+html.dark .from-\[\#FFF5EB\]:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .from-\[\#FFF7ED\]:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  --tw-gradient-from: rgba(255, 107, 0, 0.14);
+}
+
+html.dark .bg-\[\#F1F5F9\]:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-slate-100:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-gray-100:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-\[\#F3F4F6\]:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  background-color: #1E293B;
+}
+
+html.dark .bg-slate-200:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  background-color: #334155;
+}
+
+/* Soft semantic tinted chips/cards */
+html.dark .bg-\[\#FFF5EB\]:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-\[\#FFF7ED\]:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-orange-50:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  background-color: rgba(255, 107, 0, 0.14);
+}
+
+html.dark .bg-\[\#ECFDF5\]:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-emerald-50:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-green-50:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  background-color: rgba(16, 185, 129, 0.14);
+}
+
+html.dark .bg-amber-50:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  background-color: rgba(245, 158, 11, 0.14);
+}
+
+html.dark .bg-red-50:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  background-color: rgba(239, 68, 68, 0.14);
+}
+
+html.dark .bg-blue-50:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-sky-50:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .bg-indigo-50:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  background-color: rgba(59, 130, 246, 0.14);
+}
+
+/* Borders */
+html.dark .border-\[\#E5E7EB\]:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .border-\[\#F3F4F6\]:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .border-slate-200:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .border-slate-200\/80:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .border-slate-100:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .border-gray-200:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .border-gray-100:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  border-color: #1E293B;
+}
+
+html.dark .border-slate-300:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  border-color: #334155;
+}
+
+html.dark .border-\[\#FED7AA\]:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .border-orange-200:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  border-color: rgba(255, 107, 0, 0.35);
+}
+
+html.dark .border-emerald-200:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .border-\[\#A7F3D0\]:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  border-color: rgba(16, 185, 129, 0.32);
+}
+
+html.dark .border-amber-200:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+html.dark .border-red-200:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+/* Text inks */
+html.dark .text-\[\#111827\]:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .text-\[\#0B1220\]:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .text-slate-900:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .text-gray-900:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .text-slate-800:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  color: #F1F5F9;
+}
+
+html.dark .text-\[\#4B5563\]:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .text-slate-700:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .text-gray-700:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .text-slate-600:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  color: #CBD5E1;
+}
+
+html.dark .text-\[\#6B7280\]:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .text-slate-500:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .text-gray-500:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  color: #94A3B8;
+}
+
+html.dark .text-\[\#065F46\]:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .text-emerald-800:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .text-emerald-700:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  color: #6EE7B7;
+}
+
+html.dark .text-\[\#9A3412\]:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .text-\[\#C2410C\]:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  color: #FDBA74;
+}
+
+html.dark .text-amber-800:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .text-amber-700:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  color: #FCD34D;
+}
+
+html.dark .text-red-700:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .text-red-600:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  color: #FCA5A5;
+}
+
+/* Hover states in dark mode */
+html.dark .hover\:bg-slate-50:hover:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .hover\:bg-slate-100:hover:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .hover\:bg-\[\#F9FAFB\]:hover:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  background-color: #1E293B;
+}
+
+html.dark .hover\:bg-\[\#FFF5EB\]:hover:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  background-color: rgba(255, 107, 0, 0.22);
+}
+
+html.dark .hover\:bg-red-100:hover:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .hover\:bg-red-50:hover:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  background-color: rgba(239, 68, 68, 0.24);
+}
+
+html.dark .hover\:text-\[\#111827\]:hover:not(.qr-preserve-light):not(.qr-preserve-light *),
+html.dark .hover\:text-slate-900:hover:not(.qr-preserve-light):not(.qr-preserve-light *) {
+  color: #FFFFFF;
+}
+
+/* Form controls in dark mode */
+html.dark input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]),
+html.dark select,
+html.dark textarea {
+  background-color: #0F172A;
+  color: #F1F5F9;
+  border-color: #334155;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #64748B;
+}
+
+/* Keep CustomerStorefront themed surfaces readable in dark mode */
+html.dark [data-storefront-root="true"] {
+  background-color: #0B1120 !important;
+  color: #F1F5F9 !important;
+}
+
+html.dark [data-storefront-root="true"] > header {
+  background-color: rgba(15, 23, 42, 0.94) !important;
+  border-color: #1E293B !important;
+}
+
+/* Preserve pure white quiet zones for QR codes & printed standees even in dark mode */
+.qr-preserve-light,
+html.dark .qr-preserve-light {
+  background-color: #FFFFFF !important;
+  color: #0F172A !important;
+}
+
+/* Keep scrollbar subtle in dark mode */
+html.dark ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+html.dark ::-webkit-scrollbar-track {
+  background: #0B1120;
+}
+html.dark ::-webkit-scrollbar-thumb {
+  background: #334155;
+  border-radius: 999px;
+}
+
 /* Clean print poster styling */
 @media print {
+  html.dark,
+  html.dark body,
   body {
     background: #ffffff !important;
+    color: #111827 !important;
   }
   .no-print {
     display: none !important;

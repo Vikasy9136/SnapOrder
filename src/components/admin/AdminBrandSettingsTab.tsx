@@ -22,6 +22,7 @@ import { deletePlatformAssetFile, uploadPlatformAssetFile } from '../../lib/medi
 import {
   DEFAULT_APP_LOGO_URL,
   DEFAULT_PLATFORM_SETTINGS,
+  OFFICIAL_BRAND_TAGLINE,
   splitBrandWordmark,
   type PlatformSettings,
 } from '../../utils/platformSettings';
@@ -229,7 +230,7 @@ export const AdminBrandSettingsTab: React.FC = () => {
                   type="text"
                   value={draft.brandTagline}
                   onChange={(e) => updateField('brandTagline', e.target.value)}
-                  placeholder="Smart QR Menu & Local Ordering"
+                  placeholder={OFFICIAL_BRAND_TAGLINE}
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                 />
               </div>
@@ -555,7 +556,7 @@ export const AdminBrandSettingsTab: React.FC = () => {
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-slate-900 truncate">
-                    {draft.brandTagline || 'Smart QR Menu & Local Ordering'}
+                    {draft.brandTagline || OFFICIAL_BRAND_TAGLINE}
                   </div>
                   <div className="text-[11px] text-slate-500">Navbar logo, accent &amp; footer preview</div>
                 </div>
@@ -629,7 +630,7 @@ export const AdminBrandSettingsTab: React.FC = () => {
               </span>
             </div>
             <div className="text-[11px] text-slate-400 pt-1">
-              Browser Tab Title: <span className="font-mono text-slate-600">{draft.brandName || 'Duklo'} — {draft.brandTagline || 'Smart QR Menu & Local Ordering'}</span>
+              Browser Tab Title: <span className="font-mono text-slate-600">{draft.brandName || 'Duklo'} — {draft.brandTagline || OFFICIAL_BRAND_TAGLINE}</span>
             </div>
           </div>
         </aside>

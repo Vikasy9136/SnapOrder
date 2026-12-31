@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { AuthUser, PortalRoute, Shop } from '../types';
 import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
+import { OFFICIAL_BRAND_TAGLINE } from '../utils/platformSettings';
 import { BrandFooterCredit } from './BrandFooterCredit';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
@@ -28,6 +29,7 @@ import {
 } from '../utils/auth';
 import { useResetCooldown } from '../hooks/useResetCooldown';
 import { resolveShopTheme } from '../utils/theme';
+import { AppearanceControls } from './AppearanceControls';
 
 interface ShopOwnerLoginProps {
   shop: Shop;
@@ -207,11 +209,14 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
             <ArrowLeft className="w-4 h-4" aria-hidden="true" />
             <span>Back to {shop.name}</span>
           </button>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] border border-emerald-200 px-3 py-1 text-[11px] font-semibold text-[#065F46] whitespace-nowrap">
-            <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span className="hidden sm:inline">Tenant Isolated · Protected Session</span>
-            <span className="sm:hidden">Protected</span>
-          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <AppearanceControls compact />
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECFDF5] border border-emerald-200 px-3 py-1 text-[11px] font-semibold text-[#065F46] whitespace-nowrap">
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">Tenant Isolated · Protected Session</span>
+              <span className="sm:hidden">Protected</span>
+            </span>
+          </div>
         </div>
       </header>
 
@@ -271,9 +276,14 @@ export const ShopOwnerLogin: React.FC<ShopOwnerLoginProps> = ({
             </div>
 
             <div className="relative z-10 mt-8 pt-4 border-t border-white/15 space-y-2 text-xs text-white/80">
-              <div className="flex items-center gap-2 font-medium">
-                <Store className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Powered by {brandSettings.brandName}</span>
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2 font-medium">
+                  <Store className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Powered by {brandSettings.brandName}</span>
+                </div>
+                <p className="text-[11px] text-white/70 pl-6">
+                  {brandSettings.brandTagline || OFFICIAL_BRAND_TAGLINE}
+                </p>
               </div>
               {showLocalHint && assignedOwner && (
                 <div className="mt-2 rounded-lg bg-black/25 border border-white/15 p-3 space-y-1.5">

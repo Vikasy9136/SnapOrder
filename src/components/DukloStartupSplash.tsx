@@ -15,7 +15,7 @@ export const DukloStartupSplash: React.FC<DukloStartupSplashProps> = ({
 }) => {
   return (
     <div
-      className="min-h-screen w-full bg-[#FFF5EB] flex flex-col items-center justify-center p-6 text-center select-none"
+      className="min-h-screen w-full bg-[#FFF5EB] dark:bg-[#0B1120] flex flex-col items-center justify-center p-6 text-center select-none"
       role="status"
       aria-live="polite"
     >

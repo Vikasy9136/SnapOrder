@@ -43,6 +43,7 @@ import {
   STANDEE_ACTION_BADGE,
   STANDEE_ACTION_TITLE,
   STANDEE_SCAN_HINT,
+  STANDEE_TAGLINE_COMPACT,
   type QrSheetLayout,
   type QrStandeeTheme,
 } from '../../utils/qrStandee';
@@ -50,7 +51,7 @@ import { QRCodeImage } from '../QRCodeCanvas';
 import { UpiPaymentStrip } from '../UpiPaymentStrip';
 import { useToast } from '../Toast';
 import { usePlatformSettings } from '../../contexts/PlatformSettingsContext';
-import { DEFAULT_APP_LOGO_URL } from '../../utils/platformSettings';
+import { DEFAULT_APP_LOGO_URL, OFFICIAL_BRAND_TAGLINE } from '../../utils/platformSettings';
 import { AdminLinkQrModal, AdminQrUnlinkConfirmModal } from './AdminQrLinkModal';
 import { SearchableSelect } from '../SearchableSelect';
 
@@ -112,7 +113,7 @@ const StandeeCardPreview: React.FC<StandeeCardPreviewProps> = ({
   const trimmedStoreName = storeName.trim();
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col text-center shadow-xs h-full">
+    <div className="qr-preserve-light rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col text-center shadow-xs h-full">
       {/* Header Band */}
       <div
         className="w-full px-3 py-2.5 flex items-center justify-center gap-2.5 text-white"
@@ -134,7 +135,7 @@ const StandeeCardPreview: React.FC<StandeeCardPreviewProps> = ({
         <div className={showLogo ? 'text-left min-w-0' : 'text-center min-w-0'}>
           <div className="text-xs font-extrabold leading-tight truncate">{brandName}</div>
           <div className="text-[9px] text-slate-100/90 leading-tight truncate">
-            {brandTagline || 'Smart QR Menu & Ordering'}
+            {brandTagline || OFFICIAL_BRAND_TAGLINE}
           </div>
         </div>
       </div>
@@ -208,13 +209,16 @@ const StandeeCardPreview: React.FC<StandeeCardPreviewProps> = ({
         <UpiPaymentStrip compact className="mt-0.5" />
       </div>
 
-      {/* Clean Mini-Footer: ONLY support_phone + "Powered by " + appName (NO dev credit, NO batch name) */}
+      {/* Clean Mini-Footer: ONLY support_phone + "Powered by " + appName + compact tagline (NO dev credit, NO batch name) */}
       <div className="border-t border-slate-200 px-2 py-1.5 bg-slate-50/70">
         {footerPhoneLine && (
           <div className="text-[8px] font-bold text-slate-700 leading-tight">{footerPhoneLine}</div>
         )}
-        <div className="text-[7.5px] font-semibold text-slate-500 leading-tight">
+        <div className="text-[7.5px] font-semibold text-slate-600 leading-tight">
           {footerPoweredByLine}
+        </div>
+        <div className="text-[6.5px] font-medium text-slate-500 leading-tight mt-0.5">
+          {STANDEE_TAGLINE_COMPACT}
         </div>
       </div>
     </div>
@@ -974,7 +978,7 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
               <div className="text-xs font-bold text-slate-900 truncate">
                 {selectedSimpleShop ? selectedSimpleShop.name : 'Select a store'}
               </div>
-              <div className="inline-block rounded-xl border border-slate-200 bg-white p-3">
+              <div className="qr-preserve-light inline-block rounded-xl border border-slate-200 bg-white p-3">
                 <QRCodeImage
                   value={simpleShopUrl || resolvedOrigin}
                   size={156}
@@ -1108,7 +1112,7 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
                 mode="standard"
                 theme="brand"
                 brandName={brandSettings.brandName}
-                brandTagline={brandSettings.brandTagline || 'Smart QR Menu & Ordering'}
+                brandTagline={brandSettings.brandTagline || OFFICIAL_BRAND_TAGLINE}
                 headerLogoUrl={activeHeaderLogo}
                 onHeaderLogoError={handleHeaderLogoError}
                 primaryHex={primaryHex}
@@ -1309,7 +1313,7 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
                 mode="custom"
                 theme={customTheme}
                 brandName={brandSettings.brandName}
-                brandTagline={brandSettings.brandTagline || 'Smart QR Menu & Ordering'}
+                brandTagline={brandSettings.brandTagline || OFFICIAL_BRAND_TAGLINE}
                 headerLogoUrl={activeHeaderLogo}
                 onHeaderLogoError={handleHeaderLogoError}
                 primaryHex={primaryHex}
@@ -1880,7 +1884,7 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
                       mode="standard"
                       theme="brand"
                       brandName={brandSettings.brandName}
-                      brandTagline={brandSettings.brandTagline || 'Smart QR Menu & Ordering'}
+                      brandTagline={brandSettings.brandTagline || OFFICIAL_BRAND_TAGLINE}
                       headerLogoUrl={activeHeaderLogo}
                       onHeaderLogoError={handleHeaderLogoError}
                       primaryHex={primaryHex}

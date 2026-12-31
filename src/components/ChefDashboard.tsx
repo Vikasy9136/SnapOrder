@@ -39,6 +39,7 @@ import {
   recalculateQueueEtas,
   saveStaffSession,
 } from '../utils/staffLogic';
+import { AppearanceControls } from './AppearanceControls';
 import { formatTableBadgeLabel, isTableOrder } from '../utils/tableOrdering';
 import { useToast } from './Toast';
 
@@ -426,7 +427,8 @@ export const ChefDashboard: React.FC<ChefDashboardProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <AppearanceControls compact onDarkHeader />
             <button
               type="button"
               onClick={() => setShowPrintSettings((v) => !v)}

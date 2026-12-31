@@ -63,6 +63,10 @@ import { SnapOrderLogo } from './SnapOrderLogo';
 import { ImageUploadCameraField } from './ImageUploadCameraField';
 import { RealtimeLiveBadge } from './RealtimeLiveBadge';
 import type { RealtimeStatus } from '../utils/realtime';
+import { useAppPreferences } from '../contexts/AppPreferencesContext';
+import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
+import { OFFICIAL_BRAND_TAGLINE } from '../utils/platformSettings';
+import { AppearanceControls } from './AppearanceControls';
 
 interface SalesAgentPortalProps {
   agents: SalesAgent[];
@@ -97,6 +101,8 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
   onNavigate,
   realtimeStatus = 'live',
 }) => {
+  const { t } = useAppPreferences();
+  const { settings: brandSettings } = usePlatformSettings();
   // Active sales session kept strictly in React memory (never plaintext credentials in storage)
   const [activeAgent, setActiveAgent] = useState<SalesAgent | null>(null);
   const [loginEmail, setLoginEmail] = useState('');
@@ -454,10 +460,16 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
   /* ---------------- Login Screen ---------------- */
   if (!activeAgent) {
     return (
-      <div className="min-h-screen bg-[#FFF5EB] flex flex-col items-center justify-center p-4">
+      <div className="min-h-screen bg-[#FFF5EB] flex flex-col items-center justify-center p-4 relative">
+        <div className="fixed top-4 right-4 z-40">
+          <AppearanceControls compact />
+        </div>
         <div className="w-full max-w-md bg-white rounded-3xl border border-[#FED7AA] shadow-lg p-6 sm:p-8 space-y-6">
           <div className="flex flex-col items-center text-center space-y-2">
             <SnapOrderLogo size="md" />
+            <p className="text-xs font-medium text-[#6B7280]">
+              {brandSettings.brandTagline || OFFICIAL_BRAND_TAGLINE}
+            </p>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FFF5EB] border border-[#FED7AA] px-3 py-1 text-[11px] font-bold text-[#C2410C]">
               <Briefcase className="w-3.5 h-3.5" />
               Sales Agent &amp; Reseller Portal
@@ -557,14 +569,15 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <AppearanceControls compact />
             <RealtimeLiveBadge status={realtimeStatus} />
             <button
               type="button"
               onClick={() => onNavigate({ view: 'landing' })}
               className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
-              Home
+              {t('nav.home')}
             </button>
             <button
               type="button"
@@ -577,7 +590,7 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
               className="inline-flex items-center gap-1 rounded-lg bg-slate-900 text-white px-3 py-1.5 text-xs font-bold cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Sign Out</span>
+              <span className="hidden sm:inline">{t('nav.signOut')}</span>
             </button>
           </div>
         </div>
@@ -588,19 +601,19 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
         {perf && (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="rounded-2xl bg-white border border-slate-200 p-3.5">
-              <div className="text-[11px] font-bold text-slate-500">Total Submitted</div>
+              <div className="text-[11px] font-bold text-slate-500">{t('sales.totalSubmitted')}</div>
               <div className="text-2xl font-extrabold text-[#111827] tabular-nums">{perf.total}</div>
             </div>
             <div className="rounded-2xl bg-amber-50 border border-amber-200 p-3.5">
-              <div className="text-[11px] font-bold text-amber-800">Pending Approval</div>
+              <div className="text-[11px] font-bold text-amber-800">{t('sales.pendingApproval')}</div>
               <div className="text-2xl font-extrabold text-amber-700 tabular-nums">{perf.pending}</div>
             </div>
             <div className="rounded-2xl bg-[#ECFDF5] border border-emerald-200 p-3.5">
-              <div className="text-[11px] font-bold text-[#065F46]">Approved &amp; Live</div>
+              <div className="text-[11px] font-bold text-[#065F46]">{t('sales.approvedLive')}</div>
               <div className="text-2xl font-extrabold text-[#0C831F] tabular-nums">{perf.approved}</div>
             </div>
             <div className="rounded-2xl bg-red-50 border border-red-200 p-3.5">
-              <div className="text-[11px] font-bold text-red-700">Action Needed</div>
+              <div className="text-[11px] font-bold text-red-700">{t('sales.actionNeeded')}</div>
               <div className="text-2xl font-extrabold text-red-600 tabular-nums">{perf.rejected}</div>
             </div>
           </div>
@@ -609,8 +622,8 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
         {/* Portal Nav Tabs */}
         <div className="flex gap-1.5 overflow-x-auto pb-1">
           {[
-            { id: 'pitch' as const, label: 'Pitch & Demos', Icon: Presentation },
-            { id: 'submit' as const, label: 'Submit New Store', Icon: Plus },
+            { id: 'pitch' as const, label: t('sales.pitch'), Icon: Presentation },
+            { id: 'submit' as const, label: t('sales.submitStore'), Icon: Plus },
             {
               id: 'leads' as const,
               label: isSoleActivePartner ? `All Stores (${myShops.length})` : `My Stores (${myShops.length})`,

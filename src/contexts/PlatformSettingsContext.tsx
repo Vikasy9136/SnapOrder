@@ -4,6 +4,8 @@ import { useRealtimeTable } from '../hooks/useRealtimeTable';
 import type { RealtimeStatus } from '../utils/realtime';
 import {
   DEFAULT_PLATFORM_SETTINGS,
+  OFFICIAL_BRAND_TAGLINE,
+  OFFICIAL_SEO_DESCRIPTION,
   mapPlatformSettingsRow,
   normalizePlatformSettings,
   toPlatformSettingsDbPayload,
@@ -72,17 +74,26 @@ function updateFaviconLink(selector: string, href: string, type?: string): void 
 
 function syncDocumentBrandMeta(settings: PlatformSettings): void {
   if (typeof document === 'undefined') return;
-  const fullTitle = `${settings.brandName} — ${settings.brandTagline || 'Smart QR Ordering'}`;
+  const tagline = (settings.brandTagline || OFFICIAL_BRAND_TAGLINE).trim();
+  const fullTitle = `${settings.brandName} — ${tagline}`;
+  const isDefaultBrand = settings.brandName.trim().toLowerCase() === 'duklo';
+  const seoDesc =
+    isDefaultBrand && tagline === OFFICIAL_BRAND_TAGLINE
+      ? OFFICIAL_SEO_DESCRIPTION
+      : `${settings.brandName} is a 0% commission Smart QR Ordering platform — ${tagline}`;
   document.title = fullTitle;
 
-  const metaDesc = document.querySelector('meta[name="description"]');
-  if (metaDesc && settings.brandTagline) {
-    metaDesc.setAttribute('content', `${settings.brandName}: ${settings.brandTagline}`);
-  }
-  const ogTitle = document.querySelector('meta[property="og:title"]');
-  if (ogTitle) {
-    ogTitle.setAttribute('content', fullTitle);
-  }
+  const setMeta = (selector: string, content: string) => {
+    const el = document.querySelector(selector);
+    if (el) el.setAttribute('content', content);
+  };
+
+  setMeta('meta[name="description"]', seoDesc);
+  setMeta('meta[property="og:title"]', fullTitle);
+  setMeta('meta[property="og:description"]', seoDesc);
+  setMeta('meta[name="twitter:title"]', fullTitle);
+  setMeta('meta[name="twitter:description"]', seoDesc);
+
   const appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]');
   if (appleTitle) {
     appleTitle.setAttribute('content', settings.brandName.slice(0, 12));

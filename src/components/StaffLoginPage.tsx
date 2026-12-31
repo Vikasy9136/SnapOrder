@@ -10,6 +10,8 @@ import {
 } from '../utils/staffLogic';
 import { SnapOrderLogo } from './SnapOrderLogo';
 import { BrandFooterCredit } from './BrandFooterCredit';
+import { usePlatformSettings } from '../contexts/PlatformSettingsContext';
+import { OFFICIAL_BRAND_TAGLINE } from '../utils/platformSettings';
 
 interface StaffLoginPageProps {
   shop: Shop;
@@ -22,6 +24,7 @@ export const StaffLoginPage: React.FC<StaffLoginPageProps> = ({
   onStaffAuthenticated,
   onNavigate,
 }) => {
+  const { settings: brandSettings } = usePlatformSettings();
   const [identifier, setIdentifier] = useState('');
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
@@ -96,6 +99,9 @@ export const StaffLoginPage: React.FC<StaffLoginPageProps> = ({
           </h1>
           <p className="text-xs sm:text-sm text-slate-500">
             <span className="font-semibold text-[#111827]">{shop.name}</span> · Chef KDS &amp; Waiter Panel
+          </p>
+          <p className="text-[11px] font-medium text-slate-400">
+            {brandSettings.brandName} — {brandSettings.brandTagline || OFFICIAL_BRAND_TAGLINE}
           </p>
         </div>
 

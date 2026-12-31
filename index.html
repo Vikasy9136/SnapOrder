@@ -3,13 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Duklo — QR Ordering for Local Shops & Restaurants</title>
-    <meta name="description" content="Multi-tenant QR ordering SaaS and PWA for local retail shops and restaurants with live order management, analytics, loyalty rewards, and zero-commission UPI checkout." />
-    <meta property="og:title" content="Duklo — QR Ordering for Local Shops & Restaurants" />
-    <meta property="og:description" content="Multi-tenant QR ordering SaaS and PWA for local retail shops and restaurants with live order management, analytics, loyalty rewards, and zero-commission UPI checkout." />
+    <title>Duklo — Smart QR Ordering for Every Shop &amp; Restaurant</title>
+    <meta name="description" content="Duklo is a 0% commission Smart QR Ordering platform for Indian kirana stores, cafes, and restaurants. Scan to order with live UPI checkout." />
+    <meta property="og:title" content="Duklo — Smart QR Ordering for Every Shop &amp; Restaurant" />
+    <meta property="og:description" content="Duklo is a 0% commission Smart QR Ordering platform for Indian kirana stores, cafes, and restaurants. Scan to order with live UPI checkout." />
     <meta property="og:type" content="website" />
     <meta property="og:image" content="/og-image.png" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Duklo — Smart QR Ordering for Every Shop &amp; Restaurant" />
+    <meta name="twitter:description" content="Duklo is a 0% commission Smart QR Ordering platform for Indian kirana stores, cafes, and restaurants. Scan to order with live UPI checkout." />
     <meta name="twitter:image" content="/og-image.png" />
     <meta name="theme-color" content="#FF6B00" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -25,8 +27,30 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('duklo_theme_mode') || 'light';
+          var isDark = mode === 'dark' || (mode === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var root = document.documentElement;
+          if (isDark) {
+            root.classList.add('dark');
+            root.setAttribute('data-theme', 'dark');
+            root.style.colorScheme = 'dark';
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', '#0B1120');
+          } else {
+            root.setAttribute('data-theme', 'light');
+            root.style.colorScheme = 'light';
+          }
+          var lang = localStorage.getItem('duklo_app_language') || 'en';
+          root.lang = lang;
+          if (lang === 'ur' || lang === 'ks' || lang === 'sd') root.dir = 'rtl';
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="bg-[#F9FAFB] text-[#111827] antialiased selection:bg-[#FF6B00]/15 selection:text-[#CC5500]">
+  <body class="bg-[#F9FAFB] text-[#111827] dark:bg-[#0B1120] dark:text-[#F1F5F9] antialiased selection:bg-[#FF6B00]/15 selection:text-[#CC5500]">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

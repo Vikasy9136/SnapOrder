@@ -4,7 +4,7 @@ import {
   RESET_COOLDOWN_SECONDS,
 } from '../utils/authRedirect';
 
-const STORAGE_KEY = 'snaporder_pw_reset_cooldown_until_v1';
+const STORAGE_KEY = 'duklo_pw_reset_cooldown_until_v1';
 
 function readStoredCooldownUntil(): number | null {
   try {

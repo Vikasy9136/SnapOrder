@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { buildDisplayStoreUrl } from '../utils/url';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -487,7 +488,7 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
                 required
                 value={loginEmail}
                 onChange={(e) => setLoginEmail(e.target.value)}
-                placeholder="agent@snaporder.in"
+                placeholder="duklo.app+partner@gmail.com"
                 className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#FF6B00]"
               />
             </div>
@@ -545,6 +546,16 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
             <ArrowLeft className="w-3.5 h-3.5" />
             Back to Duklo Home
           </button>
+
+          <p className="text-[11px] text-center text-slate-500 leading-relaxed pt-1 border-t border-slate-100">
+            Want to become a Duklo Sales Partner? Email{' '}
+            <a
+              href="mailto:duklo.app+partner@gmail.com"
+              className="font-semibold text-[#0C831F] hover:underline"
+            >
+              duklo.app+partner@gmail.com
+            </a>
+          </p>
         </div>
       </div>
     );
@@ -1138,7 +1149,7 @@ export const SalesAgentPortal: React.FC<SalesAgentPortalProps> = ({
                           {shop.name}
                         </h3>
                         <p className="text-[11px] font-mono text-[#FF6B00] truncate mt-0.5">
-                          duklo.in/{shop.slug}
+                          {buildDisplayStoreUrl(shop.slug)}
                         </p>
 
                         <div className="mt-2.5 space-y-1 text-xs text-slate-600">

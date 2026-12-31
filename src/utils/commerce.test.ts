@@ -43,8 +43,8 @@ test('slug normalization and validation', () => {
   assert.equal(isValidSlug('login'), false);
   assert.equal(isValidSlug('privacy'), false);
   assert.ok(getSlugValidationError('admin')?.includes('reserved'));
-  assert.equal(getStorefrontUrl('sharma-kirana'), 'https://snaporder.app/sharma-kirana');
-  assert.equal(getStorefrontUrl('spice-hub', '4'), 'https://snaporder.app/spice-hub?table=4');
+  assert.equal(getStorefrontUrl('sharma-kirana'), '/sharma-kirana');
+  assert.equal(getStorefrontUrl('spice-hub', '4'), '/spice-hub?table=4');
 });
 
 test('delivery fee engine calculates threshold, progress, and free delivery', () => {

@@ -40,8 +40,9 @@ export default defineConfig(() => {
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
           'og-image.png',
-          'brand/snaporder-mark.png',
-          'brand/snaporder-mark-white.png',
+          'brand/logo-full.png',
+          'brand/logo-icon.png',
+          'brand/app-icon-512.png',
         ],
         manifest: false,
         workbox: {

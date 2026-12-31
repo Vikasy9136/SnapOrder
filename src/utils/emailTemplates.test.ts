@@ -149,7 +149,7 @@ test('all corporate Duklo email templates render clean table-safe HTML with fall
   assert.match(onboarding.html, /Owner Login Credentials/);
   assert.match(onboarding.html, /Snap@Ab12&lt;Cd&gt;/);
   assert.match(onboarding.html, /&lt;Indiranagar&gt;/);
-  assert.match(onboarding.html, /vikashometv91@gmail\.com/);
+  assert.match(onboarding.html, /duklo\.app@gmail\.com/);
   assert.match(onboarding.html, /Set Password &amp; Get Started/);
 
   const receipt = buildSubscriptionReceiptEmail({

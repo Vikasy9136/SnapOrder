@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { getBaseUrl } from '../../utils/url';
 import {
   Ban,
   Check,
@@ -298,9 +299,7 @@ export const AdminQrInventoryTab: React.FC<AdminQrInventoryTabProps> = ({
 
   const resolvedOrigin = useMemo(() => {
     const clean = (siteBaseUrl || '').trim().replace(/\/+$/, '');
-    if (clean) return clean;
-    if (typeof window !== 'undefined' && window.location?.origin) return window.location.origin;
-    return 'https://snaporder.ai.studio';
+    return clean || getBaseUrl();
   }, [siteBaseUrl]);
 
   const shopSelectOptions = useMemo(

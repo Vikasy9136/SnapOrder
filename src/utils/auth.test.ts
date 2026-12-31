@@ -12,18 +12,18 @@ import {
 } from './auth';
 
 test('email validation and password hashing', () => {
-  assert.equal(isValidEmail('owner@snaporder.app'), true);
+  assert.equal(isValidEmail('owner@duklo.app'), true);
   assert.equal(isValidEmail('invalid-email'), false);
   assert.equal(hashPassword('secret123'), hashPassword('secret123'));
   assert.notEqual(hashPassword('secret123'), hashPassword('different'));
 });
 
 test('authenticate demo admin and reject bad password', () => {
-  const ok = authenticateUser(DEMO_USERS, 'admin@snaporder.app', 'admin123');
+  const ok = authenticateUser(DEMO_USERS, 'admin@duklo.app', 'admin123');
   assert.equal(ok.user?.role, 'admin');
   assert.equal(ok.error, undefined);
 
-  const bad = authenticateUser(DEMO_USERS, 'admin@snaporder.app', 'wrongpass');
+  const bad = authenticateUser(DEMO_USERS, 'admin@duklo.app', 'wrongpass');
   assert.equal(bad.user, undefined);
   assert.ok(bad.error);
 });
@@ -31,7 +31,7 @@ test('authenticate demo admin and reject bad password', () => {
 test('upsertShopOwnerUser provisions new owner, validates collisions, and updates existing owner', () => {
   const dup = upsertShopOwnerUser(DEMO_USERS, {
     name: 'Duplicate',
-    email: 'admin@snaporder.app',
+    email: 'admin@duklo.app',
     password: 'password123',
     shopSlug: 'new-store',
   });
@@ -69,11 +69,11 @@ test('upsertShopOwnerUser provisions new owner, validates collisions, and update
 });
 
 test('authenticateAdminUser allows admins and rejects shop owners', () => {
-  const adminOk = authenticateAdminUser(DEMO_USERS, 'admin@snaporder.app', 'admin123');
+  const adminOk = authenticateAdminUser(DEMO_USERS, 'admin@duklo.app', 'admin123');
   assert.equal(adminOk.error, undefined);
   assert.equal(adminOk.user?.role, 'admin');
 
-  const ownerBlocked = authenticateAdminUser(DEMO_USERS, 'sharma@snaporder.app', 'sharma123');
+  const ownerBlocked = authenticateAdminUser(DEMO_USERS, 'sharma@duklo.app', 'sharma123');
   assert.equal(ownerBlocked.user, undefined);
   assert.ok(ownerBlocked.error);
 });
@@ -81,7 +81,7 @@ test('authenticateAdminUser allows admins and rejects shop owners', () => {
 test('upsertAdminUser and deleteAdminUser manage admins safely', () => {
   const created = upsertAdminUser(DEMO_USERS, {
     name: 'Ops Admin',
-    email: 'ops@snaporder.app',
+    email: 'ops@duklo.app',
     password: 'strongpassword',
   });
   assert.equal(created.error, undefined);
@@ -89,7 +89,7 @@ test('upsertAdminUser and deleteAdminUser manage admins safely', () => {
 
   const dup = upsertAdminUser(created.users!, {
     name: 'Dup Admin',
-    email: 'ops@snaporder.app',
+    email: 'ops@duklo.app',
     password: 'strongpassword',
   });
   assert.ok(dup.error);
@@ -97,10 +97,10 @@ test('upsertAdminUser and deleteAdminUser manage admins safely', () => {
   const edited = upsertAdminUser(created.users!, {
     id: created.user!.id,
     name: 'Operations Lead',
-    email: 'opslead@snaporder.app',
+    email: 'opslead@duklo.app',
   });
   assert.equal(edited.error, undefined);
-  assert.equal(edited.user?.email, 'opslead@snaporder.app');
+  assert.equal(edited.user?.email, 'opslead@duklo.app');
 
   const selfDel = deleteAdminUser(edited.users!, created.user!.id, created.user!.id);
   assert.ok(selfDel.error);

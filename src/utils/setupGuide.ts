@@ -1,4 +1,5 @@
 import { buildWaMeUrl } from './whatsapp';
+import { getBaseUrl } from './url';
 
 export type SetupGuideCategory = 'restaurant' | 'retail' | 'printer';
 
@@ -149,7 +150,7 @@ export const THERMAL_PRINTER_STEPS: readonly PrinterSetupStep[] = [
   },
 ];
 
-export const CHECKLIST_STORAGE_KEY = 'snaporder_admin_setup_checklist_v1';
+export const CHECKLIST_STORAGE_KEY = 'duklo_admin_setup_checklist_v1';
 
 export function loadChecklistState(storeKey = 'global'): Record<string, boolean> {
   try {
@@ -187,8 +188,7 @@ export function buildSetupGuideWhatsAppMessage(
   category: SetupGuideCategory,
   options?: { shopName?: string; shopSlug?: string; origin?: string }
 ): string {
-  const baseOrigin =
-    (options?.origin || '').replace(/\/+$/, '') || 'https://snaporder.in';
+  const baseOrigin = (options?.origin || getBaseUrl()).trim().replace(/\/+$/, '');
   const slug = options?.shopSlug ? options.shopSlug.replace(/^\/+/, '') : '<shop-slug>';
   const shopHeader = options?.shopName ? ` for *${options.shopName}*` : '';
 

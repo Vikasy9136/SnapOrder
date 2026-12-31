@@ -7,6 +7,7 @@ import type {
   Shop,
 } from '../types';
 import { normalizeIndianWhatsAppPhone } from './whatsapp';
+import { getBaseUrl } from './url';
 
 export interface DeliveryCalculation {
   subtotal: number;
@@ -784,8 +785,7 @@ export function computeAnalyticsSummary(orders: Order[], days: number, now: Date
 }
 
 export function getStorefrontUrl(shopSlug: string, tableNumber?: string): string {
-  const origin =
-    typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.app';
-  const base = `${origin}/${shopSlug}`;
+  const origin = getBaseUrl();
+  const base = origin ? `${origin}/${shopSlug}` : `/${shopSlug}`;
   return tableNumber ? `${base}?table=${encodeURIComponent(tableNumber)}` : base;
 }

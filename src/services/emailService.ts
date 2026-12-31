@@ -1,4 +1,5 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { getBaseUrl } from '../utils/url';
 import {
   buildShopOnboardingEmail,
   buildStoreEmailChangedSecurityAlertEmail,
@@ -29,10 +30,7 @@ export async function sendOnboardingWelcomeEmail(params: {
   supportEmail?: string;
   origin?: string;
 }): Promise<OnboardingEmailResult> {
-  const baseOrigin = (
-    params.origin ||
-    (typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.app')
-  ).replace(/\/+$/, '');
+  const baseOrigin = (params.origin || getBaseUrl()).trim().replace(/\/+$/, '');
 
   const rendered = buildShopOnboardingEmail(
     {
@@ -45,7 +43,7 @@ export async function sendOnboardingWelcomeEmail(params: {
       tempPassword: params.tempPassword,
       storefrontUrl: `${baseOrigin}/${params.shopSlug}`,
       ownerLoginUrl: `${baseOrigin}/${params.shopSlug}/login`,
-      supportEmail: params.supportEmail || 'vikashometv91@gmail.com',
+      supportEmail: params.supportEmail || 'duklo.app@gmail.com',
     },
     { siteUrl: baseOrigin }
   );
@@ -179,11 +177,8 @@ export function renderStoreEmailUpdatedPreviews(params: {
   newEmailResult: OnboardingEmailResult;
   oldEmailResult: OnboardingEmailResult | null;
 } {
-  const baseOrigin = (
-    params.origin ||
-    (typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.app')
-  ).replace(/\/+$/, '');
-  const supportEmail = params.supportEmail || 'vikashometv91@gmail.com';
+  const baseOrigin = (params.origin || getBaseUrl()).trim().replace(/\/+$/, '');
+  const supportEmail = params.supportEmail || 'duklo.app@gmail.com';
 
   const newRendered = buildStoreEmailUpdatedConfirmationEmail(
     {
@@ -244,11 +239,8 @@ export async function sendStoreEmailUpdatedNotifications(params: {
   newEmailResult: OnboardingEmailResult;
   oldEmailResult: OnboardingEmailResult | null;
 }> {
-  const baseOrigin = (
-    params.origin ||
-    (typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.app')
-  ).replace(/\/+$/, '');
-  const supportEmail = params.supportEmail || 'vikashometv91@gmail.com';
+  const baseOrigin = (params.origin || getBaseUrl()).trim().replace(/\/+$/, '');
+  const supportEmail = params.supportEmail || 'duklo.app@gmail.com';
 
   const newRendered = buildStoreEmailUpdatedConfirmationEmail(
     {

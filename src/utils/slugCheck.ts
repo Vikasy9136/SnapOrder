@@ -1,6 +1,7 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import type { Shop } from '../types';
 import { getSlugValidationError, isReservedSlug, normalizeSlug } from './commerce';
+import { buildDisplayStoreUrl } from './url';
 
 export type SlugAvailabilityStatus =
   | 'idle'
@@ -77,7 +78,7 @@ export function evaluateLocalSlugAvailability(
   return {
     status: 'available',
     slug: clean,
-    message: `✓ Available (duklo.in/${clean})`,
+    message: `✓ Available (${buildDisplayStoreUrl(clean)})`,
   };
 }
 
@@ -129,7 +130,7 @@ export async function checkStoreSlugAvailability(params: {
     return {
       status: 'available',
       slug: local.slug,
-      message: `✓ Available (duklo.in/${local.slug})`,
+      message: `✓ Available (${buildDisplayStoreUrl(local.slug)})`,
     };
   } catch {
     return local;

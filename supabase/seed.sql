@@ -1,5 +1,5 @@
 -- ============================================================================
--- SnapOrder — Sample Storefront Seed Data (Idempotent / Safe to Re-Run)
+-- Duklo — Sample Storefront Seed Data (Idempotent / Safe to Re-Run)
 -- Paste into Supabase Dashboard -> SQL Editor and click Run.
 -- Seeds 3 stores (2 active, 1 paused), 17 products, 4 offers, 2 campaigns,
 -- 17 realistic orders, and 3 loyalty accounts.

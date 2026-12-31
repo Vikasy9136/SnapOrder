@@ -99,7 +99,7 @@ export interface SoundboxPrefs {
   language: SoundboxLanguage;
 }
 
-const PREFS_KEY_PREFIX = 'snaporder_soundbox_prefs_';
+const PREFS_KEY_PREFIX = 'duklo_soundbox_prefs_';
 
 export function getStoredSoundboxPrefs(shopId: string): SoundboxPrefs | null {
   if (typeof window === 'undefined' || !window.localStorage) return null;

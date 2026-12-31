@@ -21,7 +21,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 const BUCKET_NAME = 'product-images';
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 const FALLBACK_MESSAGE = 'No exact free match found. Please upload a photo.';
-const USER_AGENT = 'SnapOrder/1.0 (+https://snaporder.ai.studio)';
+const USER_AGENT = 'Duklo/1.0 (+https://duklo-app.ai.studio)';
 
 const NOISE_WORDS = new Set([
   'the',
@@ -452,7 +452,7 @@ async function fetchAllowlistedImage(url: string): Promise<{
 }
 
 Deno.serve(async (req: Request) => {
-  const siteUrl = safeUrl((Deno.env.get('SITE_URL') || '').trim(), 'https://snaporder.ai.studio');
+  const siteUrl = safeUrl((Deno.env.get('SITE_URL') || '').trim(), 'https://duklo-app.ai.studio');
   const reqOrigin = (req.headers.get('Origin') || '').trim();
   const extraOrigins = (Deno.env.get('ALLOWED_ORIGINS') || '')
     .split(',')
@@ -460,7 +460,7 @@ Deno.serve(async (req: Request) => {
     .filter(Boolean);
   const allowedOrigins = Array.from(
     new Set(
-      [siteUrl, 'https://snaporder.ai.studio', 'https://www.snaporder.ai.studio', ...extraOrigins].filter(
+      [siteUrl, 'https://duklo-app.ai.studio', 'https://duklo.in', 'https://www.duklo.in', ...extraOrigins].filter(
         Boolean
       )
     )

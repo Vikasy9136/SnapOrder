@@ -1,5 +1,5 @@
 // Supabase Edge Function: send-order-receipt-email
-// Sends a branded SnapOrder HTML email with the generated Receipt PDF attached
+// Sends a branded Duklo HTML email with the generated Receipt PDF attached
 // via Gmail SMTP secrets (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SITE_URL`).
 //
 // SECURITY:
@@ -216,7 +216,7 @@ async function sendMailWithPdfViaSmtp(params: {
     }
 
     await expectCode(['220'], 'greeting');
-    await sendLine('EHLO snaporder.local');
+    await sendLine('EHLO duklo.local');
     await expectCode(['250'], 'EHLO');
 
     if (params.port !== 465) {
@@ -228,7 +228,7 @@ async function sendMailWithPdfViaSmtp(params: {
         'STARTTLS upgrade'
       );
       buffer = '';
-      await sendLine('EHLO snaporder.local');
+      await sendLine('EHLO duklo.local');
       await expectCode(['250'], 'EHLO after TLS');
     }
 
@@ -491,7 +491,7 @@ function buildReceiptEmailTemplate(params: {
 }
 
 Deno.serve(async (req: Request) => {
-  const siteUrl = safeUrl((Deno.env.get('SITE_URL') || '').trim(), 'https://snaporder.ai.studio');
+  const siteUrl = safeUrl((Deno.env.get('SITE_URL') || '').trim(), 'https://duklo-app.ai.studio');
   const reqOrigin = (req.headers.get('Origin') || '').trim();
   const extraOrigins = (Deno.env.get('ALLOWED_ORIGINS') || '')
     .split(',')
@@ -499,7 +499,7 @@ Deno.serve(async (req: Request) => {
     .filter(Boolean);
   const allowedOrigins = Array.from(
     new Set(
-      [siteUrl, 'https://snaporder.ai.studio', 'https://www.snaporder.ai.studio', ...extraOrigins].filter(
+      [siteUrl, 'https://duklo-app.ai.studio', 'https://duklo.in', 'https://www.duklo.in', ...extraOrigins].filter(
         Boolean
       )
     )
@@ -707,7 +707,7 @@ Deno.serve(async (req: Request) => {
     const supportEmail = (
       Deno.env.get('SUPPORT_EMAIL') ||
       smtpUser ||
-      'vikashometv91@gmail.com'
+      'duklo.app@gmail.com'
     ).trim();
 
     if (!smtpUser || !smtpPass) {

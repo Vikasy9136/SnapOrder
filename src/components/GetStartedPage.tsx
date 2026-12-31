@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { getBaseUrl, getDisplayHost } from '../utils/url';
 import {
   ArrowLeft,
   ArrowRight,
@@ -214,8 +215,7 @@ export const GetStartedPage: React.FC<GetStartedPageProps> = ({
     [siteSettings]
   );
 
-  const origin =
-    typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.app';
+  const origin = getBaseUrl();
 
   const handleShopNameChange = (val: string) => {
     setShopName(val);
@@ -771,7 +771,7 @@ export const GetStartedPage: React.FC<GetStartedPageProps> = ({
                   </label>
                   <div className="flex rounded-xl border border-[#E5E7EB] overflow-hidden focus-within:border-[#FF6B00] focus-within:ring-2 focus-within:ring-[#FF6B00]/15">
                     <span className="inline-flex items-center px-3 bg-[#F9FAFB] border-r border-[#E5E7EB] text-xs font-mono text-[#6B7280] whitespace-nowrap">
-                      snaporder.app/
+                      {getDisplayHost(origin) ? `${getDisplayHost(origin)}/` : '/'}
                     </span>
                     <input
                       id="onb-shop-slug"

@@ -8,6 +8,7 @@ import type {
 import { isValidEmail } from './auth';
 import { normalizeIndianMobile } from './adminOnboarding';
 import { buildWaMeUrl } from './whatsapp';
+import { getBaseUrl } from './url';
 
 export const REVIEW_POSITIVE_TAGS = [
   'Fresh Food',
@@ -311,10 +312,7 @@ export function buildApprovalWhatsAppUrl(params: {
   tempPassword?: string;
   origin?: string;
 }): string {
-  const base = (
-    params.origin ||
-    (typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.ai.studio')
-  ).replace(/\/+$/, '');
+  const base = (params.origin || getBaseUrl()).trim().replace(/\/+$/, '');
   const lines = [
     `Congratulations! Your Duklo store *${params.shopName}* is now APPROVED & LIVE!`,
     ``,
@@ -358,9 +356,8 @@ export function buildResellerInviteMessage(params: {
   portalUrl?: string;
   tempPassword?: string;
 }): string {
-  const origin =
-    typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.ai.studio';
-  const portalUrl = (params.portalUrl || `${origin}/sales`).trim();
+  const origin = getBaseUrl();
+  const portalUrl = (params.portalUrl || (origin ? `${origin}/sales` : '/sales')).trim();
   const lines = [
     `Welcome to Duklo, ${params.name.trim() || 'Partner'}!`,
     '',

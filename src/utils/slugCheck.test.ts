@@ -33,7 +33,7 @@ test('evaluateLocalSlugAvailability blocks reserved, invalid, and taken slugs wh
 
   const ok = evaluateLocalSlugAvailability('fresh-mart-24', existing);
   assert.equal(ok.status, 'available');
-  assert.equal(ok.message, '✓ Available (duklo.in/fresh-mart-24)');
+  assert.equal(ok.message, '✓ Available (/fresh-mart-24)');
 });
 
 test('getShopInitials derives clean 2-letter avatar fallbacks', () => {

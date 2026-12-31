@@ -2,7 +2,7 @@ import type { KotPrintMode, KotSettings, Order, Shop } from '../types';
 import { formatQueueCode } from './orderQueue';
 import { formatTableBadgeLabel, isTableOrder } from './tableOrdering';
 
-const KOT_SETTINGS_KEY = 'snaporder_kot_settings_v1';
+const KOT_SETTINGS_KEY = 'duklo_kot_settings_v1';
 
 export const DEFAULT_KOT_SETTINGS: KotSettings = {
   mode: 'thermal_80',

@@ -518,7 +518,7 @@ export function subscribeToWaiterRequests(
   }
   const client = supabase;
   const channel = client
-    .channel(`snaporder-waiter-requests-${storeId}`)
+    .channel(`duklo-waiter-requests-${storeId}`)
     .on(
       'postgres_changes',
       {

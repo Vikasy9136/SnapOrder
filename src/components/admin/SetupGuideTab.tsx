@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { getBaseUrl } from '../../utils/url';
 import { SearchableSelect } from '../SearchableSelect';
 import {
   BookOpen,
@@ -135,8 +136,7 @@ export const SetupGuideTab: React.FC<SetupGuideTabProps> = ({
     category === 'restaurant' ? RESTAURANT_CHECKLIST_STEPS : RETAIL_CHECKLIST_STEPS;
   const progress = computeChecklistProgress(activeSteps, checkedMap);
 
-  const shareOrigin =
-    typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.in';
+  const shareOrigin = getBaseUrl();
   const shareShopName = selectedShop?.name || preselectedShopName || undefined;
   const shareShopSlug = selectedShop?.slug || preselectedShopSlug || undefined;
 
@@ -472,13 +472,13 @@ export const SetupGuideTab: React.FC<SetupGuideTabProps> = ({
           <div className="space-y-2.5">
             <div className="rounded-xl bg-[#111827] border border-slate-800 p-3 flex flex-wrap items-start justify-between gap-2">
               <code className="font-mono text-[11px] sm:text-xs text-emerald-400 break-all leading-relaxed flex-1">
-                supabase secrets set SMTP_HOST=smtp.gmail.com SMTP_PORT=465 SMTP_USER=vikashometv91@gmail.com SMTP_PASS=your_16_char_app_password SITE_URL=https://snaporder.ai.studio
+                supabase secrets set SMTP_HOST=smtp.gmail.com SMTP_PORT=465 SMTP_USER=vikashometv91@gmail.com SMTP_PASS=your_16_char_app_password SITE_URL={shareOrigin || 'https://your-domain.com'}
               </code>
               <button
                 type="button"
                 onClick={() =>
                   void copyValue(
-                    'supabase secrets set SMTP_HOST=smtp.gmail.com SMTP_PORT=465 SMTP_USER=vikashometv91@gmail.com SMTP_PASS=your_16_char_app_password SITE_URL=https://snaporder.ai.studio',
+                    `supabase secrets set SMTP_HOST=smtp.gmail.com SMTP_PORT=465 SMTP_USER=vikashometv91@gmail.com SMTP_PASS=your_16_char_app_password SITE_URL=${shareOrigin || 'https://your-domain.com'}`,
                     'smtp-secrets'
                   )
                 }

@@ -90,7 +90,7 @@ function renderEmailShell(params: {
     params.options?.logoUrl || `${site}/brand/logo-full.png`,
     `${site}/brand/logo-full.png`
   );
-  const supportEmail = (params.options?.supportEmail || 'support@duklo.in').trim();
+  const supportEmail = (params.options?.supportEmail || 'duklo.app@gmail.com').trim();
   const supportPhone = (params.options?.supportPhone || '').trim();
   const isEssential = Boolean(params.options?.isEssential);
   const unsubscribeRaw = params.options?.unsubscribeUrl || '{{unsubscribe_url}}';
@@ -858,7 +858,7 @@ export function buildShopOnboardingEmail(
     </ol>
   `;
 
-  const supportEmail = data.supportEmail || options?.supportEmail || 'vikashometv91@gmail.com';
+  const supportEmail = data.supportEmail || options?.supportEmail || 'duklo.app@gmail.com';
   const supportPhone = data.supportPhone || options?.supportPhone;
 
   const textLines = [
@@ -978,7 +978,7 @@ export function buildStoreEmailUpdatedConfirmationEmail(
 ): RenderedEmail {
   const brandName = (options?.brandName || 'Duklo').trim() || 'Duklo';
   const safeLoginUrl = safeEmailUrl(data.ownerLoginUrl);
-  const supportEmail = data.supportEmail || options?.supportEmail || 'vikashometv91@gmail.com';
+  const supportEmail = data.supportEmail || options?.supportEmail || 'duklo.app@gmail.com';
 
   const bodyHtml = `
     <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#374151;">
@@ -1043,7 +1043,7 @@ export function buildStoreEmailChangedSecurityAlertEmail(
   options?: EmailBrandOptions
 ): RenderedEmail {
   const brandName = (options?.brandName || 'Duklo').trim() || 'Duklo';
-  const supportEmail = data.supportEmail || options?.supportEmail || 'vikashometv91@gmail.com';
+  const supportEmail = data.supportEmail || options?.supportEmail || 'duklo.app@gmail.com';
 
   const bodyHtml = `
     <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#374151;">

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { buildAppUrl } from '../../utils/url';
 import {
   ArrowRight,
   Bell,
@@ -89,10 +90,7 @@ export const StaffManagementTab: React.FC<StaffManagementTabProps> = ({
   });
 
   const tableOrderingEnabled = resolveEnableTableOrdering(shop);
-  const staffLoginUrl =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}/${shop.slug}/staff`
-      : `/${shop.slug}/staff`;
+  const staffLoginUrl = buildAppUrl(`/${shop.slug}/staff`);
 
   const quota = getStoreStaffQuota(shop, plans, staffList);
 

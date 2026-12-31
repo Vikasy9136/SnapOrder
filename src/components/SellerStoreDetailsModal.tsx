@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { buildDisplayStoreUrl } from '../utils/url';
 import {
   CheckCircle2,
   Clock,
@@ -277,7 +278,7 @@ export const SellerStoreDetailsModal: React.FC<SellerStoreDetailsModalProps> = (
               )}
             </div>
               <div className="text-xs font-mono text-slate-500 mt-0.5 truncate">
-                duklo.in/{shop.slug}
+                {buildDisplayStoreUrl(shop.slug)}
               </div>
             </div>
           </div>

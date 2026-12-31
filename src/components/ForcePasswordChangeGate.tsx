@@ -289,10 +289,10 @@ export const ForcePasswordChangeGate: React.FC<ForcePasswordChangeGateProps> = (
             <p className="text-[11px] text-center text-slate-500 leading-relaxed">
               This security step cannot be skipped. Need help? Contact{' '}
               <a
-                href="mailto:vikashometv91@gmail.com"
+                href="mailto:duklo.app@gmail.com"
                 className="font-semibold text-[#FF6B00] hover:underline"
               >
-                vikashometv91@gmail.com
+                duklo.app@gmail.com
               </a>
               .
             </p>

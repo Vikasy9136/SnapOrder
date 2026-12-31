@@ -287,7 +287,7 @@ export async function unregisterPushNotifications(storeId?: string): Promise<voi
   }
 }
 
-const ACTIVE_MODE_PREFIX = 'snaporder_soundbox_active_mode_';
+const ACTIVE_MODE_PREFIX = 'duklo_soundbox_active_mode_';
 
 export function loadSoundboxActiveMode(storeId: string): boolean {
   if (typeof window === 'undefined' || !window.localStorage) return false;

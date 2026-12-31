@@ -3,8 +3,8 @@ import { calculateDelivery, type DeliveryCalculation } from './commerce';
 import { getShopDistanceKm, type CustomerLocation } from './geo';
 import { getCartItemUnitPrice } from './variants';
 
-export const SHARED_CART_STORAGE_KEY = 'snaporder_multi_cart_v1';
-export const LAST_CUSTOMER_PHONE_STORAGE_KEY = 'snaporder_last_customer_phone_v1';
+export const SHARED_CART_STORAGE_KEY = 'duklo_multi_cart_v1';
+export const LAST_CUSTOMER_PHONE_STORAGE_KEY = 'duklo_last_customer_phone_v1';
 
 export interface StoreCartGroup {
   storeId: string;

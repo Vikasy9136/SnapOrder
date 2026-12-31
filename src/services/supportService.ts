@@ -8,8 +8,8 @@ import type {
 } from '../types';
 import { normalizeEdgeFunctionSlug } from '../utils/edgeFunction';
 
-const TICKETS_KEY = 'snaporder_support_tickets_v1';
-const AUDIT_LOGS_KEY = 'snaporder_email_audit_logs_v1';
+const TICKETS_KEY = 'duklo_support_tickets_v1';
+const AUDIT_LOGS_KEY = 'duklo_email_audit_logs_v1';
 
 type Row = Record<string, unknown>;
 

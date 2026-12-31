@@ -309,7 +309,7 @@ Deno.serve(async (req: Request) => {
     .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean);
   const allowedOrigins = Array.from(
-    new Set([siteUrl, 'https://duklo.in', 'https://www.duklo.in', 'https://snaporder.ai.studio', ...extraOrigins].filter(Boolean))
+    new Set([siteUrl, 'https://duklo.in', 'https://www.duklo.in', 'https://duklo-app.ai.studio', ...extraOrigins].filter(Boolean))
   );
   const allowOriginHeader = isOriginAllowed(reqOrigin, allowedOrigins) ? reqOrigin : siteUrl;
 

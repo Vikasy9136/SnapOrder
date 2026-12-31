@@ -5,7 +5,7 @@ import { mapOfferRow, mapOrderRow, updateShopProfileInSupabase } from './api';
 
 type Row = Record<string, unknown>;
 
-const LOCAL_BANNERS_KEY = 'snaporder_store_banners_v1';
+const LOCAL_BANNERS_KEY = 'duklo_store_banners_v1';
 
 function isUuid(value?: string): boolean {
   return Boolean(

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { getBaseUrl } from '../../utils/url';
 import {
   CheckCircle2,
   ExternalLink,
@@ -350,7 +351,7 @@ export const AdminBrandSettingsTab: React.FC = () => {
                   type="email"
                   value={draft.supportEmail}
                   onChange={(e) => updateField('supportEmail', e.target.value)}
-                  placeholder="vikashometv91@gmail.com"
+                  placeholder="duklo.app@gmail.com"
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                 />
               </div>
@@ -389,7 +390,7 @@ export const AdminBrandSettingsTab: React.FC = () => {
                   type="text"
                   value={draft.websiteUrl}
                   onChange={(e) => updateField('websiteUrl', e.target.value)}
-                  placeholder="https://snaporder.ai.studio"
+                  placeholder={getBaseUrl() || 'https://your-domain.com'}
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
                 />
               </div>

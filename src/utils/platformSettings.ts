@@ -33,12 +33,17 @@ export const OFFICIAL_SEO_DESCRIPTION =
   'Duklo is a 0% commission Smart QR Ordering platform for Indian kirana stores, cafes, and restaurants. Scan to order with live UPI checkout.';
 export const OFFICIAL_STANDEE_TAGLINE = 'Smart QR Ordering • 0% Commission';
 
+export const OFFICIAL_SUPPORT_EMAIL = 'duklo.app@gmail.com';
+export const OFFICIAL_SUPPORT_ALIAS_EMAIL = 'duklo.app+support@gmail.com';
+export const OFFICIAL_PARTNER_EMAIL = 'duklo.app+partner@gmail.com';
+export const OFFICIAL_BILLING_EMAIL = 'duklo.app+billing@gmail.com';
+
 export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   id: 1,
   brandName: 'Duklo',
   brandTagline: OFFICIAL_BRAND_TAGLINE,
   logoUrl: '',
-  supportEmail: 'vikashometv91@gmail.com',
+  supportEmail: OFFICIAL_SUPPORT_EMAIL,
   supportPhone: '',
   supportWhatsapp: '',
   officeAddress: '',
@@ -93,6 +98,20 @@ function resolveTagline(raw: unknown, fallback: string): string {
   return s;
 }
 
+const LEGACY_DEFAULT_SUPPORT_EMAILS = new Set([
+  'vikashometv91@gmail.com',
+  'support@duklo.in',
+  'hello@duklo.com',
+  'support@snaporder.app',
+]);
+
+function resolveSupportEmail(raw: unknown, fallback: string): string {
+  const s = cleanStr(raw);
+  if (!s) return fallback;
+  if (LEGACY_DEFAULT_SUPPORT_EMAILS.has(s.toLowerCase())) return fallback;
+  return s;
+}
+
 export function normalizePlatformSettings(
   input?: Partial<PlatformSettings> | null
 ): PlatformSettings {
@@ -106,7 +125,7 @@ export function normalizePlatformSettings(
     brandName: cleanStr(input?.brandName) || d.brandName,
     brandTagline: resolveTagline(input?.brandTagline, d.brandTagline),
     logoUrl: sanitizeExternalUrl(input?.logoUrl),
-    supportEmail: cleanStr(input?.supportEmail) || d.supportEmail,
+    supportEmail: resolveSupportEmail(input?.supportEmail, d.supportEmail),
     supportPhone: cleanStr(input?.supportPhone),
     supportWhatsapp: cleanStr(input?.supportWhatsapp),
     officeAddress: cleanStr(input?.officeAddress),

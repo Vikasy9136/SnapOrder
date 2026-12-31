@@ -146,7 +146,7 @@ export function validateRawProductImageFile(
 }
 
 /**
- * Determines whether "Share this photo to SnapOrder Master Library" should default
+ * Determines whether "Share this photo to Duklo Master Library" should default
  * to checked (packaged retail goods) or unchecked (custom restaurant dishes / fresh items).
  */
 export function shouldDefaultShareToMaster(

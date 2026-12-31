@@ -23,7 +23,7 @@ const sampleShop: Shop = {
   businessType: 'retail',
   themeColor: '#0C831F',
   phoneWhatsApp: '9876543210',
-  ownerEmail: 'sharma@snaporder.app',
+  ownerEmail: 'sharma@duklo.app',
   upiId: 'sharma@okaxis',
   address: '12 Main Market, Indiranagar, Bengaluru, 560038',
   isOpen: true,
@@ -52,7 +52,7 @@ const sampleShop: Shop = {
 const sampleUser: AuthUser = {
   id: 'user-1',
   name: 'Rajesh Sharma',
-  email: 'sharma@snaporder.app',
+  email: 'sharma@duklo.app',
   role: 'owner',
   shopSlug: 'sharma-kirana',
   passwordHash: 'abc',
@@ -149,7 +149,7 @@ test('validateAdminNewStoreForm enforces all mandatory fields, uniqueness, and r
       city: '',
       pincode: '000',
       ownerName: '',
-      ownerEmail: 'sharma@snaporder.app',
+      ownerEmail: 'sharma@duklo.app',
       tempPassword: 'short',
       consentChecked: false,
     },
@@ -203,8 +203,8 @@ test('welcome kit builders generate copy text, wa.me URL, and Gmail compose link
     mobileNumber: '+91 98765 12345',
     registeredAddress: 'Shop 12, Atta Market, Noida, 201301',
     tempPassword: 'Snap@Xy89Za',
-    storefrontUrl: 'https://snaporder.app/gupta-sweets',
-    ownerLoginUrl: 'https://snaporder.app/gupta-sweets/login',
+    storefrontUrl: 'https://duklo-app.ai.studio/gupta-sweets',
+    ownerLoginUrl: 'https://duklo-app.ai.studio/gupta-sweets/login',
   };
 
   const text = buildWelcomeCredentialsText(details);
@@ -217,7 +217,7 @@ test('welcome kit builders generate copy text, wa.me URL, and Gmail compose link
 
   const gmailUrl = buildGmailComposeUrl({
     to: details.ownerEmail,
-    subject: 'Welcome to SnapOrder',
+    subject: 'Welcome to Duklo',
     body: text,
   });
   assert.ok(gmailUrl.startsWith('https://mail.google.com/mail/?view=cm&fs=1&'));

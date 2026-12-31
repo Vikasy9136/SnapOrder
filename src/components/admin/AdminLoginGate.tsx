@@ -227,7 +227,7 @@ export const AdminLoginGate: React.FC<AdminLoginGateProps> = ({
               <div className="mt-8 pt-4 border-t border-white/15 text-xs text-emerald-100/80 space-y-2">
                 <div className="font-semibold text-white">Default Demo Admin Credentials</div>
                 <div className="font-mono text-[11px] bg-black/25 rounded-lg px-3 py-2 border border-white/10">
-                  Email: <span className="text-emerald-200">admin@snaporder.app</span>
+                  Email: <span className="text-emerald-200">admin@duklo.app</span>
                   <br />
                   Password: <span className="text-emerald-200">admin123</span>
                 </div>
@@ -336,7 +336,7 @@ export const AdminLoginGate: React.FC<AdminLoginGateProps> = ({
                       autoComplete="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="admin@snaporder.app"
+                      placeholder="duklo.app@gmail.com"
                       className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 bg-[#F9FAFB] focus:bg-white text-sm text-[#111827] transition-colors focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-[#FF6B00]"
                     />
                   </div>
@@ -437,7 +437,7 @@ export const AdminLoginGate: React.FC<AdminLoginGateProps> = ({
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="admin@snaporder.app"
+                    placeholder="duklo.app@gmail.com"
                     className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-[#F9FAFB] focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-[#FF6B00]"
                   />
                 </div>

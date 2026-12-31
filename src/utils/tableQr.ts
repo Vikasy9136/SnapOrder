@@ -1,4 +1,5 @@
 import type { Shop, TableQrAssignedRole, TableQrRecord, TableQrStatus, TableQrType } from '../types';
+import { getBaseUrl } from './url';
 
 const MIXED_CASE_ALPHANUM = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
 export const TABLE_QR_CODE_LENGTH = 8;
@@ -69,10 +70,8 @@ export function filterRestaurantStores(shops: Shop[]): Shop[] {
 }
 
 export function buildTableQrRedirectUrl(qrCode: string, baseUrl?: string): string {
-  const fallback =
-    typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.ai.studio';
-  const origin = (baseUrl || fallback).trim().replace(/\/+$/, '');
-  return `${origin}/q/${encodeURIComponent(qrCode.trim())}`;
+  const origin = (baseUrl || getBaseUrl()).trim().replace(/\/+$/, '');
+  return origin ? `${origin}/q/${encodeURIComponent(qrCode.trim())}` : `/q/${encodeURIComponent(qrCode.trim())}`;
 }
 
 export function buildDirectTableOrderUrl(
@@ -80,10 +79,9 @@ export function buildDirectTableOrderUrl(
   tableNumber: string,
   baseUrl?: string
 ): string {
-  const fallback =
-    typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.ai.studio';
-  const origin = (baseUrl || fallback).trim().replace(/\/+$/, '');
-  return `${origin}/${encodeURIComponent(shopSlug.trim().toLowerCase())}?table=${encodeURIComponent(tableNumber.trim())}`;
+  const origin = (baseUrl || getBaseUrl()).trim().replace(/\/+$/, '');
+  const path = `/${encodeURIComponent(shopSlug.trim().toLowerCase())}?table=${encodeURIComponent(tableNumber.trim())}`;
+  return origin ? `${origin}${path}` : path;
 }
 
 /**

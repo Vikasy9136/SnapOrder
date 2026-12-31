@@ -2,18 +2,21 @@ import { SEED_DATABASE } from '../data/seedData';
 import type { LoyaltyAccount, SnapOrderDatabase } from '../types';
 import { normalizePhone } from './commerce';
 
-const STORAGE_KEY = 'snaporder_db_v1';
-const LEGACY_STORAGE_KEY = 'dukaanqr_db_v1';
+const STORAGE_KEY = 'duklo_db_v1';
+const LEGACY_STORAGE_KEYS = ['snaporder_db_v1', 'dukaanqr_db_v1'];
 
 export function loadDatabase(): SnapOrderDatabase {
   if (typeof window === 'undefined') return SEED_DATABASE;
   try {
     let raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      const legacy = window.localStorage.getItem(LEGACY_STORAGE_KEY);
-      if (legacy) {
-        raw = legacy;
-        window.localStorage.setItem(STORAGE_KEY, legacy);
+      for (const legacyKey of LEGACY_STORAGE_KEYS) {
+        const legacy = window.localStorage.getItem(legacyKey);
+        if (legacy) {
+          raw = legacy;
+          window.localStorage.setItem(STORAGE_KEY, legacy);
+          break;
+        }
       }
     }
     if (!raw) {

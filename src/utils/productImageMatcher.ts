@@ -1,6 +1,6 @@
 /**
  * Pure normalization, slugification, SSRF-safe URL validation, and strict
- * brand-matching utilities shared across SnapOrder's Master Product Image Library.
+ * brand-matching utilities shared across Duklo's Master Product Image Library.
  */
 
 export interface OpenFoodFactsCandidate {

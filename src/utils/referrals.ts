@@ -4,6 +4,7 @@ import type {
   ReferralStatus,
   Shop,
 } from '../types';
+import { getBaseUrl } from './url';
 
 export const REFERRAL_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
@@ -81,9 +82,10 @@ export function describeReferralOffer(settings: ReferralSettings): {
 }
 
 export function buildReferralSignupUrl(origin: string, referralCode: string): string {
-  const cleanOrigin = String(origin || 'https://duklo.in').replace(/\/+$/, '');
+  const cleanOrigin = String(origin || getBaseUrl()).trim().replace(/\/+$/, '');
   const code = normalizeReferralCode(referralCode);
-  return `${cleanOrigin}/get-started${code ? `?ref=${encodeURIComponent(code)}` : ''}`;
+  const path = `/get-started${code ? `?ref=${encodeURIComponent(code)}` : ''}`;
+  return cleanOrigin ? `${cleanOrigin}${path}` : path;
 }
 
 export function buildReferralWhatsAppShareUrl(params: {

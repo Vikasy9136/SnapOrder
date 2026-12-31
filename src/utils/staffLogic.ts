@@ -217,9 +217,9 @@ export function formatElapsedTime(createdAtIso: string, nowMs: number = Date.now
 
 /* ---------------- Local Fallback Persistence (when Supabase isn't migrated) ---------------- */
 
-const STAFF_KEY = 'snaporder_store_staff_v1';
-const WAITER_REQ_KEY = 'snaporder_waiter_requests_v1';
-const STAFF_SESSION_KEY = 'snaporder_staff_session_v1';
+const STAFF_KEY = 'duklo_store_staff_v1';
+const WAITER_REQ_KEY = 'duklo_waiter_requests_v1';
+const STAFF_SESSION_KEY = 'duklo_staff_session_v1';
 
 export function loadLocalStaff(storeId?: string): StoreStaff[] {
   try {

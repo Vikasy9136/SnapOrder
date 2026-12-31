@@ -1,4 +1,5 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { getBaseUrl } from '../utils/url';
 import type {
   NoticePriority,
   NoticeStatus,
@@ -17,9 +18,9 @@ import {
 } from '../utils/governance';
 import { cachePortalRoleHint, clearCachedPortalRoleState } from '../utils/pwaAuth';
 
-const AGENTS_KEY = 'snaporder_sales_agents_v1';
-const REVIEWS_KEY = 'snaporder_store_reviews_v1';
-const NOTICES_KEY = 'snaporder_improvement_notices_v1';
+const AGENTS_KEY = 'duklo_sales_agents_v1';
+const REVIEWS_KEY = 'duklo_store_reviews_v1';
+const NOTICES_KEY = 'duklo_improvement_notices_v1';
 
 type Row = Record<string, unknown>;
 
@@ -382,8 +383,7 @@ export async function invokeCreateReseller(params: {
   password: string;
 }): Promise<CreateResellerResult> {
   const passwordHash = await hashPassword(params.password);
-  const origin =
-    typeof window !== 'undefined' ? window.location.origin : 'https://duklo.in';
+  const origin = getBaseUrl();
 
   if (isSupabaseConfigured && supabase) {
     try {
@@ -471,8 +471,7 @@ export async function invokeResendResellerEmail(agent: SalesAgent): Promise<{
       emailError: 'Supabase is not connected — configure SMTP_USER and SMTP_PASS secrets to send emails.',
     };
   }
-  const origin =
-    typeof window !== 'undefined' ? window.location.origin : 'https://duklo.in';
+  const origin = getBaseUrl();
   try {
     const { data, error } = await supabase.functions.invoke(CREATE_RESELLER_FN, {
       body: {

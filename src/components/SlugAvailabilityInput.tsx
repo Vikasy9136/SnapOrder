@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { buildDisplayStoreUrl, getDisplayHost } from '../utils/url';
 import { CheckCircle2, Loader2, Sparkles, XCircle } from 'lucide-react';
 import type { Shop } from '../types';
 import {
@@ -125,7 +126,7 @@ export const SlugAvailabilityInput: React.FC<SlugAvailabilityInputProps> = ({
   const handlePickSuggestion = (suggested: string) => {
     onChange(suggested);
     setStatus('available');
-    setMessage(`✓ Available (duklo.in/${suggested})`);
+    setMessage(`✓ Available (${buildDisplayStoreUrl(suggested)})`);
     onStatusChange?.('available');
   };
 
@@ -152,7 +153,7 @@ export const SlugAvailabilityInput: React.FC<SlugAvailabilityInputProps> = ({
         className={`flex items-center rounded-xl border bg-white overflow-hidden transition-colors ${borderClass}`}
       >
         <span className="px-2.5 py-2 bg-slate-50 border-r border-slate-200 text-xs font-mono text-slate-500 shrink-0 select-none">
-          duklo.in/
+          {getDisplayHost() ? `${getDisplayHost()}/` : '/'}
         </span>
         <input
           id={id}

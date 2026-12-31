@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { getBaseUrl } from '../utils/url';
 import {
   ArrowLeft,
   Ban,
@@ -941,7 +942,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         return;
       }
 
-      const origin = typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.app';
+      const origin = getBaseUrl();
       const savedSlug = createRes?.shop?.slug || cleanSlug;
       setWelcomeKit({
         details: {

@@ -20,7 +20,7 @@ import {
 } from './subscriptions';
 import { isSafeHttpOrRelativeUrl, resolveShopTheme } from './theme';
 
-describe('SnapOrder branding & security validation', () => {
+describe('Duklo branding & security validation', () => {
   it('uses SO prefix fallback when slug is empty', () => {
     const code = generateOrderCode('', 0);
     assert.ok(code.startsWith('SO-'), `Expected SO- prefix, got ${code}`);

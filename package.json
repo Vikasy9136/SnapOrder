@@ -1,5 +1,6 @@
 {
-  "name": "snaporder",
+  "name": "duklo",
+  "description": "Smart QR Ordering for Every Shop & Restaurant",
   "private": true,
   "version": "0.0.0",
   "type": "module",

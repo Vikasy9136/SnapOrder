@@ -43,7 +43,7 @@ function safeCorsHeaders(req: Request): Record<string, string> {
   const siteUrl = (Deno.env.get('SITE_URL') || '').trim().replace(/\/+$/, '');
   const allowOrigin = origin && (isOriginAllowed(origin) || origin === siteUrl)
     ? origin
-    : siteUrl || 'https://snaporder.ai.studio';
+    : siteUrl || 'https://duklo-app.ai.studio';
   return {
     'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -147,7 +147,7 @@ Deno.serve(async (req: Request) => {
       (platformRow as Record<string, unknown> | null)?.logo_url || '/brand/app-icon-512.png'
     ).trim();
     const supportEmail = String(
-      (platformRow as Record<string, unknown> | null)?.support_email || 'vikashometv91@gmail.com'
+      (platformRow as Record<string, unknown> | null)?.support_email || 'duklo.app@gmail.com'
     ).trim();
     const vapidSubject = (Deno.env.get('VAPID_SUBJECT') || `mailto:${supportEmail}`).trim();
 

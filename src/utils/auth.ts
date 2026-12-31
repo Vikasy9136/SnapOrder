@@ -1,8 +1,8 @@
 import type { AuthUser } from '../types';
 
-const USERS_KEY = 'snaporder_users_v1';
-const SESSION_KEY = 'snaporder_session_v1';
-const RESET_KEY = 'snaporder_reset_code_v1';
+const USERS_KEY = 'duklo_users_v1';
+const SESSION_KEY = 'duklo_session_v1';
+const RESET_KEY = 'duklo_reset_code_v1';
 
 // Deterministic salted hash suitable for client-side localStorage demo persistence
 export function hashPassword(password: string): string {
@@ -36,7 +36,7 @@ export const DEMO_USERS: AuthUser[] = [
   {
     id: 'user-admin',
     name: 'Platform Admin',
-    email: 'admin@snaporder.app',
+    email: 'admin@duklo.app',
     role: 'admin',
     passwordHash: hashPassword('admin123'),
     createdAt: '2026-01-10T09:00:00.000Z',
@@ -44,7 +44,7 @@ export const DEMO_USERS: AuthUser[] = [
   {
     id: 'user-sharma',
     name: 'Rajesh Sharma',
-    email: 'sharma@snaporder.app',
+    email: 'sharma@duklo.app',
     role: 'owner',
     shopSlug: 'sharma-kirana',
     passwordHash: hashPassword('sharma123'),
@@ -53,7 +53,7 @@ export const DEMO_USERS: AuthUser[] = [
   {
     id: 'user-spice',
     name: 'Aarti Kulkarni',
-    email: 'spicehub@snaporder.app',
+    email: 'spicehub@duklo.app',
     role: 'owner',
     shopSlug: 'spice-hub',
     passwordHash: hashPassword('spice123'),

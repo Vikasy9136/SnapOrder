@@ -17,7 +17,7 @@ const mockShopA: Shop = {
   businessType: 'retail',
   themeColor: '#0C831F',
   phoneWhatsApp: '9876543210',
-  ownerEmail: 'sharma@snaporder.app',
+  ownerEmail: 'sharma@duklo.app',
   upiId: 'sharma@okaxis',
   address: 'Main Market',
   isOpen: true,
@@ -48,14 +48,14 @@ const mockShopB: Shop = {
   id: 'shop-b',
   slug: 'spice-hub',
   name: 'Spice Hub',
-  ownerEmail: 'spice@snaporder.app',
+  ownerEmail: 'spice@duklo.app',
 };
 
 const mockUsers: AuthUser[] = [
   {
     id: 'u-1',
     name: 'Rajesh Sharma',
-    email: 'sharma@snaporder.app',
+    email: 'sharma@duklo.app',
     role: 'owner',
     shopSlug: 'sharma-kirana',
     passwordHash: 'x',
@@ -64,7 +64,7 @@ const mockUsers: AuthUser[] = [
   {
     id: 'u-2',
     name: 'Aarti Kulkarni',
-    email: 'spice@snaporder.app',
+    email: 'spice@duklo.app',
     role: 'owner',
     shopSlug: 'spice-hub',
     passwordHash: 'y',
@@ -83,8 +83,8 @@ test('validateSupportTicketForm enforces requestedNewEmail only for Email Change
     type: 'Email Change Request',
     subject: 'Update login email',
     message: 'Please update my store login email immediately.',
-    requestedNewEmail: 'sharma@snaporder.app',
-    currentEmail: 'sharma@snaporder.app',
+    requestedNewEmail: 'sharma@duklo.app',
+    currentEmail: 'sharma@duklo.app',
   });
   assert.equal(badEmailReq.valid, false);
   assert.ok(badEmailReq.errors.requestedNewEmail);
@@ -94,7 +94,7 @@ test('validateSupportTicketForm enforces requestedNewEmail only for Email Change
     subject: 'Update login email',
     message: 'Please update my store login email immediately.',
     requestedNewEmail: 'newowner@sharmakirana.in',
-    currentEmail: 'sharma@snaporder.app',
+    currentEmail: 'sharma@duklo.app',
   });
   assert.equal(okEmailReq.valid, true);
 
@@ -110,8 +110,8 @@ test('validateAdminEmailChangeForm rejects same email, invalid format, and dupli
   assert.equal(
     validateAdminEmailChangeForm({
       storeId: 'shop-a',
-      currentEmail: 'sharma@snaporder.app',
-      newEmail: 'sharma@snaporder.app',
+      currentEmail: 'sharma@duklo.app',
+      newEmail: 'sharma@duklo.app',
       existingShops: [mockShopA, mockShopB],
       existingUsers: mockUsers,
     }).valid,
@@ -120,8 +120,8 @@ test('validateAdminEmailChangeForm rejects same email, invalid format, and dupli
   assert.equal(
     validateAdminEmailChangeForm({
       storeId: 'shop-a',
-      currentEmail: 'sharma@snaporder.app',
-      newEmail: 'spice@snaporder.app',
+      currentEmail: 'sharma@duklo.app',
+      newEmail: 'spice@duklo.app',
       existingShops: [mockShopA, mockShopB],
       existingUsers: mockUsers,
     }).valid,
@@ -130,7 +130,7 @@ test('validateAdminEmailChangeForm rejects same email, invalid format, and dupli
   assert.equal(
     validateAdminEmailChangeForm({
       storeId: 'shop-a',
-      currentEmail: 'sharma@snaporder.app',
+      currentEmail: 'sharma@duklo.app',
       newEmail: 'fresh.owner@sharmakirana.in',
       existingShops: [mockShopA, mockShopB],
       existingUsers: mockUsers,
@@ -147,7 +147,7 @@ test('filterSupportTickets filters by category chips, status chips, and search q
       storeId: 'shop-a',
       storeName: 'Sharma Kirana',
       storeSlug: 'sharma-kirana',
-      ownerEmail: 'sharma@snaporder.app',
+      ownerEmail: 'sharma@duklo.app',
       ownerPhone: '9876543210',
       type: 'Email Change Request',
       priority: 'Urgent',
@@ -165,7 +165,7 @@ test('filterSupportTickets filters by category chips, status chips, and search q
       storeId: 'shop-b',
       storeName: 'Spice Hub',
       storeSlug: 'spice-hub',
-      ownerEmail: 'spice@snaporder.app',
+      ownerEmail: 'spice@duklo.app',
       ownerPhone: '9876543211',
       type: 'Feature Suggestion',
       priority: 'Low',

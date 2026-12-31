@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { getBaseUrl } from '../../utils/url';
 import {
   Check,
   Clock,
@@ -39,8 +40,7 @@ export const ReferAndEarnTab: React.FC<ReferAndEarnTabProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
 
   const referralCode = shop.referralCode || `DK${shop.slug.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 4)}`;
-  const origin =
-    typeof window !== 'undefined' ? window.location.origin : 'https://duklo.in';
+  const origin = getBaseUrl();
   const signupUrl = buildReferralSignupUrl(origin, referralCode);
   const whatsappUrl = buildReferralWhatsAppShareUrl({
     origin,

@@ -8,8 +8,8 @@ import type {
 import { isValidEmail, normalizeEmail } from '../utils/auth';
 import { isValidPhone } from '../utils/commerce';
 
-const EMAIL_PREFS_STORAGE_KEY = 'snaporder_email_prefs_v1';
-const DELETION_REQUESTS_STORAGE_KEY = 'snaporder_deletion_requests_v1';
+const EMAIL_PREFS_STORAGE_KEY = 'duklo_email_prefs_v1';
+const DELETION_REQUESTS_STORAGE_KEY = 'duklo_deletion_requests_v1';
 
 export function generateDeletionRequestCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

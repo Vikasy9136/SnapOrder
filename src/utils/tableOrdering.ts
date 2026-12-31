@@ -90,7 +90,7 @@ export function isTableOrder(order: Pick<Order, 'fulfillmentType' | 'tableNumber
 }
 
 export function getTableStorageKey(shopSlug: string): string {
-  return `snaporder_table_${(shopSlug || '').trim().toLowerCase()}`;
+  return `duklo_table_${(shopSlug || '').trim().toLowerCase()}`;
 }
 
 export function getStoredTableNumber(shopSlug: string): string {

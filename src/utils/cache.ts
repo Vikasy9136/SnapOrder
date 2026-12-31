@@ -6,7 +6,7 @@ interface CacheEntry<T> {
 export const STORES_LIST_TTL_MS = 60_000; // 60s
 export const MENU_CACHE_TTL_MS = 120_000; // 120s
 
-const STORAGE_PREFIX = 'snaporder_cache_v1:';
+const STORAGE_PREFIX = 'duklo_cache_v1:';
 const memoryCache = new Map<string, CacheEntry<unknown>>();
 
 function readSessionStorage<T>(key: string): CacheEntry<T> | null {

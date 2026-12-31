@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { buildStoreUrl } from '../utils/url';
 import {
   ArrowRight,
   BarChart3,
@@ -805,7 +806,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       </div>
                       <div className="mx-auto w-[92px] h-[92px] sm:w-[108px] sm:h-[108px] rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] p-1.5 flex items-center justify-center">
                         <QRCodeImage
-                          value="https://snaporder.app/sharma-kirana"
+                          value={buildStoreUrl('sharma-kirana')}
                           size={80}
                           alt={`Sample ${brandSettings.brandName} QR Standee`}
                         />
@@ -1965,6 +1966,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <span className="truncate">{brandSettings.supportEmail}</span>
                 </a>
               )}
+              <a
+                href="mailto:duklo.app+partner@gmail.com"
+                className="flex items-center gap-2 hover:text-[#111827]"
+              >
+                <Mail className="w-3.5 h-3.5 text-[#0C831F] shrink-0" aria-hidden="true" />
+                <span className="truncate">Partners: duklo.app+partner@gmail.com</span>
+              </a>
+              <a
+                href="mailto:duklo.app+billing@gmail.com"
+                className="flex items-center gap-2 hover:text-[#111827]"
+              >
+                <Mail className="w-3.5 h-3.5 text-[#6B7280] shrink-0" aria-hidden="true" />
+                <span className="truncate">Billing: duklo.app+billing@gmail.com</span>
+              </a>
               {brandSettings.supportPhone && (
                 <a
                   href={`tel:${brandSettings.supportPhone.replace(/\s+/g, '')}`}

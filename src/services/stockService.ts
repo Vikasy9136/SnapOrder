@@ -5,7 +5,7 @@ import { mapProductRow } from './api';
 
 type Row = Record<string, unknown>;
 
-const LOCAL_STOCK_LOGS_KEY = 'snaporder_stock_logs_v1';
+const LOCAL_STOCK_LOGS_KEY = 'duklo_stock_logs_v1';
 
 function isUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.trim());

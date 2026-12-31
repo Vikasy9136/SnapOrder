@@ -190,7 +190,7 @@ async function sendMailViaSmtp(params: {
     }
 
     await expectCode(['220'], 'greeting');
-    await sendLine('EHLO snaporder.local');
+    await sendLine('EHLO duklo.local');
     await expectCode(['250'], 'EHLO');
 
     if (params.port !== 465) {
@@ -202,7 +202,7 @@ async function sendMailViaSmtp(params: {
         'STARTTLS upgrade'
       );
       buffer = '';
-      await sendLine('EHLO snaporder.local');
+      await sendLine('EHLO duklo.local');
       await expectCode(['250'], 'EHLO after TLS');
     }
 
@@ -216,7 +216,7 @@ async function sendMailViaSmtp(params: {
     const safeFrom = sanitizeHeaderValue(params.user);
     const safeTo = sanitizeHeaderValue(params.to);
     const safeSubject = sanitizeHeaderValue(params.subject);
-    const boundary = `snaporder_${crypto.randomUUID().replace(/-/g, '')}`;
+    const boundary = `duklo_${crypto.randomUUID().replace(/-/g, '')}`;
 
     await sendLine(`MAIL FROM:<${safeFrom}>`);
     await expectCode(['250'], 'MAIL FROM');
@@ -291,7 +291,7 @@ function buildNewEmailConfirmation(params: {
   tempPassword?: string;
 }): { subject: string; html: string; text: string } {
   const loginUrl = `${params.siteUrl}/${params.slug}/login`;
-  const subject = `SnapOrder Login Email Updated — ${params.shopName}`;
+  const subject = `Duklo Login Email Updated — ${params.shopName}`;
   const passwordRow = params.tempPassword
     ? `<tr>
         <td style="padding:9px 0;color:#6B7280;font-size:13px;border-top:1px solid #F3F4F6;">Temporary Password</td>
@@ -319,7 +319,7 @@ function buildNewEmailConfirmation(params: {
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#FFFFFF;border-radius:18px;overflow:hidden;border:1px solid #FED7AA;box-shadow:0 4px 18px rgba(17,24,39,0.06);">
             <tr>
               <td style="background:#FF6B00;padding:26px 28px;color:#FFFFFF;" class="so-card-pad">
-                <div style="font-size:24px;font-weight:800;letter-spacing:-0.02em;line-height:1.1;">SnapOrder</div>
+                <div style="font-size:24px;font-weight:800;letter-spacing:-0.02em;line-height:1.1;">Duklo</div>
                 <div style="font-size:13px;opacity:0.95;margin-top:6px;">Your store owner login email has been updated</div>
               </td>
             </tr>
@@ -327,7 +327,7 @@ function buildNewEmailConfirmation(params: {
               <td style="padding:28px;" class="so-card-pad">
                 <h1 style="margin:0 0 10px;font-size:20px;line-height:1.3;color:#111827;">${esc(params.shopName)}</h1>
                 <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#4B5563;">
-                  SnapOrder Admin has updated the owner login email for <strong>${esc(params.shopName)}</strong> (<code style="font-family:'Courier New',monospace;">/${esc(params.slug)}</code>) to this email address. Your previous login email is no longer linked to this store.
+                  Duklo Admin has updated the owner login email for <strong>${esc(params.shopName)}</strong> (<code style="font-family:'Courier New',monospace;">/${esc(params.slug)}</code>) to this email address. Your previous login email is no longer linked to this store.
                 </p>
 
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F9FAFB;border:1px solid #E5E7EB;border-radius:12px;padding:6px 16px;margin-bottom:16px;">
@@ -346,7 +346,7 @@ function buildNewEmailConfirmation(params: {
                   <strong>Security Note:</strong> ${
                     params.tempPassword
                       ? 'You will be prompted to set a new private password immediately on your next login.'
-                      : 'Keep your login credentials confidential. If you did not request this update, contact SnapOrder Support immediately.'
+                      : 'Keep your login credentials confidential. If you did not request this update, contact Duklo Support immediately.'
                   }
                 </div>
 
@@ -355,13 +355,13 @@ function buildNewEmailConfirmation(params: {
             </tr>
             <tr>
               <td style="background:#F9FAFB;padding:16px 28px;border-top:1px solid #E5E7EB;font-size:12px;line-height:1.5;color:#6B7280;" class="so-card-pad">
-                Questions or didn't request this change? Contact SnapOrder Support at
+                Questions or didn't request this change? Contact Duklo Support at
                 <a href="mailto:${esc(params.supportEmail)}" style="color:#FF6B00;font-weight:600;text-decoration:none;">${esc(params.supportEmail)}</a>.
               </td>
             </tr>
           </table>
           <div style="max-width:600px;margin:12px auto 0;font-size:11px;color:#9CA3AF;text-align:center;">
-            Zero-commission QR ordering · SnapOrder
+            Smart QR Ordering for Every Shop &amp; Restaurant · Duklo
           </div>
         </td>
       </tr>
@@ -370,9 +370,9 @@ function buildNewEmailConfirmation(params: {
 </html>`;
 
   const text = [
-    `SnapOrder Login Email Updated — ${params.shopName} (/${params.slug})`,
+    `Duklo Login Email Updated — ${params.shopName} (/${params.slug})`,
     ``,
-    `Your store owner login email has been updated by SnapOrder Admin.`,
+    `Your store owner login email has been updated by Duklo Admin.`,
     `New Login Email: ${params.newEmail}`,
     ...(params.tempPassword
       ? [
@@ -383,7 +383,7 @@ function buildNewEmailConfirmation(params: {
     `Login URL: ${loginUrl}`,
     `Admin Note: ${params.reason}`,
     ``,
-    `If you did not request this update, contact SnapOrder Support immediately at ${params.supportEmail}.`,
+    `If you did not request this update, contact Duklo Support immediately at ${params.supportEmail}.`,
   ].join('\n');
 
   return { subject, html, text };
@@ -419,7 +419,7 @@ function buildOldEmailSecurityNotice(params: {
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#FFFFFF;border-radius:18px;overflow:hidden;border:1px solid #FED7AA;box-shadow:0 4px 18px rgba(17,24,39,0.06);">
             <tr>
               <td style="background:#FF6B00;padding:26px 28px;color:#FFFFFF;" class="so-card-pad">
-                <div style="font-size:24px;font-weight:800;letter-spacing:-0.02em;line-height:1.1;">SnapOrder</div>
+                <div style="font-size:24px;font-weight:800;letter-spacing:-0.02em;line-height:1.1;">Duklo</div>
                 <div style="font-size:13px;opacity:0.95;margin-top:6px;">Security Alert — Store Owner Email Changed</div>
               </td>
             </tr>
@@ -427,7 +427,7 @@ function buildOldEmailSecurityNotice(params: {
               <td style="padding:28px;" class="so-card-pad">
                 <h1 style="margin:0 0 10px;font-size:19px;line-height:1.3;color:#111827;">Login email updated for ${esc(params.shopName)}</h1>
                 <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#374151;">
-                  The owner login email for <strong>${esc(params.shopName)}</strong> (<code style="font-family:'Courier New',monospace;">/${esc(params.slug)}</code>) was changed by SnapOrder Admin.
+                  The owner login email for <strong>${esc(params.shopName)}</strong> (<code style="font-family:'Courier New',monospace;">/${esc(params.slug)}</code>) was changed by Duklo Admin.
                 </p>
 
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F9FAFB;border:1px solid #E5E7EB;border-radius:12px;padding:6px 16px;margin-bottom:16px;">
@@ -446,22 +446,22 @@ function buildOldEmailSecurityNotice(params: {
                 </table>
 
                 <div style="background:#FEF2F2;border:1px solid #FECACA;border-radius:10px;padding:12px 14px;margin-bottom:20px;font-size:12px;line-height:1.5;color:#991B1B;">
-                  <strong>Unauthorized change?</strong> Your previous email (<strong>${esc(params.oldEmail)}</strong>) can no longer sign in to <strong>${esc(params.shopName)}</strong>. If you did not authorize this change, contact SnapOrder Support immediately at <a href="mailto:${esc(params.supportEmail)}" style="color:#991B1B;font-weight:700;">${esc(params.supportEmail)}</a>.
+                  <strong>Unauthorized change?</strong> Your previous email (<strong>${esc(params.oldEmail)}</strong>) can no longer sign in to <strong>${esc(params.shopName)}</strong>. If you did not authorize this change, contact Duklo Support immediately at <a href="mailto:${esc(params.supportEmail)}" style="color:#991B1B;font-weight:700;">${esc(params.supportEmail)}</a>.
                 </div>
 
-                <a href="mailto:${esc(params.supportEmail)}?subject=${encodeURIComponent(`Unauthorized email change: ${params.shopName}`)}" class="so-btn" style="display:inline-block;background:#0C831F;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:14px;padding:13px 22px;border-radius:10px;">Contact SnapOrder Support</a>
+                <a href="mailto:${esc(params.supportEmail)}?subject=${encodeURIComponent(`Unauthorized email change: ${params.shopName}`)}" class="so-btn" style="display:inline-block;background:#0C831F;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:14px;padding:13px 22px;border-radius:10px;">Contact Duklo Support</a>
               </td>
             </tr>
             <tr>
               <td style="background:#F9FAFB;padding:16px 28px;border-top:1px solid #E5E7EB;font-size:12px;line-height:1.5;color:#6B7280;" class="so-card-pad">
-                SnapOrder Security Team ·
+                Duklo Security Team ·
                 <a href="mailto:${esc(params.supportEmail)}" style="color:#FF6B00;font-weight:600;text-decoration:none;">${esc(params.supportEmail)}</a>
                 · <a href="${esc(params.siteUrl)}" style="color:#6B7280;text-decoration:none;">${esc(params.siteUrl)}</a>
               </td>
             </tr>
           </table>
           <div style="max-width:600px;margin:12px auto 0;font-size:11px;color:#9CA3AF;text-align:center;">
-            Zero-commission QR ordering · SnapOrder
+            Smart QR Ordering for Every Shop &amp; Restaurant · Duklo
           </div>
         </td>
       </tr>
@@ -470,15 +470,15 @@ function buildOldEmailSecurityNotice(params: {
 </html>`;
 
   const text = [
-    `SnapOrder Security Alert — ${params.shopName} (/${params.slug})`,
+    `Duklo Security Alert — ${params.shopName} (/${params.slug})`,
     ``,
-    `The owner login email for ${params.shopName} was changed by SnapOrder Admin.`,
+    `The owner login email for ${params.shopName} was changed by Duklo Admin.`,
     `Previous Email: ${params.oldEmail}`,
     `New Email: ${params.newEmail}`,
     `Admin Reason / Note: ${params.reason}`,
     ``,
     `This email address can no longer sign in to ${params.shopName}.`,
-    `If you did not authorize this change, contact SnapOrder Support immediately at ${params.supportEmail}.`,
+    `If you did not authorize this change, contact Duklo Support immediately at ${params.supportEmail}.`,
   ].join('\n');
 
   return { subject, html, text };
@@ -496,14 +496,14 @@ function jsonResponse(
 }
 
 Deno.serve(async (req: Request) => {
-  const siteUrl = safeUrl((Deno.env.get('SITE_URL') || '').trim(), 'https://snaporder.ai.studio');
+  const siteUrl = safeUrl((Deno.env.get('SITE_URL') || '').trim(), 'https://duklo-app.ai.studio');
   const reqOrigin = (req.headers.get('Origin') || '').trim();
   const extraOrigins = (Deno.env.get('ALLOWED_ORIGINS') || '')
     .split(',')
     .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean);
   const allowedOrigins = Array.from(
-    new Set([siteUrl, 'https://snaporder.ai.studio', ...extraOrigins].filter(Boolean))
+    new Set([siteUrl, 'https://duklo-app.ai.studio', 'https://duklo.in', 'https://www.duklo.in', ...extraOrigins].filter(Boolean))
   );
   const allowOriginHeader = isOriginAllowed(reqOrigin, allowedOrigins) ? reqOrigin : siteUrl;
 
@@ -827,7 +827,7 @@ Deno.serve(async (req: Request) => {
     const supportEmail = (
       Deno.env.get('SUPPORT_EMAIL') ||
       smtpUser ||
-      'vikashometv91@gmail.com'
+      'duklo.app@gmail.com'
     ).trim();
     const smtpUserConfigured = smtpUser.length > 0;
     const smtpPassConfigured = smtpPass.length > 0;
@@ -862,7 +862,7 @@ Deno.serve(async (req: Request) => {
         port: smtpPort,
         user: smtpUser,
         pass: smtpPass,
-        fromName: 'SnapOrder',
+        fromName: 'Duklo',
         to: newEmail,
         subject: newRendered.subject,
         html: newRendered.html,
@@ -888,7 +888,7 @@ Deno.serve(async (req: Request) => {
           port: smtpPort,
           user: smtpUser,
           pass: smtpPass,
-          fromName: 'SnapOrder Security',
+          fromName: 'Duklo Security',
           to: resolvedOldEmail,
           subject: oldRendered.subject,
           html: oldRendered.html,

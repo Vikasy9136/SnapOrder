@@ -82,14 +82,14 @@ async function safeDeleteProfile(
 }
 
 Deno.serve(async (req: Request) => {
-  const siteUrl = safeUrl((Deno.env.get('SITE_URL') || '').trim(), 'https://snaporder.ai.studio');
+  const siteUrl = safeUrl((Deno.env.get('SITE_URL') || '').trim(), 'https://duklo-app.ai.studio');
   const reqOrigin = (req.headers.get('Origin') || '').trim();
   const extraOrigins = (Deno.env.get('ALLOWED_ORIGINS') || '')
     .split(',')
     .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean);
   const allowedOrigins = Array.from(
-    new Set([siteUrl, 'https://snaporder.ai.studio', ...extraOrigins].filter(Boolean))
+    new Set([siteUrl, 'https://duklo-app.ai.studio', 'https://duklo.in', 'https://www.duklo.in', ...extraOrigins].filter(Boolean))
   );
   const allowOriginHeader = isOriginAllowed(reqOrigin, allowedOrigins) ? reqOrigin : siteUrl;
 

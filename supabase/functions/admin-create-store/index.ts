@@ -1,7 +1,7 @@
 // Supabase Edge Function: admin-create-store (deployed as `smooth-endpoint`)
 // Atomically creates/links a store owner in Supabase Auth (service role),
 // inserts or approves the store record in public.shops (with rollback on failure),
-// and sends the branded SnapOrder HTML Welcome Email via Gmail SMTP.
+// and sends the branded Duklo HTML Welcome Email via Gmail SMTP.
 //
 // SECURITY:
 //   - SUPABASE_SERVICE_ROLE_KEY, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SITE_URL, ALLOWED_ORIGINS
@@ -204,7 +204,7 @@ async function sendMailViaSmtp(params: {
     }
 
     await expectCode(['220'], 'greeting');
-    await sendLine('EHLO snaporder.local');
+    await sendLine('EHLO duklo.local');
     await expectCode(['250'], 'EHLO');
 
     if (params.port !== 465) {
@@ -216,7 +216,7 @@ async function sendMailViaSmtp(params: {
         'STARTTLS upgrade'
       );
       buffer = '';
-      await sendLine('EHLO snaporder.local');
+      await sendLine('EHLO duklo.local');
       await expectCode(['250'], 'EHLO after TLS');
     }
 
@@ -230,7 +230,7 @@ async function sendMailViaSmtp(params: {
     const safeFrom = sanitizeHeaderValue(params.user);
     const safeTo = sanitizeHeaderValue(params.to);
     const safeSubject = sanitizeHeaderValue(params.subject);
-    const boundary = `snaporder_${crypto.randomUUID().replace(/-/g, '')}`;
+    const boundary = `duklo_${crypto.randomUUID().replace(/-/g, '')}`;
 
     await sendLine(`MAIL FROM:<${safeFrom}>`);
     await expectCode(['250'], 'MAIL FROM');
@@ -405,7 +405,7 @@ function buildBrandedWelcomeEmail(params: {
 </html>`;
 
   const text = [
-    `Welcome to SnapOrder — ${params.shopName} is live!`,
+    `Welcome to Duklo — ${params.shopName} is live!`,
     ``,
     `Store Summary:`,
     `Name: ${params.shopName}`,
@@ -448,14 +448,14 @@ function jsonResponse(
 }
 
 Deno.serve(async (req: Request) => {
-  const siteUrl = safeUrl((Deno.env.get('SITE_URL') || '').trim(), 'https://snaporder.ai.studio');
+  const siteUrl = safeUrl((Deno.env.get('SITE_URL') || '').trim(), 'https://duklo-app.ai.studio');
   const reqOrigin = (req.headers.get('Origin') || '').trim();
   const extraOrigins = (Deno.env.get('ALLOWED_ORIGINS') || '')
     .split(',')
     .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean);
   const allowedOrigins = Array.from(
-    new Set([siteUrl, 'https://snaporder.ai.studio', ...extraOrigins].filter(Boolean))
+    new Set([siteUrl, 'https://duklo-app.ai.studio', 'https://duklo.in', 'https://www.duklo.in', ...extraOrigins].filter(Boolean))
   );
   const allowOriginHeader = isOriginAllowed(reqOrigin, allowedOrigins) ? reqOrigin : siteUrl;
 
@@ -570,7 +570,7 @@ Deno.serve(async (req: Request) => {
     const supportEmail = (
       Deno.env.get('SUPPORT_EMAIL') ||
       smtpUser ||
-      'vikashometv91@gmail.com'
+      'duklo.app@gmail.com'
     ).trim();
     const smtpUserConfigured = smtpUser.length > 0;
     const smtpPassConfigured = smtpPass.length > 0;
@@ -610,7 +610,7 @@ Deno.serve(async (req: Request) => {
           port: smtpPort,
           user: smtpUser,
           pass: smtpPass,
-          fromName: 'SnapOrder',
+          fromName: 'Duklo',
           to: ownerEmail,
           subject: rendered.subject,
           html: rendered.html,

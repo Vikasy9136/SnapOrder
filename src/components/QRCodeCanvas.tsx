@@ -774,7 +774,7 @@ export const QRCodeCard: React.FC<QRCodeCardProps> = ({
   design,
   accentColor = '#0C831F',
   size = 176,
-  downloadName = 'snaporder-code.png',
+  downloadName = 'duklo-code.png',
   showDownload = true,
   showCopy = true,
 }) => {

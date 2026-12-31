@@ -1,4 +1,5 @@
 import type { QrCodeRecord, QrCodeStatus } from '../types';
+import { getBaseUrl } from './url';
 
 export const QR_ALREADY_ACTIVE_ERROR =
   'This QR code is already activated. Only Super Admin can modify it.';
@@ -87,7 +88,7 @@ export function generateRandomQrCode(
 
 /**
  * Extracts a case-preserving QR code from either a bare code ("aB7k9mQ2" or "SO-0001")
- * or a scanned URL ("https://snaporder.ai.studio/q/aB7k9mQ2").
+ * or a scanned URL ("https://your-domain.com/q/aB7k9mQ2").
  */
 export function extractQrCodeFromScan(rawText: string): string | null {
   const trimmed = (rawText || '').trim();
@@ -113,14 +114,8 @@ export function extractQrCodeFromScan(rawText: string): string | null {
  */
 export function buildQrRedirectUrl(code: string, siteBaseUrl?: string): string {
   const cleanCode = normalizeQrCode(code);
-  let base = (siteBaseUrl || '').trim().replace(/\/+$/, '');
-  if (!base && typeof window !== 'undefined' && window.location?.origin) {
-    base = window.location.origin;
-  }
-  if (!base) {
-    base = 'https://snaporder.ai.studio';
-  }
-  return `${base}/q/${encodeURIComponent(cleanCode)}`;
+  const base = (siteBaseUrl || getBaseUrl()).trim().replace(/\/+$/, '');
+  return base ? `${base}/q/${encodeURIComponent(cleanCode)}` : `/q/${encodeURIComponent(cleanCode)}`;
 }
 
 /**

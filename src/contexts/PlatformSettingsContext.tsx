@@ -12,7 +12,7 @@ import {
   type PlatformSettings,
 } from '../utils/platformSettings';
 
-const STORAGE_CACHE_KEY = 'snaporder_platform_settings_v1';
+const STORAGE_CACHE_KEY = 'duklo_platform_settings_v1';
 
 interface PlatformSettingsContextValue {
   settings: PlatformSettings;

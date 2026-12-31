@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { getBaseUrl } from '../../utils/url';
 import {
   AlertTriangle,
   Ban,
@@ -79,9 +80,8 @@ export const AdminSalesAgentsTab: React.FC<AdminSalesAgentsTabProps> = ({
   const [staleEmailBanner, setStaleEmailBanner] = useState<string | null>(null);
 
   const portalUrl = useMemo(() => {
-    const origin =
-      typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.ai.studio';
-    return `${origin}/sales`;
+    const origin = getBaseUrl();
+    return origin ? `${origin}/sales` : '/sales';
   }, []);
 
   const openAdd = () => {
@@ -561,7 +561,7 @@ export const AdminSalesAgentsTab: React.FC<AdminSalesAgentsTabProps> = ({
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:border-[#FF6B00]"
-                  placeholder="agent@snaporder.in"
+                  placeholder="duklo.app+partner@gmail.com"
                 />
                 {errors.email && <p className="text-xs text-red-600 mt-1">{errors.email}</p>}
               </div>

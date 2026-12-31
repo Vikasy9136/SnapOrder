@@ -516,7 +516,7 @@ export const AdminAccountsTab: React.FC<AdminAccountsTabProps> = ({
                   disabled={modal.mode === 'edit_self_supabase'}
                   value={modal.email}
                   onChange={(e) => setModal((p) => (p ? { ...p, email: e.target.value } : p))}
-                  placeholder="admin@duklo.in"
+                  placeholder="duklo.app@gmail.com"
                   className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-mono disabled:bg-slate-50 disabled:text-slate-500 focus:outline-none focus:border-[#FF6B00]"
                 />
               </div>

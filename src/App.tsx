@@ -8,6 +8,7 @@ import { DashboardSkeleton, StorefrontSkeleton } from './components/LoadingSkele
 import { OfflineIndicator } from './components/PWAControls';
 import { SnapOrderLogo } from './components/SnapOrderLogo';
 import { ToastProvider, useToast } from './components/Toast';
+import { getBaseUrl } from './utils/url';
 import {
   getPlatformSettingsSnapshot,
   usePlatformSettings,
@@ -1428,7 +1429,7 @@ function AppContent() {
     }
   ) => {
     const supportEmail =
-      resolveSiteSettings(db.siteSettings).contact.supportEmail || 'vikashometv91@gmail.com';
+      resolveSiteSettings(db.siteSettings).contact.supportEmail || 'duklo.app@gmail.com';
     let finalShop: Shop = { ...shop, approvalStatus: shop.approvalStatus || 'approved', isBanned: false };
     let authNotice: string | undefined;
     let authCreated = false;
@@ -1539,9 +1540,7 @@ function AppContent() {
 
     let emailResult;
     if (onboardingMeta) {
-      const baseOrigin = (
-        typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.app'
-      ).replace(/\/+$/, '');
+      const baseOrigin = getBaseUrl();
       const rendered = buildShopOnboardingEmail(
         {
           ownerName: onboardingMeta.ownerName,
@@ -2242,7 +2241,7 @@ function AppContent() {
       }
 
       const supportEmail =
-        resolveSiteSettings(db.siteSettings).contact.supportEmail || 'vikashometv91@gmail.com';
+        resolveSiteSettings(db.siteSettings).contact.supportEmail || 'duklo.app@gmail.com';
       const emailNotifications = overrideResult.emailSent
         ? renderStoreEmailUpdatedPreviews({
             shopName: params.shop.name,

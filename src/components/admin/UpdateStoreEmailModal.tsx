@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { getBaseUrl } from '../../utils/url';
 import {
   AlertTriangle,
   Check,
@@ -125,7 +126,7 @@ export const UpdateStoreEmailModal: React.FC<UpdateStoreEmailModalProps> = ({
     }
   };
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://snaporder.app';
+  const origin = getBaseUrl();
 
   const summaryCopyText = result
     ? [

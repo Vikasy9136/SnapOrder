@@ -11,7 +11,7 @@ export interface CustomerLocation {
   updatedAt: string;
 }
 
-export const CUSTOMER_LOCATION_STORAGE_KEY = 'snaporder_customer_location_v1';
+export const CUSTOMER_LOCATION_STORAGE_KEY = 'duklo_customer_location_v1';
 export const DEFAULT_DELIVERY_RADIUS_KM = 5;
 
 const EARTH_RADIUS_KM = 6371;

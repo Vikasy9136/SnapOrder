@@ -54,7 +54,7 @@ const mockShops: Shop[] = [
 
 test('grants admin role ONLY when app_metadata.role === admin', () => {
   const adminUser = resolveSupabaseAuthUser(
-    makeUser({ email: 'admin@snaporder.app', app_metadata: { role: 'admin' } }),
+    makeUser({ email: 'admin@duklo.app', app_metadata: { role: 'admin' } }),
     mockShops
   );
   assert.equal(adminUser.role, 'admin');

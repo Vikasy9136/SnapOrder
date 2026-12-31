@@ -6,10 +6,10 @@ import type {
 import { normalizeIndianWhatsAppPhone } from './whatsapp';
 
 export const DEFAULT_SITE_CONTACT: SiteContactSettings = {
-  supportEmail: 'support@snaporder.app',
-  billingEmail: 'billing@snaporder.app',
-  privacyEmail: 'privacy@snaporder.app',
-  legalEmail: 'legal@snaporder.app',
+  supportEmail: 'duklo.app+support@gmail.com',
+  billingEmail: 'duklo.app+billing@gmail.com',
+  privacyEmail: 'duklo.app+support@gmail.com',
+  legalEmail: 'duklo.app+support@gmail.com',
   whatsappNumber: '+91 98765 00000',
   businessHours: 'Monday – Saturday, 10:00 AM – 7:00 PM',
   businessHoursNote: 'Closed on Sundays & Indian national holidays.',
@@ -41,6 +41,20 @@ function pickNonEmpty(value: unknown, fallback: string): string {
   return trimmed.length > 0 ? trimmed : fallback;
 }
 
+const LEGACY_SITE_EMAILS = new Set([
+  'support@snaporder.app',
+  'billing@snaporder.app',
+  'privacy@snaporder.app',
+  'legal@snaporder.app',
+  'support@duklo.in',
+  'hello@duklo.com',
+]);
+
+function pickContactEmail(value: unknown, fallback: string): string {
+  const picked = pickNonEmpty(value, fallback);
+  return LEGACY_SITE_EMAILS.has(picked.toLowerCase()) ? fallback : picked;
+}
+
 /**
  * Merges saved dynamic site settings with static defaults so any empty or
  * unconfigured field seamlessly falls back to the built-in default copy.
@@ -56,10 +70,10 @@ export function resolveSiteSettings(
 
   return {
     contact: {
-      supportEmail: pickNonEmpty(c?.supportEmail, DEFAULT_SITE_CONTACT.supportEmail),
-      billingEmail: pickNonEmpty(c?.billingEmail, DEFAULT_SITE_CONTACT.billingEmail),
-      privacyEmail: pickNonEmpty(c?.privacyEmail, DEFAULT_SITE_CONTACT.privacyEmail),
-      legalEmail: pickNonEmpty(c?.legalEmail, DEFAULT_SITE_CONTACT.legalEmail),
+      supportEmail: pickContactEmail(c?.supportEmail, DEFAULT_SITE_CONTACT.supportEmail),
+      billingEmail: pickContactEmail(c?.billingEmail, DEFAULT_SITE_CONTACT.billingEmail),
+      privacyEmail: pickContactEmail(c?.privacyEmail, DEFAULT_SITE_CONTACT.privacyEmail),
+      legalEmail: pickContactEmail(c?.legalEmail, DEFAULT_SITE_CONTACT.legalEmail),
       whatsappNumber: pickNonEmpty(c?.whatsappNumber, DEFAULT_SITE_CONTACT.whatsappNumber),
       businessHours: pickNonEmpty(c?.businessHours, DEFAULT_SITE_CONTACT.businessHours),
       businessHoursNote: pickNonEmpty(

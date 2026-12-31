@@ -353,7 +353,7 @@ export function buildWelcomeWhatsAppMessage(details: WelcomeKitDetails): string 
     `2. Add your logo, products/menu & direct UPI ID`,
     `3. Download your QR standee from QR Studio`,
     '',
-    `Need help? Email vikashometv91@gmail.com`,
+    `Need help? Email duklo.app@gmail.com`,
   ].join('\n');
 }
 

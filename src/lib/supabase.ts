@@ -54,7 +54,7 @@ export function createEphemeralSupabaseClient(): SupabaseClient | null {
       persistSession: false,
       autoRefreshToken: false,
       detectSessionInUrl: false,
-      storageKey: 'snaporder_ephemeral_signup',
+      storageKey: 'duklo_ephemeral_signup',
     },
   });
 }

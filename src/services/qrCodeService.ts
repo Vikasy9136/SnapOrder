@@ -10,7 +10,7 @@ import {
   QR_BLOCKED_OR_INVALID_ERROR,
 } from '../utils/qrInventory';
 
-const LOCAL_QR_KEY = 'snaporder_qr_codes_v1';
+const LOCAL_QR_KEY = 'duklo_qr_codes_v1';
 
 type Row = Record<string, unknown>;
 

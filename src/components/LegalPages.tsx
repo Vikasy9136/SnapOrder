@@ -213,7 +213,7 @@ export const LegalAndDeveloperPage: React.FC<InfoPageProps> = ({
                 Privacy Policy
               </h1>
               <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-                This Privacy Policy explains how SnapOrder collects, uses, stores, protects, and
+                This Privacy Policy explains how Duklo collects, uses, stores, protects, and
                 shares personal data in alignment with India&apos;s Digital Personal Data Protection
                 (DPDP) Act, 2023 and the Information Technology (Reasonable Security Practices and
                 Procedures and Sensitive Personal Data or Information) Rules.
@@ -260,7 +260,7 @@ export const LegalAndDeveloperPage: React.FC<InfoPageProps> = ({
               <h2 className="text-lg font-bold text-[#111827]">
                 3. Third-Party Data Processors &amp; Disclosures
               </h2>
-              <p>SnapOrder works with the following trusted infrastructure providers:</p>
+              <p>Duklo works with the following trusted infrastructure providers:</p>
               <ul className="list-disc pl-5 space-y-1.5">
                 <li>
                   <strong className="text-slate-900">Supabase:</strong> Cloud PostgreSQL database,
@@ -268,7 +268,7 @@ export const LegalAndDeveloperPage: React.FC<InfoPageProps> = ({
                 </li>
                 <li>
                   <strong className="text-slate-900">Razorpay:</strong> Processes SaaS subscription
-                  plan payments from shop owners only. SnapOrder never stores card numbers, CVVs, or
+                  plan payments from shop owners only. Duklo never stores card numbers, CVVs, or
                   net-banking passwords.
                 </li>
                 <li>
@@ -279,7 +279,7 @@ export const LegalAndDeveloperPage: React.FC<InfoPageProps> = ({
                 <li>
                   <strong className="text-slate-900">Google AdSense &amp; Cookies Notice:</strong>{' '}
                   If enabled in the future, advertising cookies apply exclusively on the main
-                  SnapOrder SaaS landing/informational pages and are{' '}
+                  Duklo SaaS landing/informational pages and are{' '}
                   <strong className="text-slate-900">never</strong> displayed on customer store
                   catalogs or checkout drawers.
                 </li>
@@ -367,7 +367,7 @@ export const LegalAndDeveloperPage: React.FC<InfoPageProps> = ({
                 Terms &amp; Conditions
               </h1>
               <p className="mt-2 text-sm text-[#4B5563] leading-relaxed">
-                These Terms govern access to and use of the SnapOrder SaaS platform by shop owners,
+                These Terms govern access to and use of the Duklo SaaS platform by shop owners,
                 restaurants, administrators, and end customers in India.
               </p>
             </header>
@@ -378,9 +378,9 @@ export const LegalAndDeveloperPage: React.FC<InfoPageProps> = ({
               </h2>
               <p>
                 <strong className="text-slate-900">
-                  SnapOrder is strictly a software-as-a-service (SaaS) technology provider.
+                  Duklo is strictly a software-as-a-service (SaaS) technology provider.
                 </strong>{' '}
-                SnapOrder is <strong className="text-slate-900">not</strong> a seller, merchant,
+                Duklo is <strong className="text-slate-900">not</strong> a seller, merchant,
                 marketplace, food business operator (FBO), payment aggregator, or delivery service.
                 All orders placed through a store link form a direct contract solely between the
                 Customer and the respective Shop or Restaurant Owner.
@@ -427,8 +427,8 @@ export const LegalAndDeveloperPage: React.FC<InfoPageProps> = ({
               </h2>
               <p>
                 Merchants must not list illegal, counterfeit, restricted, or hazardous goods, abuse
-                WhatsApp links for spam, or impersonate another business or SnapOrder system route.
-                SnapOrder reserves the right to suspend or terminate violating storefronts without
+                WhatsApp links for spam, or impersonate another business or Duklo system route.
+                Duklo reserves the right to suspend or terminate violating storefronts without
                 prior notice.
               </p>
             </section>
@@ -438,9 +438,9 @@ export const LegalAndDeveloperPage: React.FC<InfoPageProps> = ({
                 5. Intellectual Property &amp; Limitation of Liability
               </h2>
               <p>
-                All platform code, design templates, QR rendering logic, and SnapOrder trademarks
-                belong to SnapOrder. Merchants retain rights to their own store names, logos, and
-                product images. To the maximum extent permitted under Indian law, SnapOrder shall
+                All platform code, design templates, QR rendering logic, and Duklo trademarks
+                belong to Duklo. Merchants retain rights to their own store names, logos, and
+                product images. To the maximum extent permitted under Indian law, Duklo shall
                 not be liable for indirect, incidental, or consequential losses, food safety issues,
                 delivery delays, or disputed direct UPI/COD transactions.
               </p>
@@ -476,7 +476,7 @@ export const LegalAndDeveloperPage: React.FC<InfoPageProps> = ({
                 Refund &amp; Cancellation Policy
               </h1>
               <p className="mt-2 text-sm text-[#4B5563] leading-relaxed">
-                This policy clearly separates SnapOrder SaaS subscription billing (paid by store
+                This policy clearly separates Duklo SaaS subscription billing (paid by store
                 owners) from direct customer-to-store orders (COD or zero-commission UPI).
               </p>
             </header>
@@ -519,7 +519,7 @@ export const LegalAndDeveloperPage: React.FC<InfoPageProps> = ({
                 2. Customer-to-Shop Orders (Direct UPI &amp; COD)
               </h2>
               <p>
-                SnapOrder provides zero-commission ordering software and{' '}
+                Duklo provides zero-commission ordering software and{' '}
                 <strong>does not hold, escrow, or settle customer order funds</strong>. All Cash on
                 Delivery (COD) and direct UPI payments go straight to the respective shop or
                 restaurant owner&apos;s bank/UPI account.
@@ -527,7 +527,7 @@ export const LegalAndDeveloperPage: React.FC<InfoPageProps> = ({
               <p>
                 For order cancellations, missing items, quality concerns, or order refunds, please
                 contact the store owner directly using the WhatsApp button or phone number on your
-                order confirmation screen. SnapOrder cannot reverse direct UPI transfers made to a
+                order confirmation screen. Duklo cannot reverse direct UPI transfers made to a
                 merchant.
               </p>
             </section>
@@ -582,6 +582,15 @@ export const LegalAndDeveloperPage: React.FC<InfoPageProps> = ({
                     className="font-mono hover:text-[#FF6B00] hover:underline"
                   >
                     {contact.billingEmail}
+                  </a>
+                </p>
+                <p className="text-xs text-slate-500">
+                  Partner &amp; business inquiries:{' '}
+                  <a
+                    href="mailto:duklo.app+partner@gmail.com"
+                    className="font-mono hover:text-[#FF6B00] hover:underline"
+                  >
+                    duklo.app+partner@gmail.com
                   </a>
                 </p>
               </div>
@@ -667,7 +676,7 @@ export const LegalAndDeveloperPage: React.FC<InfoPageProps> = ({
                   <p>
                     You can also reach us anytime at{' '}
                     <a
-                      href={`mailto:${contact.supportEmail}?subject=${encodeURIComponent(`SnapOrder Support: ${inquiryName}`)}&body=${encodeURIComponent(inquiryMessage)}`}
+                      href={`mailto:${contact.supportEmail}?subject=${encodeURIComponent(`Duklo Support: ${inquiryName}`)}&body=${encodeURIComponent(inquiryMessage)}`}
                       className="font-mono font-semibold underline"
                     >
                       {contact.supportEmail}
@@ -749,7 +758,7 @@ export const LegalAndDeveloperPage: React.FC<InfoPageProps> = ({
                       className="mt-0.5 h-4 w-4 accent-[#FF6B00] rounded shrink-0"
                     />
                     <span className="text-[11px] leading-relaxed text-[#4B5563]">
-                      I consent to SnapOrder using my name and email address to respond to this
+                      I consent to Duklo using my name and email address to respond to this
                       support inquiry in accordance with the{' '}
                       <button
                         type="button"
@@ -782,7 +791,7 @@ export const LegalAndDeveloperPage: React.FC<InfoPageProps> = ({
                 Developer Details
               </h1>
               <p className="mt-3 text-base text-slate-600 leading-relaxed">
-                SnapOrder is engineered as a fast, multi-tenant Progressive Web App built for Indian
+                Duklo is engineered as a fast, multi-tenant Progressive Web App built for Indian
                 neighborhood retail stores, kirana shops, cafes, and dine-in restaurants.
               </p>
             </header>
@@ -836,7 +845,7 @@ export const LegalAndDeveloperPage: React.FC<InfoPageProps> = ({
                 <div>
                   <dt className="text-xs font-medium text-slate-500">Product Name</dt>
                   <dd className="mt-0.5 font-semibold text-slate-900">
-                    SnapOrder Multi-Tenant Commerce
+                    Duklo Multi-Tenant Commerce
                   </dd>
                 </div>
                 <div>

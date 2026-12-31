@@ -641,8 +641,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
               <div className="mt-6 pt-4 border-t border-white/10 text-[11px] text-slate-400 leading-relaxed">
                 Local dev owners:{' '}
-                <span className="font-mono text-slate-200">sharma@snaporder.app / sharma123</span>,{' '}
-                <span className="font-mono text-slate-200">spicehub@snaporder.app / spice123</span>.
+                <span className="font-mono text-slate-200">sharma@duklo.app / sharma123</span>,{' '}
+                <span className="font-mono text-slate-200">spicehub@duklo.app / spice123</span>.
               </div>
             </aside>
           )}

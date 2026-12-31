@@ -222,7 +222,7 @@ async function sendMailViaSmtp(params: {
 }
 
 Deno.serve(async (req: Request) => {
-  const allowedOrigin = Deno.env.get('SITE_URL') || 'https://snaporder.app';
+  const allowedOrigin = Deno.env.get('SITE_URL') || 'https://duklo-app.ai.studio';
   const corsHeaders = {
     'Access-Control-Allow-Origin': allowedOrigin,
     'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -317,7 +317,7 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    const siteUrl = safeUrl(Deno.env.get('SITE_URL'), 'https://snaporder.app').replace(/\/+$/, '');
+    const siteUrl = safeUrl(Deno.env.get('SITE_URL'), 'https://duklo-app.ai.studio').replace(/\/+$/, '');
     const subject = String(body.subject || `Update from ${brandName}`).slice(0, 180);
     const html =
       typeof body.html === 'string' && body.html.trim()
